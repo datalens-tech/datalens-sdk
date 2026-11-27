@@ -57,6 +57,8 @@
 
 ### Fixed
 
+- Reject `labels_position()` for Wizard pie and donut charts when the
+  method is called. Omit the method to keep the default label placement.
 - Refresh the Yandex Cloud OpenAPI snapshot and align the shared Enterprise
   contracts with it. Generation accepts `exclusiveMinimum` in tagged RPC
   schemas, mutually exclusive request properties, and `minLength`, `pattern`,

@@ -96,6 +96,9 @@ chart = chart.update.measures([profit]).measure_format(profit, format="number").
   groups, use `.x([category]).color_by_dimension(color_group)`.
 - Without an explicit color field and palette, the SDK uses the dimension as
   the color source. When setting `palette()`, specify the color field explicitly.
+- Creation uses the default label placement. Calling `labels_position()` on
+  an update raises `DataLensConfigurationError` immediately. Use `labels()`
+  to select label fields and `label_mode()` to choose absolute or percent values.
 - No visualization transition is supported from this visualization.
 
 ## Related references
