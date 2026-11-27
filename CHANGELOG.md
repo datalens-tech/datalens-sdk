@@ -54,6 +54,9 @@
 
 ### Fixed
 
+- Honor `labels([])` when creating horizontal Wizard bar charts. When
+  `labels()` is omitted, the first X measure still supplies the default data
+  labels.
 - Refresh the Yandex Cloud OpenAPI snapshot and align the shared Enterprise
   contracts with it. Generation accepts `exclusiveMinimum` in tagged RPC
   schemas, mutually exclusive request properties, and `minLength`, `pattern`,
