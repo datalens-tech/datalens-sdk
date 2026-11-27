@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Support Measure Names colors on Wizard area charts with multiple Y measures.
+  Use `color_by_measure_name()` on creates and updates to set colors by field.
+  Area updates keep colors for retained measures when the Y measures change.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added
