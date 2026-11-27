@@ -333,6 +333,7 @@ class DataNamespace:
         offset: int | None = None,
         rev_id: str | None = None,
         branch: EntryBranch | None = None,
+        workbook_id: str | None = None,
     ) -> DatasetData:
         """Read dataset rows by ID.
 
@@ -351,6 +352,7 @@ class DataNamespace:
                 offset=offset,
                 rev_id=rev_id,
                 branch=branch,
+                workbook_id=workbook_id,
             )
         )
 
