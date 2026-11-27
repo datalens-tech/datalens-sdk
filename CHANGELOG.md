@@ -72,6 +72,10 @@
 - Preserve the configured base URL path prefix in transport error URLs and
   request logs.
 - Preserve the original HTTP status in invalid JSON response diagnostics.
+### Documentation
+
+- Document that in-place Wizard pie and donut transitions are unsupported.
+  Explain how to use a new chart ID when updating a dashboard widget.
 
 ## 3.3.1 - 2026-12-03
 
