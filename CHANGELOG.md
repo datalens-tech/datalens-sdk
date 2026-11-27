@@ -7,6 +7,9 @@
 - Add the experimental Wizard update method `change_field_type()` for a
   dataset-backed integer SUM measure with an existing field update. The
   SDK keeps the measure GUID and aggregation when it sends a float cast.
+- Support Measure Names colors on Wizard area charts with multiple Y measures.
+  Use `color_by_measure_name()` on creates and updates to set colors by field.
+  Area updates keep colors for retained measures when the Y measures change.
 - Add `client.shared_entries` for shared object bindings on Yandex Cloud and
   Enterprise. Binding lists return typed permissions for entries and workbooks
   when requested. Binding lists and effective workbook checks use the same
