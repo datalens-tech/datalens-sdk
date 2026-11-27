@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- Honor `labels([])` when creating horizontal Wizard bar charts. When
+  `labels()` is omitted, the first X measure still supplies the default data
+  labels.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added
