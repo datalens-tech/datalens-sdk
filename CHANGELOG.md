@@ -4,6 +4,9 @@
 
 ### Added
 
+- Add the experimental Wizard update method `change_field_type()` for a
+  dataset-backed integer SUM measure with an existing field update. The
+  SDK keeps the measure GUID and aggregation when it sends a float cast.
 - Add `client.shared_entries` for shared object bindings on Yandex Cloud and
   Enterprise. Binding lists return typed permissions for entries and workbooks
   when requested. Binding lists and effective workbook checks use the same
