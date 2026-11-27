@@ -40,6 +40,11 @@
   the first snapshot enriched by its chart-local definition. Slot setters copy
   the supplied snapshot's decorations when replacing the complete field list.
 
+- Preserve workbook context for datasets accessed through a shared connection.
+  Dataset data queries, typed updates, and raw replacements can use the
+  workbook context supplied when the dataset was fetched or an explicit
+  override. Dataset creation uses the destination workbook for validation.
+
 ### Documentation
 
 - Clarify typed connection creates, including the `ai_access_level` default
