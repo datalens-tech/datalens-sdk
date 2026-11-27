@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- Read the current dataset before each raw replacement and include its internal
+  revision in the update when available. This operation now requires read and
+  update access to the target. Revision mismatches surface as API errors without
+  a retry.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added
@@ -21,11 +28,6 @@
   The SDK batches entries at the same depth to reduce RPC calls.
 
 ### Fixed
-
-- Read the current dataset before each raw replacement and include its internal
-  revision in the update when available. This operation now requires read and
-  update access to the target. Revision mismatches surface as API errors without
-  a retry.
 
 - Preserve the concrete client type in `with ... as client` blocks so
   installation-specific methods retain their types. Subclasses that override
