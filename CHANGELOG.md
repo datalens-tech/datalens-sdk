@@ -62,6 +62,9 @@
 
 - Reject `labels_position()` for Wizard pie and donut charts when the
   method is called. Omit the method to keep the default label placement.
+- Accept custom categorical palette IDs on Wizard charts. Dimension color
+  updates keep compatible palettes and preserve manual value colors for the
+  same field. The SDK warns when a change clears saved color assignments.
 - Refresh the Yandex Cloud OpenAPI snapshot and align the shared Enterprise
   contracts with it. Generation accepts `exclusiveMinimum` in tagged RPC
   schemas, mutually exclusive request properties, and `minLength`, `pattern`,
