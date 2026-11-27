@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Add the experimental Wizard update method `change_field_type()` for a
+  dataset-backed integer SUM measure with an existing field update. The
+  SDK keeps the measure GUID and aggregation when it sends a float cast.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added
