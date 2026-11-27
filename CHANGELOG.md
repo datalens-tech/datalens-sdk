@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Documentation
+
+- Correct the Wizard donut example with totals to place the shared category
+  in the color slot only ([#90](https://github.com/datalens-tech/datalens-sdk/issues/90)).
+
 ## 3.3.1 - 2026-12-03
 
 ### Added
