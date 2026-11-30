@@ -45,6 +45,9 @@
   bundled SDK skill.
 - Correct the Wizard chart dependency example to use `link_direction="from"`.
   Use `"to"` to find entries that depend on the chart.
+- Document formatting for all Editor tabs in the bundled SDK skill. Prefer
+  `buildSource` for dataset-backed charts and explain how to choose and
+  migrate chart sources.
 
 ### Known limitations and follow-up
 
