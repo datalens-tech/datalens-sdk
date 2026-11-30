@@ -19,11 +19,80 @@ Confirm the requested factory in
 5. Re-fetching verifies stored tab text only. Without UI or browser evidence,
    report "persisted; rendering not verified".
 
-For a data-backed public Editor chart, `Meta` declares aliases for linked
-DataLens objects, `Sources` resolves them with `Editor.getId(...)`, and
-`Prepare` reads results through `Editor.getLoadedData()`. Omit `meta` only when
-the chart has no linked DataLens objects. Do not copy runtime payload schemas
-from this skill; follow the exact documentation sections below.
+## Format tab content
+
+Use the documented format of every tab you create or edit. Apply these
+JavaScript conventions to all code tabs supported by the renderer, including
+`Sources`, `Prepare`, `Params`, `Controls`, `Activities`, and
+renderer-specific tabs such as `Config`.
+
+Use four spaces per indentation level, single quotes, semicolons, and one
+statement per line for new JavaScript tabs. Expand nontrivial nested objects
+and arrays. Use descriptive names and separate imports, transformations, and
+exports with blank lines. Keep simple literals such as `module.exports = {};`
+compact. Match the tab's conventions on a narrow edit. If Prettier is already
+available, format the JavaScript with `tabWidth: 4`, `singleQuote: true`, and
+`semi: true`.
+
+Pass the formatted tab content to the SDK with real line breaks, including
+when it is embedded in Python. Keep `Meta` as valid JSON and indent nontrivial
+nested structures for readability. Use the renderer reference for required
+exports and empty placeholders.
+
+## Choose a source
+
+Use `buildSource` from `libs/dataset/v2` for rows whenever an existing dataset
+can supply the required data. Avoid internal DataLens backend URLs for dataset
+row requests. Consider SQL only if documented dataset features cannot
+express the required query and a compatible database connection is available.
+Explain which requirement the dataset cannot meet before choosing SQL.
+
+| Input | What to write in `Sources` |
+|---|---|
+| Literal or static content | Use the renderer leaf's empty-source value. |
+| Existing dataset rows | Use `buildSource` with the linked dataset ID and the exact titles of the needed fields. [Dataset source](https://yandex.cloud/ru/docs/datalens/charts/editor/tabs#sources-dataset) |
+| Query beyond documented dataset features, with a compatible database connection | Use `qlConnectionId` and `data.sql_query`. Follow the SQL example for the response shape. [SQL source](https://yandex.cloud/ru/docs/datalens/charts/editor/tabs#sources-database), [SQL quickstart](https://yandex.cloud/ru/docs/datalens/charts/editor/quickstart/from-database) |
+| Existing API Connector | Use `apiConnectionId`, a relative `path`, and the documented method and body. Follow the connector example for the response shape. [API Connector source](https://yandex.cloud/ru/docs/datalens/charts/editor/tabs#sources-api-connector), [API Connector quickstart](https://yandex.cloud/ru/docs/datalens/charts/editor/quickstart/from-api-connector) |
+
+Declare each linked dataset or connection in `Meta.links` and resolve its
+alias with `Editor.getId(alias)` in `Sources`. Omit `meta` when there are no
+linked DataLens objects. Export each source under a named key. Use the source
+sections above for declarations. For SQL and API Connector responses, read
+`Editor.getLoadedData()[sourceKey]` and follow the source-specific shape in
+the quickstart. Use the
+[`Editor.getLoadedData()` reference](https://yandex.cloud/ru/docs/datalens/charts/editor/methods#get-loaded-data)
+for loaded response shapes.
+
+### Linked datasets
+
+For example, set `Meta` to `{"links": {"salesDataset": "ds-sales"}}`, using the
+actual dataset ID. Here `salesDataset` identifies the link and `sales` names
+the query result. Read the dataset definition if the field titles are unknown.
+
+```javascript
+const {buildSource} = require('libs/dataset/v2');
+
+module.exports = {
+    sales: buildSource({
+        datasetId: Editor.getId('salesDataset'),
+        columns: ['Region', 'Revenue'],
+    }),
+};
+```
+
+In a chart's `Prepare` tab, load `const Dataset = require('libs/dataset/v2');`
+and use `Dataset.getDatasetRows({datasetName: 'sales'})`. Pass the exported
+`Sources` key as `datasetName`, then map the rows to the renderer's export.
+For a dataset-backed selector, consume the named source in
+[`Controls`](selector.md#dataset-backed-controls).
+Use the [dataset quickstart](https://yandex.cloud/ru/docs/datalens/charts/editor/quickstart/from-dataset)
+for the complete chart example.
+
+When editing `Sources`, keep source keys, linked objects, and query behavior
+unless the task calls for changing them. Check every consumer, including
+`Prepare` and `Controls`. If the response shape changes, including during a
+migration from a legacy dataset URL to `buildSource`, update affected consumers
+in the same saved revision.
 
 ## Route the task
 

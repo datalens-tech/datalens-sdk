@@ -38,8 +38,8 @@ def build_minimal(client, *, location: EntryLocation):
 
 `prepare` exports an object containing `markdown`, not a bare string. This
 dependency-free smoke test omits `meta`. See the authoritative
-[Prepare contract](https://yandex.cloud/ru/docs/datalens/charts/editor/widgets/markdown#prepare);
-for linked data follow the index's Meta → Sources flow.
+[Prepare contract](https://yandex.cloud/ru/docs/datalens/charts/editor/widgets/markdown#prepare).
+For a dataset source, follow the [linked dataset workflow](_index.md#linked-datasets).
 
 Every setter replaces a complete tab. Re-fetching proves persistence, not
 rendering. See [_index.md](_index.md) and
