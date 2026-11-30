@@ -332,9 +332,9 @@ Editor index replaces the public Editor subtree for that installation.
 | Reading tables from a saved Wizard, QL, or Editor chart | [references/chart-data.md](references/chart-data.md) |
 | Reading rows from a dataset                                                 | [references/dataset-data.md](references/dataset-data.md)                 |
 | Writing, fixing, or reviewing a calculated field or formula                | [references/formulas/_index.md](references/formulas/_index.md)           |
-| A chart built on a dataset                                                 | [references/wizard-charts/_index.md](references/wizard-charts/_index.md) |
-| A chart built on a raw SQL query                                           | [references/ql-charts/_index.md](references/ql-charts/_index.md)         |
-| A custom-code (JavaScript) chart or selector                               | [references/editor-charts/_index.md](references/editor-charts/_index.md) |
+| An Editor chart, a named Editor renderer, or a custom JavaScript chart or selector | [references/editor-charts/_index.md](references/editor-charts/_index.md) |
+| A declarative dataset chart without a requested chart family              | [references/wizard-charts/_index.md](references/wizard-charts/_index.md) |
+| A QL chart or a chart that requires direct SQL with no requested chart family | [references/ql-charts/_index.md](references/ql-charts/_index.md)         |
 | Parameters across Dataset/Wizard, QL, Editor, widgets, dashboards, selectors, or chart clicks | [references/parameters.md](references/parameters.md) |
 | Dashboards: tabs, widgets, selectors, layout, read model                   | [references/dashboards.md](references/dashboards.md)                     |
 | A picture of a saved chart or dashboard; a visual check of a result         | [references/screenshots.md](references/screenshots.md)                   |
@@ -389,13 +389,17 @@ list for the configured client, where `family` is `"wizard"`, `"ql"`, or
 
 ### Which chart family?
 
-- **Wizard** — the default. Dataset-backed, declarative. If the data is
-  (or can be) in a dataset, use wizard.
-- **QL** — chart directly over a SQL query against a connection, bypassing
-  datasets. For ad-hoc / one-off charts where building a dataset is overkill.
-- **Editor** — custom-code and specialized Editor renderers. Last resort, only
-  when wizard cannot express the requirement or on explicit ask; renderer
-  availability differs between installations (see the editor index).
+Honor an explicit chart family or renderer first. For an existing chart, use
+its current family. An Editor chart can take a dataset or a SQL connection as
+its source while staying in the Editor family.
+
+- **Wizard** — the default for a declarative chart when a dataset can supply
+  the data.
+- **QL** — a chart directly over a SQL query against a connection. Use for
+  ad hoc charts that need a direct query.
+- **Editor** — for an explicitly requested Editor chart or a task that needs
+  custom JavaScript or a specialized renderer. Check the installation's
+  renderer capabilities.
 
 Each chart-family directory has an `_index.md` routing table. For every Editor
 task, read the index. Read one renderer leaf when creating a chart or touching

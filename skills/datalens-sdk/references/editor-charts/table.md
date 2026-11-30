@@ -47,7 +47,7 @@ def build_minimal(client, *, location: EntryLocation):
 This dependency-free smoke test omits `meta`. Route column and row variants to
 [Prepare](https://yandex.cloud/ru/docs/datalens/charts/editor/widgets/table#prepare)
 and display options to [Config](https://yandex.cloud/ru/docs/datalens/charts/editor/widgets/table#config).
-For linked data follow the index's Meta → Sources flow.
+For a dataset source, follow the [linked dataset workflow](_index.md#linked-datasets).
 
 Every setter replaces a complete tab. Re-fetching proves persistence, not
 rendering. See [_index.md](_index.md) and

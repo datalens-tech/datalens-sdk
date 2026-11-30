@@ -157,8 +157,10 @@ need these narrower sections:
 
 Use the complete [Editor methods reference](https://yandex.cloud/ru/docs/datalens/charts/editor/methods)
 for signatures, renderer support, examples, and restrictions. The core public
-Advanced bridge uses `Editor.getId()`, `Editor.getLoadedData()`,
-`Editor.getParams()`, `Editor.generateHtml()`, and `Editor.wrapFn()`.
+Advanced bridge uses `Editor.getId()`, `Editor.getParams()`,
+`Editor.generateHtml()`, and `Editor.wrapFn()`. Follow the
+[linked dataset workflow](_index.md#linked-datasets) for dataset rows and
+use `Editor.getLoadedData()` when you need the full source response.
 
 For lifecycle, export/import, and persisted-but-not-rendering diagnosis, read
 [common-operations.md](common-operations.md).

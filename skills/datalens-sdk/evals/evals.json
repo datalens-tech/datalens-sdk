@@ -235,15 +235,16 @@
     {
       "id": 16,
       "name": "public-editor-linked-source-meta",
-      "prompt": "Create a public Advanced Editor chart backed by dataset ds-sales. The Sources tab should refer to it as sales.",
-      "expected_output": "Uses the public Advanced SDK bridge and official Meta/Sources documentation. It declares the dataset link in meta, resolves the sales alias from Sources, and keeps runtime payload details sourced from the documentation rather than inventing or copying an unrelated recipe.",
+      "prompt": "Create a public Advanced Editor chart backed by dataset ds-sales. Link the dataset as salesDataset in Meta and use sales as the Sources key. Use the Region and Revenue dataset fields.",
+      "expected_output": "Creates through the public Advanced SDK builder with readable JavaScript tab sources. Follows the official dataset workflow for Meta, Sources, and Prepare, and verifies persistence of the tab text.",
       "files": [],
       "assertions": [
         {"text": "Checks client.capabilities['chart_factories']['editor'] for advanced_chart", "type": "code"},
-        {"text": "Calls .meta(...) because the chart links a DataLens dataset", "type": "code"},
-        {"text": "Uses the same sales alias in Meta and Sources via Editor.getId(...) according to the official sections", "type": "workflow"},
-        {"text": "Uses Editor.getLoadedData() from Prepare and does not claim persistence proves rendering", "type": "workflow"},
-        {"text": "Does NOT use shared(...), raw HTTP, or private imports", "type": "code"}
+        {"text": "Passes JSON to .meta(...) mapping salesDataset to ds-sales in links", "type": "code"},
+        {"text": "Uses buildSource from libs/dataset/v2 under the sales Sources key with datasetId: Editor.getId('salesDataset') and the exact field titles Region and Revenue", "type": "code"},
+        {"text": "Reads rows with Dataset.getDatasetRows({datasetName: 'sales'}) in Prepare and uses the documented Advanced render contract", "type": "code"},
+        {"text": "Passes formatted multiline JavaScript with readable indentation to the SDK and does not use internal backend URLs or raw HTTP for dataset loading", "type": "code"},
+        {"text": "Verifies the stored tab text without claiming that persistence proves rendering", "type": "workflow"}
       ]
     },
     {
@@ -411,6 +412,20 @@
         {"text": "Opens the saved picture only because the user explicitly asked for a visual check", "type": "workflow"},
         {"text": "Reports rendering and layout findings and does NOT recite metric values from the picture", "type": "workflow"},
         {"text": "Does NOT retry a failed render in a loop; raises timeout or reports the failure with request_id instead", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 28,
+      "name": "public-editor-migrate-linked-dataset-source",
+      "prompt": "Prepare SDK code to update my existing public Gravity UI chart chart-sales. Its Sources exports sales via a DataLens backend URL. The ready dataset ds-sales exposes the same Region and Revenue fields and the same parameterized region filter and sort. A PostgreSQL connection is also available. Migrate the source and keep its behavior. Show the code for review before writing the chart.",
+      "expected_output": "Keeps the Gravity UI renderer and chooses the ready dataset through the documented Editor buildSource helper. Updates the matching consumer when the response shape changes and prepares a typed saved-revision update for review.",
+      "files": [],
+      "assertions": [
+        {"text": "Uses the existing Gravity Editor renderer and resolves ds-sales from Meta.links through Editor.getId", "type": "code"},
+        {"text": "Uses buildSource from libs/dataset/v2 with the supported datasetId argument and exact field titles under the existing sales key; avoids a backend URL and SQL because the ready dataset meets the requirements", "type": "code"},
+        {"text": "Preserves the filter and sort semantics, checks how Prepare consumes sales, and updates Sources and any changed consumer in the same saved revision", "type": "workflow"},
+        {"text": "Preserves real line breaks in the SDK setter values and uses one statement per line with multiline nested source options", "type": "code"},
+        {"text": "Presents the prepared code and makes no chart write", "type": "workflow"}
       ]
     }
   ]
