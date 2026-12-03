@@ -53,6 +53,7 @@ NAMESPACES = {
         "datasets",
         "folders",
         "html_pages",
+        "shared_entries",
         "workbooks",
     ],
     "yacloud": [
@@ -64,6 +65,7 @@ NAMESPACES = {
         "folders",
         "html_pages",
         "licenses",
+        "shared_entries",
         "workbooks",
     ],
 }
@@ -167,7 +169,7 @@ _ENTRY_STATE_SCHEMA_SUPPORTED_KEYS = frozenset({"minLength"})
 _HTML_PAGE_SCHEMA_SUPPORTED_KEYS = frozenset({"maxLength"})
 _SCREENSHOT_SCHEMA_SUPPORTED_KEYS = frozenset({"exclusiveMinimum", "maximum"})
 _TAGGED_RPC_SCHEMA_SUPPORTED_KEYS = frozenset(
-    {"minLength", "maxLength", "pattern", "minimum", "maximum", "minItems", "maxItems"}
+    {"discriminator", "minLength", "maxLength", "pattern", "minimum", "maximum", "minItems", "maxItems"}
 )
 
 
@@ -325,6 +327,7 @@ class RpcNamespaceConfig(TypedDict):
     excluded_routes: NotRequired[tuple[str, ...]]
     installations: NotRequired[tuple[str, ...]]
     alias_only_read: NotRequired[bool]
+    routes: NotRequired[tuple[str, ...]]
 
 
 class RpcOperationMeta(TypedDict):
@@ -348,6 +351,17 @@ class RpcNamespaceContractMeta(TypedDict):
 
 
 RPC_NAMESPACE_CONFIGS: tuple[RpcNamespaceConfig, ...] = (
+    RpcNamespaceConfig(
+        tag="SharedEntry",
+        namespace="shared_entries",
+        routes=(
+            "/rpc/createSharedEntryBinding",
+            "/rpc/getSharedEntryDelegation",
+            "/rpc/getSharedEntryBindings",
+            "/rpc/updateSharedEntryBinding",
+            "/rpc/deleteSharedEntryBinding",
+        ),
+    ),
     RpcNamespaceConfig(tag="SqlQueries", namespace="sql_queries"),
     RpcNamespaceConfig(
         tag="CloudEnvironments", namespace="cloud_environments", installations=("yacloud",), alias_only_read=True
@@ -551,15 +565,32 @@ def _singleton_schema_values(value: object) -> dict[str, str]:
     return result
 
 
-def _one_of_is_provably_disjoint(branches: list[object]) -> bool:
-    singleton_values = [_singleton_schema_values(branch) for branch in branches]
+def _one_of_is_provably_disjoint(
+    branches: list[object],
+    *,
+    component_schemas: Mapping[str, dict[str, object]] | None,
+) -> bool:
+    resolved: list[Mapping[str, object]] = []
+    for branch in branches:
+        seen: set[str] = set()
+        while isinstance(branch, Mapping) and "$ref" in branch:
+            if component_schemas is None:
+                return False
+            name = _schema_ref_name(branch, context="oneOf branch")
+            if name in seen:
+                return False
+            seen.add(name)
+            branch = component_schemas.get(name)
+        if not isinstance(branch, Mapping):
+            return False
+        resolved.append(branch)
+
+    singleton_values = [_singleton_schema_values(branch) for branch in resolved]
     common_keys = set.intersection(*(set(values) for values in singleton_values)) if singleton_values else set()
     if any(len({values[key] for values in singleton_values}) == len(branches) for key in common_keys):
         return True
     primitive_types: list[frozenset[str]] = []
-    for branch in branches:
-        if not isinstance(branch, Mapping):
-            return False
+    for branch in resolved:
         raw_type = branch.get("type")
         values = frozenset(raw_type if isinstance(raw_type, list) else [raw_type])
         if not values or not all(isinstance(item, str) for item in values):
@@ -983,6 +1014,8 @@ def _audit_pydantic_schema_features(
                 )
             if contract.startswith("tagged RPC "):
                 python_name = _wizard_python_field_name(name)
+                if contract == "tagged RPC SharedEntry" and name == "copy":
+                    python_name = "copy_"
                 if not python_name.isidentifier() or python_name.startswith("_"):
                     raise ValueError(
                         f"Unsupported behavior-bearing {contract} schema feature at "
@@ -1043,7 +1076,11 @@ def _audit_pydantic_schema_features(
             raise ValueError(
                 f"{contract} schema feature at {_schema_pointer(pointer, list_key)} must be a non-empty list"
             )
-        if list_key == "oneOf" and require_provably_disjoint_one_of and not _one_of_is_provably_disjoint(children):
+        if (
+            list_key == "oneOf"
+            and require_provably_disjoint_one_of
+            and not _one_of_is_provably_disjoint(children, component_schemas=component_schemas)
+        ):
             raise ValueError(
                 f"Unsupported behavior-bearing {contract} schema feature at "
                 f"{_schema_pointer(pointer, list_key)}: oneOf branches are not provably disjoint"
@@ -1323,10 +1360,12 @@ def build_rpc_namespace_contract_meta(
         for method in sorted(http_methods & path_item.keys()):
             operation = _string_object_dict(path_item[method], context=f"{route}.{method}")
             tags = _string_list(operation.get("tags", []), context=f"{route}.{method}.tags")
-            if config["tag"] in tags:
+            if config["tag"] in tags and ("routes" not in config or route in config["routes"]):
                 selected.append((route, method, path_item, operation))
     if not selected:
         return None
+    if "routes" in config and {route for route, _, _, _ in selected} != set(config["routes"]):
+        raise ValueError(f"tagged RPC {config['tag']} is missing required routes")
 
     components = _string_object_dict(spec.get("components", {}), context="components")
     schemas = _schema_dict(components.get("schemas", {}), context="components.schemas")
@@ -5271,6 +5310,10 @@ def _emit_rpc_namespace_dto(
         contract="tagged RPC",
         empty_object_models=True,
         alias_only_read_schemas=frozenset(alias_only_read_schemas),
+        field_name_overrides={
+            ("SharedEntryBindingEntry", "permissions", "copy"): "copy_",
+            ("WorkbookPermissions", "copy"): "copy_",
+        },
     )
     response_models = response_emitter.emit(alias_only_result_roots | default_result_roots)
     collisions = request_emitter._emitted_components.keys() & response_emitter._emitted_components.keys()

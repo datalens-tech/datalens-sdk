@@ -6,6 +6,9 @@
 
 ### Added
 
+- Add `client.shared_entries` for shared object bindings on Yandex Cloud and
+  Enterprise. Binding lists return typed permissions for entries and workbooks
+  when requested.
 - Support the Activities tab on Yandex Cloud Advanced Editor charts during
   typed creation and updates. Updates to other tabs preserve the saved
   Activities source.
