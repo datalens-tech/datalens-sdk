@@ -166,11 +166,11 @@ def test_shared_binding_listing_exposes_typed_permissions(installation: str) -> 
 
     assert isinstance(items[0], SharedEntryBindingEntry)
     assert isinstance(items[0].permissions, SharedEntryBindingEntryPermissions)
-    assert items[0].permissions.can_copy is True
+    assert items[0].permissions.copy_ is True
     assert items[0].permissions.create_entry_binding is True
     assert isinstance(items[1], SharedEntryBindingWorkbook)
     assert isinstance(items[1].permissions, SharedEntryBindingWorkbookPermissions)
-    assert items[1].permissions.can_copy is False
+    assert items[1].permissions.copy_ is False
     assert items[1].permissions.publish is True
 
 

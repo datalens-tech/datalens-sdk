@@ -1015,7 +1015,7 @@ def _audit_pydantic_schema_features(
             if contract.startswith("tagged RPC "):
                 python_name = _wizard_python_field_name(name)
                 if contract == "tagged RPC SharedEntry" and name == "copy":
-                    python_name = "can_copy"
+                    python_name = "copy_"
                 if not python_name.isidentifier() or python_name.startswith("_"):
                     raise ValueError(
                         f"Unsupported behavior-bearing {contract} schema feature at "
@@ -5311,8 +5311,8 @@ def _emit_rpc_namespace_dto(
         empty_object_models=True,
         alias_only_read_schemas=frozenset(alias_only_read_schemas),
         field_name_overrides={
-            ("SharedEntryBindingEntry", "permissions", "copy"): "can_copy",
-            ("WorkbookPermissions", "copy"): "can_copy",
+            ("SharedEntryBindingEntry", "permissions", "copy"): "copy_",
+            ("WorkbookPermissions", "copy"): "copy_",
         },
     )
     response_models = response_emitter.emit(alias_only_result_roots | default_result_roots)

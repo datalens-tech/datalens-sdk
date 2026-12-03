@@ -6291,7 +6291,7 @@ class GetBucketObjectMetadataResultReadDTO(BaseModel):
 class SharedEntryBindingEntryPermissionsReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
-    can_copy: bool = Field(alias='copy')
+    copy_: bool = Field(alias='copy')
     create_entry_binding: bool = Field(alias='createEntryBinding')
     create_limited_entry_binding: bool = Field(alias='createLimitedEntryBinding')
     delete: bool
@@ -6321,7 +6321,7 @@ class SharedEntryBindingEntryReadDTO(BaseModel):
 class WorkbookPermissionsReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
-    can_copy: bool = Field(alias='copy')
+    copy_: bool = Field(alias='copy')
     delete: bool
     embed: bool
     limited_view: bool = Field(alias='limitedView')

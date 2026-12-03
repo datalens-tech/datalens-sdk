@@ -16,7 +16,7 @@ class SharedEntryBinding:
 
 @dataclass(frozen=True, slots=True)
 class SharedEntryBindingEntryPermissions:
-    can_copy: bool
+    copy_: bool
     create_entry_binding: bool
     create_limited_entry_binding: bool
     delete: bool
@@ -31,7 +31,7 @@ class SharedEntryBindingEntryPermissions:
 
 @dataclass(frozen=True, slots=True)
 class SharedEntryBindingWorkbookPermissions:
-    can_copy: bool
+    copy_: bool
     delete: bool
     embed: bool
     limited_view: bool
