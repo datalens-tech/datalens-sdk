@@ -11,11 +11,27 @@ binding = client.shared_entries.bind(
     delegation=True,
 )
 assert binding.is_delegated
+```
 
+### List bindings
+
+Run this example when the user has authorized reading and displaying the bindings.
+Follow [hard rule 12](../SKILL.md#hard-rules) when handling the results.
+
+```python
 for target in client.shared_entries.list(entry_id=connection.id, entry_as="source"):
     print(target)
+```
 
+### Update delegation
+
+```python
 client.shared_entries.update(source_id=connection.id, target_id=workbook.id, delegation=False)
+```
+
+### Remove a binding
+
+```python
 client.shared_entries.unbind(source_id=connection.id, target_id=workbook.id)
 ```
 

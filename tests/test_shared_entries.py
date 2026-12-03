@@ -147,7 +147,12 @@ def test_shared_binding_listing_exposes_typed_permissions(installation: str) -> 
             },
         ]
     }
-    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=response))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["includePermissionsInfo"] is True
+        return httpx.Response(200, json=response)
+
+    transport = httpx.MockTransport(handler)
     client: DataLensClientEnterprise | DataLensClientYC
     if installation == "enterprise":
         client = DataLensClientEnterprise(base_url="https://enterprise.example.test", auth=None, transport=transport)
@@ -201,6 +206,23 @@ def test_shared_binding_dto_fields_follow_spec() -> None:
     assert contract is not None
     source = codegen._emit_rpc_namespace_dto({"installations": {}, "rpc_namespaces": {"shared_entries": contract}})
     assert "future_flag: bool" in source
+
+
+@pytest.mark.parametrize("by_reference", [False, True])
+def test_shared_binding_codegen_rejects_overlapping_one_of(by_reference: bool) -> None:
+    spec = json.loads((Path(__file__).parents[1] / "spec" / "yacloud.json").read_text())
+    schemas = spec["components"]["schemas"]
+    branches = [{"type": "integer"}, {"type": "number"}]
+    if by_reference:
+        schemas.update(ProbeInteger=branches[0], ProbeNumber=branches[1])
+        branches = [{"$ref": "#/components/schemas/ProbeInteger"}, {"$ref": "#/components/schemas/ProbeNumber"}]
+    schemas["SharedEntryBindingArgs"]["properties"]["overlapProbe"] = {"oneOf": branches}
+    config = next(item for item in codegen.RPC_NAMESPACE_CONFIGS if item["namespace"] == "shared_entries")
+
+    with pytest.raises(
+        ValueError, match=r"/SharedEntryBindingArgs/properties/overlapProbe/oneOf: .*not provably disjoint"
+    ):
+        codegen.build_rpc_namespace_contract_meta(spec, config=config)
 
 
 def test_enterprise_exposes_shared_bindings() -> None:

@@ -565,15 +565,32 @@ def _singleton_schema_values(value: object) -> dict[str, str]:
     return result
 
 
-def _one_of_is_provably_disjoint(branches: list[object]) -> bool:
-    singleton_values = [_singleton_schema_values(branch) for branch in branches]
+def _one_of_is_provably_disjoint(
+    branches: list[object],
+    *,
+    component_schemas: Mapping[str, dict[str, object]] | None,
+) -> bool:
+    resolved: list[Mapping[str, object]] = []
+    for branch in branches:
+        seen: set[str] = set()
+        while isinstance(branch, Mapping) and "$ref" in branch:
+            if component_schemas is None:
+                return False
+            name = _schema_ref_name(branch, context="oneOf branch")
+            if name in seen:
+                return False
+            seen.add(name)
+            branch = component_schemas.get(name)
+        if not isinstance(branch, Mapping):
+            return False
+        resolved.append(branch)
+
+    singleton_values = [_singleton_schema_values(branch) for branch in resolved]
     common_keys = set.intersection(*(set(values) for values in singleton_values)) if singleton_values else set()
     if any(len({values[key] for values in singleton_values}) == len(branches) for key in common_keys):
         return True
     primitive_types: list[frozenset[str]] = []
-    for branch in branches:
-        if not isinstance(branch, Mapping):
-            return False
+    for branch in resolved:
         raw_type = branch.get("type")
         values = frozenset(raw_type if isinstance(raw_type, list) else [raw_type])
         if not values or not all(isinstance(item, str) for item in values):
@@ -1059,7 +1076,11 @@ def _audit_pydantic_schema_features(
             raise ValueError(
                 f"{contract} schema feature at {_schema_pointer(pointer, list_key)} must be a non-empty list"
             )
-        if list_key == "oneOf" and require_provably_disjoint_one_of and not _one_of_is_provably_disjoint(children):
+        if (
+            list_key == "oneOf"
+            and require_provably_disjoint_one_of
+            and not _one_of_is_provably_disjoint(children, component_schemas=component_schemas)
+        ):
             raise ValueError(
                 f"Unsupported behavior-bearing {contract} schema feature at "
                 f"{_schema_pointer(pointer, list_key)}: oneOf branches are not provably disjoint"
@@ -1409,7 +1430,7 @@ def build_rpc_namespace_contract_meta(
                 schema,
                 pointer=f"/schemas/{_json_pointer_token(name)}",
                 contract=f"tagged RPC {config['tag']}",
-                require_provably_disjoint_one_of=config["tag"] != "SharedEntry",
+                require_provably_disjoint_one_of=True,
                 component_schemas=schemas,
             )
             normalized = _normalize_wizard_schema(schema)
