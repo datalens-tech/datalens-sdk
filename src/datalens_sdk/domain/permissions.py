@@ -131,15 +131,14 @@ class EntryPermissionsModificationResult:
     def continuation_required(self) -> bool:
         """The server supplied continuation information, including an empty token.
 
-        The API has no documented input token for resuming this mutation.
-        Do not repeat a successful diff to attempt continuation.
+        Interpret the token using the installation's recursive write contract.
         """
         return self.next_page_token is not None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EntryPermissionsCopyResult:
-    """None records matching snapshots; otherwise preserve the actual write receipt."""
+    """None means the copy mode computed no grant changes."""
 
     modification: EntryPermissionsModificationResult | None
 

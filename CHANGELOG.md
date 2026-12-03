@@ -16,6 +16,9 @@
 - Validate permission arguments before HTTP. ACL copy distinguishes an unchanged
   target from a mutation receipt; write receipts alone do not prove effective
   access. Bundle guidance for selecting the access model and verifying results.
+- Support explicit recursive entry ACL changes with `nested=True` and optional
+  `page` and `page_size` controls. Each call returns the server's receipt for
+  that request.
 
 ## 3.3.1 - 2026-12-03
 

@@ -27,7 +27,13 @@ class PermissionsOperations(Protocol):
     def get_permissions(self, *, entry_id: str) -> EntryPermissions: ...
 
     def modify_permissions(
-        self, *, entry_id: str, diff: EntryPermissionsDiff
+        self,
+        *,
+        entry_id: str,
+        diff: EntryPermissionsDiff,
+        nested: bool = False,
+        page: int | None = None,
+        page_size: int | None = None,
     ) -> EntryPermissionsModificationResult: ...
 
     def suggest_permission_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]: ...

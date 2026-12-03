@@ -32,9 +32,23 @@ class EntryAclPermissionsNamespace:
     def get(self, *, entry_id: str) -> EntryPermissions:
         return self._operations.get_permissions(entry_id=entry_id)
 
-    def modify(self, *, entry_id: str, diff: EntryPermissionsDiff) -> EntryPermissionsModificationResult:
-        """Apply one non-recursive diff, preserving the acknowledgement and continuation."""
-        return self._operations.modify_permissions(entry_id=entry_id, diff=diff)
+    def modify(
+        self,
+        *,
+        entry_id: str,
+        diff: EntryPermissionsDiff,
+        nested: bool = False,
+        page: int | None = None,
+        page_size: int | None = None,
+    ) -> EntryPermissionsModificationResult:
+        """Send one ACL diff, optionally targeting a folder and its descendants.
+
+        With ``nested=True``, ``page`` and ``page_size`` select one write.
+        The receipt retains any continuation token sent by the server.
+        """
+        return self._operations.modify_permissions(
+            entry_id=entry_id, diff=diff, nested=nested, page=page, page_size=page_size
+        )
 
     def suggest_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]:
         return self._operations.suggest_permission_subjects(search_text=search_text)

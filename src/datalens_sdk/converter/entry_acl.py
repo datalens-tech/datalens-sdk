@@ -248,10 +248,17 @@ class EntryAclConverter:
         entry_id: str,
         diff: EntryPermissionsDiff,
         *,
+        nested: bool = False,
+        page: int | None = None,
+        page_size: int | None = None,
         dto_module: EntryAclDtoModule | None = None,
     ) -> dict[str, object]:
         if not isinstance(diff, EntryPermissionsDiff):
             raise ValueError("diff must be an EntryPermissionsDiff")
+        if not isinstance(nested, bool):
+            raise ValueError("nested must be a boolean")
+        if not nested and (page is not None or page_size is not None):
+            raise ValueError("page and page_size require nested=True")
         changes: dict[str, object] = {}
         if diff.added:
             changes["added"] = _changes_payload(diff.added)
@@ -259,9 +266,18 @@ class EntryAclConverter:
             changes["removed"] = _changes_payload(diff.removed)
         if diff.modified:
             changes["modified"] = _changes_payload(diff.modified)
+        payload: dict[str, object] = {"entryId": entry_id, "body": {"diff": changes}, "nested": nested}
+        if page is not None:
+            if isinstance(page, bool) or not isinstance(page, int) or page < 0:
+                raise ValueError("page must be a non-negative integer")
+            payload["page"] = page
+        if page_size is not None:
+            if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
+                raise ValueError("page_size must be a positive integer")
+            payload["pageSize"] = page_size
         return (
             _dto_module(dto_module)
-            .ModifyPermissionsArgsDTO.model_validate({"entryId": entry_id, "body": {"diff": changes}, "nested": False})
+            .ModifyPermissionsArgsDTO.model_validate(payload)
             .model_dump(mode="json", by_alias=True, exclude_unset=True)
         )
 

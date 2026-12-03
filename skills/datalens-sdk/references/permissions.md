@@ -103,7 +103,7 @@ diff = EntryPermissionsDiff(
 )
 receipt = client.permissions.entry_acl.modify(entry_id=entry_id, diff=diff)
 if receipt.continuation_required:
-    raise RuntimeError("Continuation returned; completion unconfirmed; do not repeat the diff")
+    raise RuntimeError("The ACL write returned continuation information")
 ```
 
 The four groups are `acl_view`, `acl_execute`, `acl_edit`, and
@@ -129,22 +129,80 @@ not participant lists.
 identifies the existing group and `new_grant_type` its replacement; keep
 `new_subject=subject` to change only the level. `comment=None` omits it,
 whereas `""` sends an empty comment; read-side `description` is distinct.
-One call sends one non-recursive diff (`nested: false`), even when empty (as
-an empty `diff` object);
-it neither fetches/replaces the full ACL nor retries a server error.
-Recursive writes and pending-request approval/rejection are unavailable.
+Each call sends one diff, including an empty `diff` object when given no
+changes. Pending requests have a separate approval workflow.
 
-The receipt preserves `result` and `next_page_token`.
-`continuation_required` means a token was present, **even `""`**. No
-resumption input is documented, so a token does not prove full completion.
-Do not resend a successful mutation because later verification failed. API
-errors retain code and request ID.
+## Change a folder and its descendants
+
+`entry_acl.modify()` accepts the same `entry_id` argument for folders and
+standalone entries. The SDK validates the write options and sends the ID
+without looking up the entry type. By default, `nested=False` changes only the
+specified entry.
+
+For recursion, pass a folder ID with `nested=True`. The same diff applies to
+the folder and its existing contents at every depth. Use separate entry
+writes to choose different levels or skip specific objects. The recursion
+follows folder containment. On YaTeam, a dashboard write with `nested=True`
+changed only the dashboard ACL. Use
+`dashboard.get_relations(link_direction="from")` to discover direct
+dependencies and manage their ACLs by entry ID.
+
+Each `modify()` call sends one write. With `nested=True`, `page` accepts a
+non-negative integer and `page_size` a positive integer. The receipt preserves
+`result` and the raw `next_page_token`. `continuation_required` is true if the
+server returned a token, including an empty string.
+
+### Continue a recursive write on YaTeam v3
+
+Start with `page=0` or omit `page`. YaTeam applies the first page to the folder
+and the first batch of descendants. Later pages apply the diff to descendants.
+Pass the returned decimal token as an integer `page` using the same folder ID,
+diff, and page size. Keep the tree stable across requests. A receipt without
+`next_page_token` ends the operation. For other installations, verify the
+server's continuation contract before sending another write.
+
+This example uses an existing `folder_id` and the `diff` defined above.
+
+```python
+page = 0
+page_size = 1
+while True:
+    receipt = client.permissions.entry_acl.modify(
+        entry_id=folder_id,
+        diff=diff,
+        nested=True,
+        page=page,
+        page_size=page_size,
+    )
+    token = receipt.next_page_token
+    if token is None:
+        break
+    if not token.isascii() or not token.isdecimal():
+        raise RuntimeError(f"Invalid YaTeam ACL continuation after page {page}: {token!r}")
+    next_page = int(token)
+    if next_page <= page:
+        raise RuntimeError(f"YaTeam ACL continuation did not advance after page {page}")
+    page = next_page
+```
+
+Earlier pages can already have changed ACLs when a later page fails. If a
+write times out or the server returns an unusable token, check the affected
+ACLs before deciding what to send next. See
+[write outcomes](#effective-actions-dependencies-and-write-outcomes) for
+reconciling uncertain writes.
+
+The diff applies to each entry's current grants. YaTeam preserved `acl_edit`
+when a recursive write added `acl_view` for the same subject. A recursive
+`modified` write returned `DLS_NOT_FOUND_GRANT` when a descendant lacked the
+specified original grant. On YaTeam a newly created child can also receive
+its folder's grants at creation time. A subsequent folder-only removal leaves
+those existing child grants in place.
 
 ## Copy permissions between entries
 
-Decide the intended effect first. `mode="replace"` makes the target's
-**granted** ACL match the source, removing target-only grants including admins;
-use it only with explicit replacement intent. `mode="merge"` adds missing
+Decide the intended effect first. `mode="replace"` computes a diff to make the
+target's **granted** ACL match the source, including removal of target-only
+admin grants. Use it only with explicit replacement intent. `mode="merge"` adds missing
 source grants without explicit removal, but the server may normalize a
 subject's levels. `mode` is required and accepts only these two values. An
 unspecified “copy permissions” request is ambiguous:
@@ -170,13 +228,16 @@ field order (`acl_view`, `acl_execute`, `acl_edit`, `acl_adm`) and
 sends surplus additions/removals, including for subjects with multiple levels.
 
 Copy excludes pending requests, participant metadata, and source
-descriptions/comments. Both entries use the same client installation and
-organization. It rejects identical IDs before HTTP, reads both ACLs, then
-sends at most one non-recursive diff to the target. It is not atomic with
-concurrent changes. `result.modification is None` means matching snapshots
-and **no write receipt**; otherwise inspect its
-`EntryPermissionsModificationResult.continuation_required`. A failure raises,
-rather than fabricating a result. Neither outcome proves current equality.
+descriptions/comments. YaTeam v3 testing also found that a level change in
+`replace` preserved the target grant's existing comment. Both entries use the
+same client installation and organization. The SDK rejects identical IDs
+before HTTP, reads both ACLs, and sends at most one diff. When the target is
+a folder, the diff applies to the folder entry alone. Concurrent changes can
+affect the result. `result.modification is None` means
+the selected copy mode computed no grant changes. A merge can have an empty
+diff while the target retains extra grants. If a write took place, inspect its
+`EntryPermissionsModificationResult.continuation_required`. A failure raises
+an exception.
 
 ## Resolve identities and role IDs
 
@@ -285,11 +346,11 @@ transit node; `view` separately reports whether the collection itself can be
 viewed. Preserve the distinction when deciding whether to navigate to a
 descendant.
 
-An entry ACL mutation changes only that entry. Dashboard access may require
-separate rights to charts, datasets, and connections: inspect permitted
-`get_relations()` or known links, check authority for each target, and issue
-only separately authorized grants. Report acknowledged direct changes and
-unresolved dependencies or pending requests.
+[Recursive ACL writes](#change-a-folder-and-its-descendants) follow folder
+containment. Dashboard access may require separate rights to charts, datasets,
+and connections. Inspect permitted `get_relations()` results or known links,
+check authority for each target, and issue only separately authorized grants.
+Report acknowledged direct changes and unresolved dependencies or pending requests.
 
 For a shared connection or dataset bound to a workbook, inspect delegation.
 With delegation, access inside that workbook skips the original shared-object

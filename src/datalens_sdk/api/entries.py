@@ -201,9 +201,19 @@ class EntriesService:
         except ValidationError as exc:
             raise translate_invalid_response_error(operation="getPermissions", reason=str(exc)) from exc
 
-    def modify_permissions(self, *, entry_id: str, diff: EntryPermissionsDiff) -> EntryPermissionsModificationResult:
+    def modify_permissions(
+        self,
+        *,
+        entry_id: str,
+        diff: EntryPermissionsDiff,
+        nested: bool = False,
+        page: int | None = None,
+        page_size: int | None = None,
+    ) -> EntryPermissionsModificationResult:
         try:
-            payload = EntryAclConverter.modify_payload(entry_id, diff, dto_module=self._dto_module)
+            payload = EntryAclConverter.modify_payload(
+                entry_id, diff, nested=nested, page=page, page_size=page_size, dto_module=self._dto_module
+            )
         except (ValueError, TypeError) as exc:
             raise DataLensValidationError(f"modifyPermissions: {exc}") from exc
         raw = self._api.modify_permissions(payload)
