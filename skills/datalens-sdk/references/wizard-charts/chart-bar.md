@@ -96,8 +96,10 @@ chart = client.get.wizard_chart(by_id=chart.id)
 chart = chart.update.axis_title("x", mode="manual", text="Revenue").mode("publish").execute()
 ```
 
-To clear existing value labels, load the chart and call
-`chart.update.labels([]).execute()`.
+To clear value labels in a draft, load the chart and call
+`chart.update.labels([]).execute()`. The update mode defaults to `save`.
+To publish the change for viewers, call
+`chart.update.labels([]).mode("publish").execute()`.
 
 ## Constraints and gotchas
 
