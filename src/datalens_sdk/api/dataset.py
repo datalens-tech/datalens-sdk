@@ -282,7 +282,7 @@ class DatasetService(DatasetOperations):
         if not dataset.id:
             raise ValueError("Cannot move a dataset without an id")
         self._navigation_operations.move_folder_entry(entry_id=dataset.id, location=location, name=name)
-        return self.get_dataset(dataset.id)
+        return self.get_dataset(dataset.id, workbook_id=dataset._workbook_id_for_request())
 
     def get_entry_revisions(self, entry_id: str, options: EntryRevisionsOptions) -> Pager[EntryRevision]:
         return self._entries_service.get_entry_revisions(entry_id, options)

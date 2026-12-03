@@ -32,7 +32,8 @@
 - Preserve workbook context for datasets accessed through a shared connection.
   Dataset data queries, typed updates, and raw replacements can use the
   workbook context supplied when the dataset was fetched or an explicit
-  override. Dataset creation uses the destination workbook for validation.
+  override. Reloads after renaming or moving a dataset preserve its accessing
+  workbook. Dataset creation uses the destination workbook for validation.
 
 ### Documentation
 
