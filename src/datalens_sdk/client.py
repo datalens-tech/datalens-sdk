@@ -26,6 +26,7 @@ from datalens_sdk.api.html_page import HtmlPageAPI, HtmlPageService
 from datalens_sdk.api.lakehouse_operation import LakehouseOperationAPI, LakehouseOperationService
 from datalens_sdk.api.license import LicenseAPI, LicenseService
 from datalens_sdk.api.navigation import NavigationService
+from datalens_sdk.api.permissions import PermissionsAPI, PermissionsService
 from datalens_sdk.api.rest_catalog import RestCatalogAPI, RestCatalogService
 from datalens_sdk.api.screenshot import ScreenshotAPI, ScreenshotService
 from datalens_sdk.api.shared_entries import SharedBindingAPI, SharedEntriesService
@@ -52,6 +53,7 @@ from datalens_sdk.converter.folder import FolderDtoModule
 from datalens_sdk.converter.html_page import HtmlPageDtoModule
 from datalens_sdk.converter.lakehouse_operation import LakehouseOperationDtoModule
 from datalens_sdk.converter.license import LicenseDtoModule
+from datalens_sdk.converter.permissions import PermissionsDtoModule
 from datalens_sdk.converter.rest_catalog import RestCatalogDtoModule
 from datalens_sdk.converter.screenshot import ScreenshotDtoModule
 from datalens_sdk.converter.shared_entries import SharedEntriesDtoModule
@@ -169,6 +171,7 @@ from datalens_sdk.http import (
     HTTPClientProtocol,
     HTTPEventHooks,
 )
+from datalens_sdk.permissions import PermissionsNamespace as PermissionsNamespace
 from datalens_sdk.raw import RawNamespace
 from datalens_sdk.recipes.dashboard_export import DashboardBundleExporter
 
@@ -1172,6 +1175,7 @@ class DataLensClientBase:
     get: GetNamespace
     list: ListNamespace
     navigation: NavigationNamespace
+    permissions: PermissionsNamespace
     raw: RawNamespace
     shared_entries: SharedEntriesService
 
@@ -1362,6 +1366,10 @@ class DataLensClientBase:
         )
         self.data = DataNamespace(self._data_service)
         self.navigation = NavigationNamespace(self._navigation_service)
+        self.permissions = PermissionsNamespace(
+            entries_service,
+            PermissionsService(api=PermissionsAPI(self._http), dto_module=cast(PermissionsDtoModule, dto_module)),
+        )
         if "shared_entries" in self._installation_info["namespaces"]:
             self.shared_entries = SharedEntriesService(
                 api=SharedBindingAPI(self._http), dto_module=cast(SharedEntriesDtoModule, dto_module)

@@ -1972,6 +1972,7 @@
         "datasets",
         "folders",
         "html_pages",
+        "permissions",
         "shared_entries",
         "workbooks"
       ],
@@ -23884,6 +23885,7 @@
         "folders",
         "html_pages",
         "licenses",
+        "permissions",
         "shared_entries",
         "workbooks"
       ],

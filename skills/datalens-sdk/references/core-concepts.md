@@ -14,6 +14,7 @@ Yandex Cloud-only listing extension.
 | `client.list.*`                          | Yandex Cloud resource listing    | lazy `Pager`               |
 | `obj.update` / `.rename()` / `.delete()` | mutate a fetched object          | `.execute()` (update only) |
 | `client.navigation` / `client.raw`       | listing / snapshot import-export | —                          |
+| `client.permissions`                     | [ACLs, roles, identity and effective checks](permissions.md) | result or lazy pager |
 
 ### `client.get.*` — by id only
 
