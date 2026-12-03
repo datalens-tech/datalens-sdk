@@ -1,6 +1,58 @@
 # Changelog
 
-## Unreleased
+## 3.3.1 - 2026-12-03
+
+### Added
+
+- Support the Activities tab on Yandex Cloud Advanced Editor charts during
+  typed creation and updates. Updates to other tabs preserve the saved
+  Activities source.
+- Preserve Yandex Cloud Wizard pivot metadata in `ChartDataTable.aggregation`,
+  including the detail, subtotal, or total level and its grouping columns.
+- Follow dependencies and dependents with `get_relations()` on dashboards,
+  charts, datasets, and connections. The default `max_depth=1` fetches direct
+  links. Pass a larger positive integer to follow links up to that depth, or
+  `max_depth="all"` to find every reachable entry in the chosen direction.
+  The SDK batches entries at the same depth to reduce RPC calls.
+
+### Fixed
+
+- Preserve the concrete client type in `with ... as client` blocks so
+  installation-specific methods retain their types. Subclasses that override
+  `__enter__` and return `self` can annotate the return type with `Self`.
+- Load the connection when typed creation returns only an ID and a null
+  operation. Keep the known connection ID and destination when the read
+  response omits them so callers can bind a dataset source.
+- Refresh the Yandex Cloud OpenAPI snapshot and keep generation compatible
+  with the updated screenshot, chart-data, and Spark contracts.
+- Preserve the API status, code, message, and request ID when a screenshot
+  RPC returns a structured error in an HTTP 200 response. For a wrapped `429`,
+  honor `Retry-After` and retry when the remaining timeout permits it.
+- Allow Wizard field inspection and update resolution when occurrences of the
+  same field have different numeric formatting, date formats, or display titles.
+  Reads and unrelated updates preserve each occurrence's presentation properties.
+  `chart.fields` lists currently referenced fields, deduplicated by GUID, with
+  the first snapshot enriched by its chart-local definition. Slot setters copy
+  the supplied snapshot's decorations when replacing the complete field list.
+
+### Documentation
+
+- Clarify typed connection creates, including the `ai_access_level` default
+  and overrides, `builder.connector`, and the accepted certificate, JSON API
+  header, and PromQL authentication types. Describe how to re-fetch a
+  connection created with a pending operation before binding a source.
+- Document installation-aware DataLens UI links for saved objects in the
+  bundled SDK skill.
+- Correct the Wizard chart dependency example to use `link_direction="from"`.
+  Use `"to"` to find entries that depend on the chart.
+- Document formatting for all Editor tabs in the bundled SDK skill. Prefer
+  `buildSource` for dataset-backed charts and explain how to choose and
+  migrate chart sources.
+
+### Known limitations and follow-up
+
+- Spark cluster updates (`/rpc/updateSparkCluster`) and typed `catalogs` on
+  cluster creation and reads are deferred.
 
 ## 3.3.0 - 2026-11-19
 

@@ -292,6 +292,8 @@ behavior: [references/core-concepts.md](references/core-concepts.md).
   left to right → persist → re-fetch and verify.
 - **Get/List:** use `client.get.*` for a known id and `client.navigation` for
   discovery or pagination.
+- **Links to saved objects:** when sharing SDK results, make each object's
+  name or ID a clickable [DataLens UI link](references/navigation.md#object-links).
 - **Chart data:** after result-handling permission, use `client.data.get_chart_data()`
   or `chart.get_chart_data()`; follow [chart data](references/chart-data.md).
 - **Dashboard state:** `dashboard.get_state(hash)`, `dashboard.new_state(tab)`,
@@ -330,14 +332,15 @@ Editor index replaces the public Editor subtree for that installation.
 | Reading tables from a saved Wizard, QL, or Editor chart | [references/chart-data.md](references/chart-data.md) |
 | Reading rows from a dataset                                                 | [references/dataset-data.md](references/dataset-data.md)                 |
 | Writing, fixing, or reviewing a calculated field or formula                | [references/formulas/_index.md](references/formulas/_index.md)           |
-| A chart built on a dataset                                                 | [references/wizard-charts/_index.md](references/wizard-charts/_index.md) |
-| A chart built on a raw SQL query                                           | [references/ql-charts/_index.md](references/ql-charts/_index.md)         |
-| A custom-code (JavaScript) chart or selector                               | [references/editor-charts/_index.md](references/editor-charts/_index.md) |
+| An Editor chart, a named Editor renderer, or a custom JavaScript chart or selector | [references/editor-charts/_index.md](references/editor-charts/_index.md) |
+| A declarative dataset chart without a requested chart family              | [references/wizard-charts/_index.md](references/wizard-charts/_index.md) |
+| A QL chart or a chart that requires direct SQL with no requested chart family | [references/ql-charts/_index.md](references/ql-charts/_index.md)         |
 | Parameters across Dataset/Wizard, QL, Editor, widgets, dashboards, selectors, or chart clicks | [references/parameters.md](references/parameters.md) |
 | Dashboards: tabs, widgets, selectors, layout, read model                   | [references/dashboards.md](references/dashboards.md)                     |
 | A picture of a saved chart or dashboard; a visual check of a result         | [references/screenshots.md](references/screenshots.md)                   |
 | A dashboard link with `state=`: reading, creating, or editing saved selector values; which widgets they reach | [references/dashboard-state.md](references/dashboard-state.md) |
-| Finding, listing, moving, renaming entities; revision history; containers | [references/navigation.md](references/navigation.md)                     |
+| Finding, listing, linking, moving, or renaming entities; revision history; containers | [references/navigation.md](references/navigation.md)                     |
+| Finding what an entry depends on (`"from"`) or what uses it (`"to"`), directly or through multiple links | [Entry relations](references/navigation.md#entry-relations) |
 | Listing DataLens REST catalogs or selecting one for a Trino cluster (Yandex Cloud only) | [references/rest-catalogs.md](references/rest-catalogs.md)                |
 | Creating, getting, listing, updating, or deleting a Yandex Cloud environment | [references/cloud-environments.md](references/cloud-environments.md) |
 | Creating bucket upload/download URLs, reading object metadata, or listing bucket keys (Yandex Cloud only) | [references/cloud-environment-storage.md](references/cloud-environment-storage.md) |
@@ -386,13 +389,17 @@ list for the configured client, where `family` is `"wizard"`, `"ql"`, or
 
 ### Which chart family?
 
-- **Wizard** — the default. Dataset-backed, declarative. If the data is
-  (or can be) in a dataset, use wizard.
-- **QL** — chart directly over a SQL query against a connection, bypassing
-  datasets. For ad-hoc / one-off charts where building a dataset is overkill.
-- **Editor** — custom-code and specialized Editor renderers. Last resort, only
-  when wizard cannot express the requirement or on explicit ask; renderer
-  availability differs between installations (see the editor index).
+Honor an explicit chart family or renderer first. For an existing chart, use
+its current family. An Editor chart can take a dataset or a SQL connection as
+its source while staying in the Editor family.
+
+- **Wizard** — the default for a declarative chart when a dataset can supply
+  the data.
+- **QL** — a chart directly over a SQL query against a connection. Use for
+  ad hoc charts that need a direct query.
+- **Editor** — for an explicitly requested Editor chart or a task that needs
+  custom JavaScript or a specialized renderer. Check the installation's
+  renderer capabilities.
 
 Each chart-family directory has an `_index.md` routing table. For every Editor
 task, read the index. Read one renderer leaf when creating a chart or touching
@@ -463,7 +470,7 @@ Use the non-executing allowlisted reader from [references/setup.md](references/s
 | `references/chart-data.md`                      | chart tables, typed results, runtime params, execution by ID, limits, and result-handling permission |
 | `references/screenshots.md`                     | server-rendered PNG of a chart or dashboard, result-handling rule, tab and params, temporary link  |
 | `references/dashboard-state.md`                 | saved dashboard states: format, prefixes, orphans, builder rules, `params_for`/`effects`, `url()` |
-| `references/navigation.md`                      | listing/finding/moving entities, revision history; collections, workbooks, folders                                   |
+| `references/navigation.md`                      | finding, listing, and moving entries, entry relations, revision history, collections, workbooks, and folders |
 | `references/rest-catalogs.md`                   | Yandex Cloud REST catalog listing and Trino catalog membership references                                           |
 | `references/trino-clusters.md`                  | Yandex Cloud managed Trino clusters, resource presets, lifecycle, and catalog membership                           |
 | `references/spark-clusters.md`                  | Yandex Cloud managed Spark clusters, resource presets, driver/executor pools, and lifecycle                        |

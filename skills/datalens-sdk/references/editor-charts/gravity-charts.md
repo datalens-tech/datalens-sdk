@@ -15,11 +15,17 @@ PREPARE = """\
 module.exports = {
     chart: {margin: {left: 10, right: 10, top: 10, bottom: 10}},
     series: {
-        data: [{
-            type: 'bar-x',
-            name: 'Fruits',
-            data: [{x: 0, y: 3}, {x: 1, y: 1}, {x: 2, y: 2}],
-        }],
+        data: [
+            {
+                type: 'bar-x',
+                name: 'Fruits',
+                data: [
+                    {x: 0, y: 3},
+                    {x: 1, y: 1},
+                    {x: 2, y: 2},
+                ],
+            },
+        ],
     },
     title: {text: 'Gravity Charts created with datalens_sdk'},
     xAxis: {type: 'category', categories: ['Apples', 'Oranges', 'Grapes']},
@@ -44,8 +50,7 @@ def build_minimal(client, *, location: EntryLocation):
 This dependency-free smoke test omits `meta`. For real option shapes use
 [Prepare](https://yandex.cloud/ru/docs/datalens/charts/editor/widgets/gravity-ui#prepare)
 and [Config](https://yandex.cloud/ru/docs/datalens/charts/editor/widgets/gravity-ui#config).
-For linked data follow the index's Meta → Sources → `Editor.getLoadedData()`
-flow.
+For a dataset source, follow the [linked dataset workflow](_index.md#linked-datasets).
 
 Every setter replaces a complete tab. Re-fetching proves persistence, not
 rendering. See [_index.md](_index.md) and
