@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+<<<<<<< HEAD
+=======
+### Fixed
+
+- Preserve workbook context for datasets accessed through a shared connection.
+  Dataset data queries, typed updates, and raw replacements can use the
+  workbook context supplied when the dataset was fetched or an explicit
+  override. Reloads after renaming or moving a dataset preserve its accessing
+  workbook. Dataset creation uses the destination workbook for validation.
+
+## 3.3.1 - 2026-12-03
+
+>>>>>>> 6a77eba (Preserve dataset workbook context after a folder move)
 ### Added
 
 - Add `client.shared_entries` for shared object bindings on Yandex Cloud and
@@ -107,11 +120,6 @@
   `chart.fields` lists currently referenced fields, deduplicated by GUID, with
   the first snapshot enriched by its chart-local definition. Slot setters copy
   the supplied snapshot's decorations when replacing the complete field list.
-
-- Preserve workbook context for datasets accessed through a shared connection.
-  Dataset data queries, typed updates, and raw replacements can use the
-  workbook context supplied when the dataset was fetched or an explicit
-  override. Dataset creation uses the destination workbook for validation.
 
 ### Documentation
 

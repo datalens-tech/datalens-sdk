@@ -293,6 +293,37 @@ def test_rename_reload_preserves_accessing_workbook() -> None:
     ]
 
 
+@pytest.mark.parametrize("workbook_id", [None, "wb-reader"])
+def test_dataset_move_retains_workbook_context(
+    client: Callable[[RecordedTransport], DataLensClientBase], workbook_id: str | None
+) -> None:
+    class MoveTransport(RecordedTransport):
+        def handler(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path != "/rpc/moveFolderEntry":
+                return super().handler(request)
+            self.requests.append((request.url.path, json.loads(request.content)))
+            self.routes["/rpc/getDataset"] = {**_SNAPSHOT, "key": "destination/Dataset"}
+            return httpx.Response(
+                200, json=[{"entryId": "ds-1", "key": "destination/Dataset", "scope": "dataset", "type": "dataset"}]
+            )
+
+    recorder = MoveTransport({"/rpc/getDataset": _SNAPSHOT, "/rpc/getDatasetData": _DATA})
+    destination = dl.EntryLocation.path("destination")
+    with client(recorder) as sdk:
+        dataset = sdk.get.dataset(by_id="ds-1", workbook_id=workbook_id)
+        moved = dataset.move(destination)
+        assert (moved.id, moved.location, moved.workbook_id) == ("ds-1", destination, None)
+        moved.get_dataset_data(columns=["amount"])
+
+    context = {"workbookId": workbook_id} if workbook_id is not None else {}
+    assert recorder.requests == [
+        ("/rpc/getDataset", {"datasetId": "ds-1", **context}),
+        ("/rpc/moveFolderEntry", {"entryId": "ds-1", "destination": "destination"}),
+        ("/rpc/getDataset", {"datasetId": "ds-1", **context}),
+        ("/rpc/getDatasetData", {"datasetId": "ds-1", "columns": ["amount"], "limit": 500, **context}),
+    ]
+
+
 class LegacyDatasetValidateDTO(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
