@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.3.1 - 2026-12-03
+
 ### Added
 
 - Support the Activities tab on Yandex Cloud Advanced Editor charts during
