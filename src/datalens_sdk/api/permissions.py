@@ -83,7 +83,13 @@ class PermissionsAPI:
         return self._write("/rpc/updateCollectionAccessBindings", payload)
 
     def get_entries(self, payload: dict[str, object]) -> JSONResponse:
-        return self._read("/rpc/getEntriesPermissions", payload)
+        return post_json_response(
+            self._client,
+            "/rpc/getEntriesPermissions",
+            payload,
+            retry_policy=TRANSIENT_RETRY_POLICY,
+            allow_missing_body=not payload["entryIds"],
+        )
 
     def get_bulk(self, payload: dict[str, object]) -> JSONResponse:
         return self._read("/rpc/getPermissionsBulk", payload)

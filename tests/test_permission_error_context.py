@@ -108,3 +108,34 @@ def test_effective_entries_preserves_empty_http_object_response_behavior() -> No
         auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler)
     ) as sdk:
         assert sdk.permissions.effective.get_entries(entry_ids=()) == {}
+
+
+@pytest.mark.parametrize("body", [b"", b"null"], ids=["empty", "null"])
+def test_effective_entries_rejects_missing_result_for_requested_entries(body: bytes) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/rpc/getEntriesPermissions"
+        return httpx.Response(200, content=body, headers={"x-request-id": "effective-read"})
+
+    with (
+        dl.DataLensClientYC(auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler)) as sdk,
+        pytest.raises(dl.InvalidResponseError, match="getEntriesPermissions") as error,
+    ):
+        sdk.permissions.effective.get_entries(entry_ids=("entry",))
+
+    assert error.value.context.request_id == "effective-read"
+    assert error.value.context.request_url == "https://datalens.test/rpc/getEntriesPermissions"
+    assert error.value.context.request_method == "POST"
+    assert error.value.context.attempts == 1
+    assert error.value.context.status_code == 502
+    assert error.value.context.response_status_code == 200
+
+
+def test_effective_entries_accepts_an_empty_result_object_for_requested_entries() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/rpc/getEntriesPermissions"
+        return httpx.Response(200, json={})
+
+    with dl.DataLensClientYC(
+        auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler)
+    ) as sdk:
+        assert sdk.permissions.effective.get_entries(entry_ids=("entry",)) == {}

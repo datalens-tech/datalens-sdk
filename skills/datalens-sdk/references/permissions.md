@@ -133,6 +133,11 @@ whereas `""` sends an empty comment; read-side `description` is distinct.
 Each call sends one diff, including an empty `diff` object when given no
 changes. Pending requests have a separate approval workflow.
 
+YaTeam ignores an `added` grant below an existing level for the same subject
+on the entry. Adding `acl_view` when the subject has only `acl_edit` returns
+an acknowledgement and leaves that grant unchanged. To explicitly lower the level,
+send a `modified` change from `acl_edit` to `acl_view`.
+
 ## Change a folder and its descendants
 
 `entry_acl.modify()` accepts the same `entry_id` argument for folders and
@@ -196,12 +201,11 @@ deciding what to send next. See
 [write outcomes](#effective-actions-dependencies-and-write-outcomes) for
 reconciling uncertain writes.
 
-The diff applies to each entry's current grants. YaTeam preserved `acl_edit`
-when a recursive write added `acl_view` for the same subject. A recursive
-`modified` write returned `DLS_NOT_FOUND_GRANT` when a descendant lacked the
-specified original grant. On YaTeam a newly created child can also receive
-its folder's grants at creation time. A subsequent folder-only removal leaves
-those existing child grants in place.
+The diff applies the same grant rules to each entry's current grants. A YaTeam
+recursive `modified` write returned `DLS_NOT_FOUND_GRANT` when a descendant
+lacked the specified original grant. On YaTeam a newly created child can also
+receive its folder's grants at creation time. A subsequent folder-only removal
+leaves those existing child grants in place.
 
 ## Copy permissions between entries
 
@@ -223,17 +227,18 @@ result = client.permissions.entry_acl.copy(
 ```
 
 The comparison uses participant `name` and ACL level. Matching pairs are
-untouched. On merge, adding `acl_view` to an `acl_edit` subject can keep
-only `acl_edit`; adding `acl_edit` to `acl_view` can replace the latter.
-Do not retry to force a literal union; the SDK has no ACL-level hierarchy.
-For an explicit level replacement, use `modified` instead of adding the
-lower level and removing the higher in one diff: the addition can be ignored
-before removal. Replace-mode copy pairs levels for the same subject in ACL
-field order (`acl_view`, `acl_execute`, `acl_edit`, `acl_adm`) and
-sends surplus additions/removals, including for subjects with multiple levels.
-In YaTeam live tests, replacing from a source with both `acl_view` and
-`acl_edit` onto a target that already had `acl_edit` acknowledged the add-view
-diff. Readback showed the target retained only `acl_edit`.
+untouched. The server applies its grant rules to the diff in both copy modes.
+On YaTeam, a `replace` from a source with `acl_view` and `acl_edit` to a target
+that has only `acl_edit` sends only the `acl_view` addition. The target
+keeps `acl_edit` alone. Adding `acl_edit` to a subject with `acl_view` can
+replace `acl_view`. Read back the target ACL after the acknowledgement and
+report the stored grants.
+
+Replace-mode copy pairs levels for the same subject in ACL field order
+(`acl_view`, `acl_execute`, `acl_edit`, `acl_adm`) and sends surplus additions
+and removals. For an explicit level change, use `modified`. In a diff that
+adds a lower level and removes a higher one, the server can ignore the
+addition before processing the removal.
 
 Copy excludes pending requests, participant metadata, and source
 descriptions/comments. YaTeam v3 testing also found that a level change in
@@ -374,7 +379,9 @@ states; 403, validation errors, malformed responses, and 500s are failures.
 Invalid arguments raise `DataLensValidationError` before HTTP. DTO validation
 failures in `entry_acl.get()` and `.modify()` raise `InvalidResponseError`.
 DTO validation failures in `entry_acl.suggest_subjects()` and other permission
-operations raise `DTOValidationError`. These errors use synthetic 502 status.
+operations raise `DTOValidationError`. When `effective.get_entries()` requests
+one or more IDs, an empty body or JSON `null` raises `InvalidResponseError`.
+A literal `{}` is a valid result. These errors use synthetic 502 status.
 With SDK transport, `context.response_status_code` preserves the original
 HTTP status, and the context includes the request URL and any supplied request
 ID. See

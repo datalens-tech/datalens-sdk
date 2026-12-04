@@ -23,6 +23,12 @@
   response values from validation diagnostics. Expose `client.permissions`
   only when the installed SDK declares the capability.
 
+### Fixed
+
+- Raise `InvalidResponseError` with the original HTTP status and request ID
+  when an effective entry permissions lookup for one or more IDs returns an
+  empty body or JSON `null`.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added

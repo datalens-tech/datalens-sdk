@@ -509,6 +509,7 @@ def post_json_response(
     *,
     retry_policy: RetryPolicy,
     expect_object: bool = True,
+    allow_missing_body: bool = True,
 ) -> JSONResponse:
     """Keep response metadata when using the SDK transport and honor injected client methods."""
     if type(client) is not DataLensHTTPClient:
@@ -518,7 +519,7 @@ def post_json_response(
     response = client._post_json_response(path, body, retry_policy=retry_policy)
     if not expect_object:
         return response
-    if response.payload is None:
+    if response.payload is None and allow_missing_body:
         return replace(response, payload={})
     if not isinstance(response.payload, Mapping):
         error = translate_invalid_response_error(
