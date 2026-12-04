@@ -2,13 +2,37 @@
 
 ## Unreleased
 
-## 3.3.1 - 2026-12-03
-
 ### Added
 
 - Add `client.shared_entries` for shared object bindings on Yandex Cloud and
   Enterprise. Binding lists return typed permissions for entries and workbooks
   when requested.
+- Preserve the collection `browse` effective permission returned by
+  `client.permissions.effective.get_bulk()`, distinct from `view`.
+- Add typed `client.permissions` APIs for entry ACL reads, changes and copy;
+  workbook and collection role reads and changes; shared-entry role reads;
+  effective access checks; and identity lookup. Results preserve pagination,
+  inherited bindings, operation receipts and API errors.
+- Validate permission arguments before HTTP. ACL copy distinguishes an unchanged
+  target from a mutation receipt; write receipts alone do not prove effective
+  access. Bundle guidance for selecting the access model and verifying results.
+- Support explicit recursive entry ACL changes with `nested=True` and optional
+  `page` and `page_size` controls. Each call returns the server's receipt for
+  that request.
+- Preserve request IDs for permission response validation failures and omit
+  response values from validation diagnostics. Expose `client.permissions`
+  only when the installed SDK declares the capability.
+
+### Fixed
+
+- Raise `InvalidResponseError` with the original HTTP status and request ID
+  when an effective entry permissions lookup for one or more IDs returns an
+  empty body or JSON `null`.
+
+## 3.3.1 - 2026-12-03
+
+### Added
+
 - Support the Activities tab on Yandex Cloud Advanced Editor charts during
   typed creation and updates. Updates to other tabs preserve the saved
   Activities source.

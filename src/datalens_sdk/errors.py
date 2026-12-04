@@ -18,6 +18,7 @@ class APIErrorContext:
     request_method: str | None = None
     attempts: int = 1
     retry_after: float | None = None
+    response_status_code: int | None = None  # Actual HTTP status when status_code is synthetic.
 
 
 class DataLensError(Exception):
@@ -130,6 +131,7 @@ def translate_invalid_response_error(
     request_url: str | None = None,
     request_id: str | None = None,
     attempts: int = 1,
+    response_status_code: int | None = None,
 ) -> InvalidResponseError:
     return InvalidResponseError(
         APIErrorContext(
@@ -140,15 +142,29 @@ def translate_invalid_response_error(
             request_id=request_id,
             request_method="POST" if request_url is not None else None,
             attempts=attempts,
+            response_status_code=response_status_code,
         )
     )
 
 
-def translate_dto_validation_error(*, operation: str, reason: str) -> DTOValidationError:
+def translate_dto_validation_error(
+    *,
+    operation: str,
+    reason: str,
+    request_url: str | None = None,
+    request_id: str | None = None,
+    attempts: int = 1,
+    response_status_code: int | None = None,
+) -> DTOValidationError:
     return DTOValidationError(
         APIErrorContext(
             status_code=502,
             code="ERR.DATALENS_SDK.DTO_VALIDATION",
             message=f"Failed to parse response for {operation}: {reason}",
+            request_url=request_url,
+            request_id=request_id,
+            request_method="POST" if request_url is not None else None,
+            attempts=attempts,
+            response_status_code=response_status_code,
         )
     )
