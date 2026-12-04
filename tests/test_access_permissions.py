@@ -6,7 +6,6 @@ import json
 from typing import TYPE_CHECKING, cast
 
 import httpx
-from pydantic import ValidationError
 import pytest
 from typing_extensions import assert_type
 
@@ -126,7 +125,7 @@ def test_binding_malformed_page_raises_dto_validation_error(response: object) ->
     with pytest.raises(dl.DTOValidationError, match="listWorkbookAccessBindings") as error:
         tuple(client(recorder).permissions.workbook.list(workbook_id="w"))
     assert error.value.context.status_code == 502
-    assert isinstance(error.value.__cause__, ValidationError)
+    assert error.value.__cause__ is None
     assert len(recorder.requests) == 1
 
 
@@ -199,7 +198,7 @@ def test_role_write_errors_do_not_repeat(family: str, failure: str) -> None:
     else:
         assert isinstance(error.value, dl.DTOValidationError)
         assert error.value.context.status_code == 502
-        assert isinstance(error.value.__cause__, ValidationError)
+        assert error.value.__cause__ is None
 
 
 def test_local_invalid_role_subject_and_binding_id_rejected_without_http() -> None:
@@ -472,10 +471,13 @@ def test_role_write_requires_explicit_role_subject(subject: object) -> None:
     assert recorder.requests == []
 
 
-def test_missing_delta_sequence_is_local_validation() -> None:
+@pytest.mark.parametrize(
+    "invalid", [None, "", b"", {}, set(), iter(())], ids=["none", "text", "bytes", "mapping", "set", "iterator"]
+)
+def test_invalid_delta_container_is_local_validation(invalid: object) -> None:
     recorder = Recorder()
-    with pytest.raises(dl.DataLensValidationError, match="updateCollectionAccessBindings") as error:
-        client(recorder).permissions.collection.modify(collection_id="c", deltas=cast(list[dl.RoleBindingDelta], None))
+    with client(recorder) as sdk, pytest.raises(dl.DataLensValidationError, match="deltas must be a sequence") as error:
+        sdk.permissions.collection.modify(collection_id="c", deltas=cast(list[dl.RoleBindingDelta], invalid))
     assert isinstance(error.value.__cause__, TypeError)
     assert recorder.requests == []
 

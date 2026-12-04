@@ -156,7 +156,7 @@ Both are `DataLensAPIError` subclasses with a **synthetic 502** context (`e.cont
 
 **Typical causes:** `base_url` pointing at a web UI, a proxy, or a captive portal that returns an HTML page; an enterprise API version the pinned SDK does not understand; a corporate middlebox rewriting responses.
 
-**Handling:** check `e.context.message` — it names the operation and reason. Confirm `base_url` is the API origin, not the UI. If the endpoint is right, this is version drift or a server bug: report the operation, available `e.context.request_id`, and the SDK version. Response validation may not retain the original status or request ID. A malformed write response can leave the outcome unknown; do not replay a permission mutation to obtain a valid receipt.
+**Handling:** check `e.context.message` for the operation and reason. Confirm that `base_url` points to the API. Report the operation, available `e.context.request_id`, and SDK version. SDK transport retains the original response status in `e.context.response_status_code` for permission response validation. Other response validation paths may lack the original status or request ID. A malformed write response can leave the outcome unknown. Reconcile the current state before any further permission mutation.
 
 **What NOT to do:** do not parse the raw body yourself and continue, and do not change the SDK version to "match the server" — package installation and upgrades belong to the calling bootstrap.
 

@@ -8,7 +8,8 @@ resource's access model before choosing an API:
 | Folder-model entry, including a folder or dashboard | `entry_acl.get/modify/copy/suggest_subjects` |
 | Ordinary workbook content | `workbook.list/modify` on its **workbook ID** |
 | Collection roles | `collection.list/modify` |
-| Shared-object roles | `shared_entry.list` on the original entry ID; no write RPC |
+| Roles on a shared original | Read-only through `shared_entry.list` on the original entry ID |
+| Shared-object bindings and delegation | Inspect the source–target binding with [`client.shared_entries`](shared-entries.md) |
 | Authenticated caller's effective actions | `effective.get_entries/get_bulk/get_root_collection` |
 | Installation identity directory | `list_subjects` |
 
@@ -142,8 +143,7 @@ specified entry.
 For recursion, pass a folder ID with `nested=True`. The same diff applies to
 the folder and its existing contents at every depth. Use separate entry
 writes to choose different levels or skip specific objects. The recursion
-follows folder containment. On YaTeam, a dashboard write with `nested=True`
-changed only the dashboard ACL. Use
+follows folder containment. Use
 `dashboard.get_relations(link_direction="from")` to discover direct
 dependencies and manage their ACLs by entry ID.
 
@@ -152,20 +152,24 @@ non-negative integer and `page_size` a positive integer. The receipt preserves
 `result` and the raw `next_page_token`. `continuation_required` is true if the
 server returned a token, including an empty string.
 
-### Continue a recursive write on YaTeam v3
+### Continue a recursive write
 
-Start with `page=0` or omit `page`. YaTeam applies the first page to the folder
-and the first batch of descendants. Later pages apply the diff to descendants.
-Pass the returned decimal token as an integer `page` using the same folder ID,
-diff, and page size. Keep the tree stable across requests. A receipt without
-`next_page_token` ends the operation. For other installations, verify the
-server's continuation contract before sending another write.
+With the decimal-token contract, start with `page=0` or omit `page`. The first
+page covers the folder and the first batch of descendants. Subsequent pages
+cover descendants. Pass the decimal token as an integer `page` with the same
+folder ID, diff, and page size. Keep the tree stable across requests. A receipt
+without `next_page_token` ends the operation. An earlier YaTeam API v3
+probe verified this sequence. In two later YaTeam live runs, both recursive
+scenarios with `page_size=1` timed out on the first paged write before receiving
+a token. Confirm the continuation contract on your installation before sending
+another write.
 
-This example uses an existing `folder_id` and the `diff` defined above.
+This example uses an existing `folder_id`, the `diff` defined above, and a
+`verified_page_size` chosen for the installation and the requested scope.
 
 ```python
 page = 0
-page_size = 1
+page_size = verified_page_size
 while True:
     receipt = client.permissions.entry_acl.modify(
         entry_id=folder_id,
@@ -178,16 +182,17 @@ while True:
     if token is None:
         break
     if not token.isascii() or not token.isdecimal():
-        raise RuntimeError(f"Invalid YaTeam ACL continuation after page {page}: {token!r}")
+        raise RuntimeError(f"Invalid ACL continuation after page {page}")
     next_page = int(token)
     if next_page <= page:
-        raise RuntimeError(f"YaTeam ACL continuation did not advance after page {page}")
+        raise RuntimeError(f"ACL continuation did not advance after page {page}")
     page = next_page
 ```
 
-Earlier pages can already have changed ACLs when a later page fails. If a
-write times out or the server returns an unusable token, check the affected
-ACLs before deciding what to send next. See
+Earlier pages can already have changed ACLs when a later page fails. Keep the
+last acknowledged page and any request ID from the failure. If a write times
+out or the server returns an unusable token, check the affected ACLs before
+deciding what to send next. See
 [write outcomes](#effective-actions-dependencies-and-write-outcomes) for
 reconciling uncertain writes.
 
@@ -200,14 +205,14 @@ those existing child grants in place.
 
 ## Copy permissions between entries
 
-Decide the intended effect first. `mode="replace"` computes a diff to make the
-target's **granted** ACL match the source, including removal of target-only
-admin grants. Use it only with explicit replacement intent. `mode="merge"` adds missing
-source grants without explicit removal, but the server may normalize a
-subject's levels. `mode` is required and accepts only these two values. An
-unspecified “copy permissions” request is ambiguous:
-clarify before writing, and inspect both IDs and grants within the authorized
-scope.
+Decide the intended effect first. `mode="replace"` computes the difference
+between the source and target **granted** ACL snapshots, including removal of
+target-only admin grants. Use it only with explicit replacement intent.
+`mode="merge"` adds missing source grants without explicit removal. Server
+normalization can affect the result in either mode, so read back the granted
+ACL when exact equality matters. `mode` is required and accepts only these two
+values. For an unspecified “copy permissions” request, clarify the intended
+effect and inspect both IDs and grants within the authorized scope.
 
 ```python
 result = client.permissions.entry_acl.copy(
@@ -226,6 +231,9 @@ lower level and removing the higher in one diff: the addition can be ignored
 before removal. Replace-mode copy pairs levels for the same subject in ACL
 field order (`acl_view`, `acl_execute`, `acl_edit`, `acl_adm`) and
 sends surplus additions/removals, including for subjects with multiple levels.
+In YaTeam live tests, replacing from a source with both `acl_view` and
+`acl_edit` onto a target that already had `acl_edit` acknowledged the add-view
+diff. Readback showed the target retained only `acl_edit`.
 
 Copy excludes pending requests, participant metadata, and source
 descriptions/comments. YaTeam v3 testing also found that a level change in
@@ -296,7 +304,9 @@ receipt = client.permissions.workbook.modify(
 ```
 
 Use `collection.list/modify(collection_id=...)` for collections and
-`shared_entry.list(entry_id=...)` to read shared-object roles. List items
+`shared_entry.list(entry_id=...)` to read roles on a shared original. Use the
+[shared entries guide](shared-entries.md#access-and-delegation) to inspect
+whether a workbook uses the original through a delegated binding. List items
 retain `subject_claims`, direct `access_bindings`, and
 `inherited_access_bindings`. Each binding has a `role_id` and nullable
 `inherited_from`; an absent origin is unknown, and a present one may be a
@@ -352,18 +362,20 @@ and connections. Inspect permitted `get_relations()` results or known links,
 check authority for each target, and issue only separately authorized grants.
 Report acknowledged direct changes and unresolved dependencies or pending requests.
 
-For a shared connection or dataset bound to a workbook, inspect delegation.
-With delegation, access inside that workbook skips the original shared-object
-check; without it, the recipient also needs access to the original. A shared
-dataset can depend on a shared connection, so inspect both bindings.
+For a shared connection or dataset, check the relationship and its delegation
+in the [shared entries guide](shared-entries.md#access-and-delegation). Check
+the role assignments on the original only where the access path requires them.
 
 Attempt each permission write once. A post-dispatch timeout, malformed HTTP
 200, or opaque 5xx can leave the outcome unknown: preserve error details,
 reconcile with authorized reads, and do not resend after an uncertain failure
 or failed verification. Bound any read-propagation retry to valid stale
 states; 403, validation errors, malformed responses, and 500s are failures.
-Invalid arguments raise `DataLensValidationError` before HTTP. Malformed ACL
-responses raise `InvalidResponseError`; other permission DTO failures raise
-`DTOValidationError`. Response-validation errors have synthetic 502 context
-and may lack the original status/request ID. See
+Invalid arguments raise `DataLensValidationError` before HTTP. DTO validation
+failures in `entry_acl.get()` and `.modify()` raise `InvalidResponseError`.
+DTO validation failures in `entry_acl.suggest_subjects()` and other permission
+operations raise `DTOValidationError`. These errors use synthetic 502 status.
+With SDK transport, `context.response_status_code` preserves the original
+HTTP status, and the context includes the request URL and any supplied request
+ID. See
 [troubleshooting](troubleshooting.md).

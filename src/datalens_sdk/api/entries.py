@@ -6,6 +6,7 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
+from datalens_sdk.api.permissions import _parse_permission_response, _permission_payload
 from datalens_sdk.converter.entry import EntryMutationConverter, EntryMutationDtoModule
 from datalens_sdk.converter.entry_acl import EntryAclConverter, EntryAclDtoModule, EntryAclSuggestionsConverter
 from datalens_sdk.converter.entry_state import EntryStateConverter, EntryStateDtoModule, EntryStateRecord
@@ -31,7 +32,14 @@ from datalens_sdk.errors import (
     translate_dto_validation_error,
     translate_invalid_response_error,
 )
-from datalens_sdk.http import DEFAULT_RETRY_POLICY, TRANSIENT_RETRY_POLICY, HTTPClientProtocol, RetryPolicy
+from datalens_sdk.http import (
+    DEFAULT_RETRY_POLICY,
+    TRANSIENT_RETRY_POLICY,
+    HTTPClientProtocol,
+    JSONResponse,
+    RetryPolicy,
+    post_json_response,
+)
 
 # The SDK caps each request at 100 input IDs. page_size controls the number of results per request.
 _RELATIONS_BATCH_SIZE = 100
@@ -79,14 +87,16 @@ class EntriesAPI:
     def get_relations(self, payload: dict[str, object]) -> dict[str, object]:
         return self._post_object("/rpc/getEntriesRelations", payload, retry_policy=TRANSIENT_RETRY_POLICY)
 
-    def get_permissions(self, payload: dict[str, object]) -> dict[str, object]:
-        return self._post_object("/rpc/getPermissions", payload, retry_policy=TRANSIENT_RETRY_POLICY)
+    def get_permissions(self, payload: dict[str, object]) -> JSONResponse:
+        return post_json_response(self._client, "/rpc/getPermissions", payload, retry_policy=TRANSIENT_RETRY_POLICY)
 
-    def modify_permissions(self, payload: dict[str, object]) -> dict[str, object]:
-        return self._post_object("/rpc/modifyPermissions", payload, retry_policy=DEFAULT_RETRY_POLICY)
+    def modify_permissions(self, payload: dict[str, object]) -> JSONResponse:
+        return post_json_response(self._client, "/rpc/modifyPermissions", payload, retry_policy=DEFAULT_RETRY_POLICY)
 
-    def suggest_permission_subjects(self, payload: dict[str, object]) -> object | None:
-        return self._client.post_json("/rpc/dlsSuggest", payload, retry_policy=TRANSIENT_RETRY_POLICY)
+    def suggest_permission_subjects(self, payload: dict[str, object]) -> JSONResponse:
+        return post_json_response(
+            self._client, "/rpc/dlsSuggest", payload, retry_policy=TRANSIENT_RETRY_POLICY, expect_object=False
+        )
 
     def move(self, payload: dict[str, object]) -> list[Mapping[str, object]]:
         response = self._response("/rpc/moveFolderEntry", payload)
@@ -191,15 +201,15 @@ class EntriesService:
             raise translate_dto_validation_error(operation="createEntryState", reason=str(exc)) from exc
 
     def get_permissions(self, *, entry_id: str) -> EntryPermissions:
-        try:
-            payload = EntryAclConverter.get_payload(entry_id, dto_module=self._dto_module)
-        except ValidationError as exc:
-            raise DataLensValidationError(f"getPermissions: {exc}") from exc
-        raw = self._api.get_permissions(payload)
-        try:
-            return EntryAclConverter.get_result(raw, dto_module=self._dto_module)
-        except ValidationError as exc:
-            raise translate_invalid_response_error(operation="getPermissions", reason=str(exc)) from exc
+        payload = _permission_payload(
+            "getPermissions", lambda: EntryAclConverter.get_payload(entry_id, dto_module=self._dto_module)
+        )
+        return _parse_permission_response(
+            "getPermissions",
+            self._api.get_permissions(payload),
+            lambda raw: EntryAclConverter.get_result(raw, dto_module=self._dto_module),
+            invalid_response=True,
+        )
 
     def modify_permissions(
         self,
@@ -210,28 +220,28 @@ class EntriesService:
         page: int | None = None,
         page_size: int | None = None,
     ) -> EntryPermissionsModificationResult:
-        try:
-            payload = EntryAclConverter.modify_payload(
+        payload = _permission_payload(
+            "modifyPermissions",
+            lambda: EntryAclConverter.modify_payload(
                 entry_id, diff, nested=nested, page=page, page_size=page_size, dto_module=self._dto_module
-            )
-        except (ValueError, TypeError) as exc:
-            raise DataLensValidationError(f"modifyPermissions: {exc}") from exc
-        raw = self._api.modify_permissions(payload)
-        try:
-            return EntryAclConverter.modify_result(raw, dto_module=self._dto_module)
-        except ValidationError as exc:
-            raise translate_invalid_response_error(operation="modifyPermissions", reason=str(exc)) from exc
+            ),
+        )
+        return _parse_permission_response(
+            "modifyPermissions",
+            self._api.modify_permissions(payload),
+            lambda raw: EntryAclConverter.modify_result(raw, dto_module=self._dto_module),
+            invalid_response=True,
+        )
 
     def suggest_permission_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]:
-        try:
-            payload = EntryAclSuggestionsConverter.payload(search_text, dto_module=self._dto_module)
-        except (ValueError, TypeError) as exc:
-            raise DataLensValidationError(f"dlsSuggest: {exc}") from exc
-        raw = self._api.suggest_permission_subjects(payload)
-        try:
-            return EntryAclSuggestionsConverter.result(raw, dto_module=self._dto_module)
-        except ValidationError as exc:
-            raise translate_dto_validation_error(operation="dlsSuggest", reason=str(exc)) from exc
+        payload = _permission_payload(
+            "dlsSuggest", lambda: EntryAclSuggestionsConverter.payload(search_text, dto_module=self._dto_module)
+        )
+        return _parse_permission_response(
+            "dlsSuggest",
+            self._api.suggest_permission_subjects(payload),
+            lambda raw: EntryAclSuggestionsConverter.result(raw, dto_module=self._dto_module),
+        )
 
     def get_entry_relations(
         self,

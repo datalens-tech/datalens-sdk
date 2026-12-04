@@ -5,11 +5,11 @@ import json
 from typing import TYPE_CHECKING, Literal, cast
 
 import httpx
-from pydantic import ValidationError
 import pytest
 from typing_extensions import assert_type
 
 import datalens_sdk as dl
+from datalens_sdk import client as client_module
 
 ACL_LEVELS: tuple[Literal["acl_view", "acl_execute", "acl_edit", "acl_adm"], ...] = (
     "acl_view",
@@ -735,6 +735,19 @@ def test_public_installations_share_permissions_namespace_and_transport_headers(
         assert request.headers["x-dl-org-id"] == "org-1"
 
 
+def test_permissions_namespace_requires_installation_capability(monkeypatch: pytest.MonkeyPatch) -> None:
+    installations = client_module._load_installations(dl.DataLensClientYC.GENERATED_PACKAGE)
+    installations["yacloud"]["namespaces"].remove("permissions")
+    monkeypatch.setattr(client_module, "_load_installations", lambda _: installations)
+
+    recorder = RecordedTransport()
+    with _client(recorder) as client:
+        assert "permissions" not in client.capabilities["namespaces"]
+        with pytest.raises(dl.NotSupportedError, match="permissions"):
+            _ = client.permissions
+    assert recorder.requests == []
+
+
 @pytest.mark.parametrize("operation", ["get", "modify"])
 @pytest.mark.parametrize("entry_id", [None, 123])
 def test_permissions_validate_entry_id_before_http(operation: str, entry_id: object) -> None:
@@ -806,7 +819,7 @@ def test_permissions_reject_malformed_response(operation: str) -> None:
     with pytest.raises(dl.InvalidResponseError) as error:
         _invoke(_client(recorder), operation)
     assert error.value.context.status_code == 502
-    assert isinstance(error.value.__cause__, ValidationError)
+    assert error.value.__cause__ is None
     assert len(recorder.requests) == 1
 
 
@@ -815,6 +828,19 @@ def test_modify_permissions_rejects_untyped_diff_before_http(diff: object) -> No
     recorder = RecordedTransport()
     with pytest.raises(dl.DataLensValidationError, match="modifyPermissions"):
         _client(recorder).permissions.entry_acl.modify(entry_id="entry-1", diff=cast(dl.EntryPermissionsDiff, diff))
+    assert recorder.requests == []
+
+
+@pytest.mark.parametrize("group", ["added", "removed", "modified"])
+@pytest.mark.parametrize(
+    "invalid", [None, "", b"", {}, set(), iter(())], ids=["none", "text", "bytes", "mapping", "set", "iterator"]
+)
+def test_modify_permissions_rejects_invalid_diff_group_container_before_http(group: str, invalid: object) -> None:
+    recorder = RecordedTransport()
+    diff = dl.EntryPermissionsDiff()
+    object.__setattr__(diff, group, invalid)
+    with _client(recorder) as client, pytest.raises(dl.DataLensValidationError, match="sequence"):
+        client.permissions.entry_acl.modify(entry_id="entry-1", diff=diff)
     assert recorder.requests == []
 
 
@@ -828,6 +854,7 @@ def test_modify_permissions_does_not_repeat_after_invalid_json_response() -> Non
 
     assert len(recorder.requests) == 1
     assert error.value.context.request_id == "invalid-json"
+    assert error.value.context.response_status_code == 200
     assert isinstance(error.value.__cause__, ValueError)
 
 
@@ -840,7 +867,9 @@ def test_modify_permissions_does_not_repeat_after_timeout() -> None:
         raise original
 
     with (
-        dl.DataLensClientYC(auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler)) as sdk,
+        dl.DataLensClientYC(
+            auth=None, base_url="https://datalens.test/datalens/", transport=httpx.MockTransport(handler)
+        ) as sdk,
         pytest.raises(dl.DataLensTransportError) as error,
     ):
         sdk.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
@@ -848,3 +877,4 @@ def test_modify_permissions_does_not_repeat_after_timeout() -> None:
     assert len(requests) == 1
     assert error.value.__cause__ is original
     assert error.value.attempts == 1
+    assert error.value.url == str(requests[0].url) == "https://datalens.test/datalens/rpc/modifyPermissions"

@@ -204,6 +204,8 @@ def _permission_set(
 def _changes_payload(
     changes: Sequence[EntryPermissionGrant | EntryPermissionModification],
 ) -> dict[str, list[dict[str, object]]]:
+    if not isinstance(changes, Sequence) or isinstance(changes, (str, bytes, bytearray, memoryview)):
+        raise TypeError("ACL change groups must be sequences of grants or modifications")
     groups: dict[str, list[dict[str, object]]] = {}
     for change in changes:
         if not isinstance(change, (EntryPermissionGrant, EntryPermissionModification)):
@@ -260,12 +262,10 @@ class EntryAclConverter:
         if not nested and (page is not None or page_size is not None):
             raise ValueError("page and page_size require nested=True")
         changes: dict[str, object] = {}
-        if diff.added:
-            changes["added"] = _changes_payload(diff.added)
-        if diff.removed:
-            changes["removed"] = _changes_payload(diff.removed)
-        if diff.modified:
-            changes["modified"] = _changes_payload(diff.modified)
+        for name, group in (("added", diff.added), ("removed", diff.removed), ("modified", diff.modified)):
+            converted_group = _changes_payload(group)
+            if converted_group:
+                changes[name] = converted_group
         payload: dict[str, object] = {"entryId": entry_id, "body": {"diff": changes}, "nested": nested}
         if page is not None:
             if isinstance(page, bool) or not isinstance(page, int) or page < 0:

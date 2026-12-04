@@ -19,6 +19,9 @@
 - Support explicit recursive entry ACL changes with `nested=True` and optional
   `page` and `page_size` controls. Each call returns the server's receipt for
   that request.
+- Preserve request IDs for permission response validation failures and omit
+  response values from validation diagnostics. Expose `client.permissions`
+  only when the installed SDK declares the capability.
 
 ## 3.3.1 - 2026-12-03
 

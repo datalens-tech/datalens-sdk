@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 import logging
 import math
@@ -129,6 +129,15 @@ DEFAULT_RETRY_POLICY = RetryPolicy()
 TRANSIENT_RETRY_POLICY = RetryPolicy(max_attempts=3)
 
 
+@dataclass(frozen=True, slots=True)
+class JSONResponse:
+    payload: object
+    request_url: str | None = None
+    request_id: str | None = None
+    attempts: int = 1
+    response_status_code: int | None = None
+
+
 class HTTPClientProtocol(Protocol):
     def post_json(
         self,
@@ -192,7 +201,7 @@ class DataLensHTTPClient:
         self.close()
 
     def _url(self, path: str) -> str:
-        return str(self._client.base_url.join(path))
+        return str(self._client.build_request("POST", path).url)
 
     @staticmethod
     def _operation(path: str) -> str:
@@ -291,6 +300,16 @@ class DataLensHTTPClient:
         retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> object | None:
+        return self._post_json_response(path, body, retry_policy=retry_policy, accept_response=accept_response).payload
+
+    def _post_json_response(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy,
+        accept_response: ResponseAcceptancePredicate | None = None,
+    ) -> JSONResponse:
         operation = self._operation(path)
         url = self._url(path)
         deadline = time.perf_counter() + retry_policy.total_timeout
@@ -408,7 +427,7 @@ class DataLensHTTPClient:
                         attempt,
                     )
                     response.close()
-                    return candidate_payload
+                    return self._json_response(response, candidate_payload, attempts=attempt)
 
             try:
                 response.raise_for_status()
@@ -420,7 +439,7 @@ class DataLensHTTPClient:
 
             if not response.content:
                 response.close()
-                return None
+                return self._json_response(response, None, attempts=attempt)
             try:
                 payload: object = response.json()
             except ValueError as exc:
@@ -430,6 +449,7 @@ class DataLensHTTPClient:
                     request_url=str(response.request.url),
                     request_id=request_id,
                     attempts=attempt,
+                    response_status_code=response.status_code,
                 )
                 self._log_api_error(invalid_error, operation=operation)
                 response.close()
@@ -442,9 +462,19 @@ class DataLensHTTPClient:
                     response.close()
                     raise self._transform_api_error(api_error)
             response.close()
-            return payload
+            return self._json_response(response, payload, attempts=attempt)
 
         raise AssertionError("retry loop must return or raise")
+
+    @staticmethod
+    def _json_response(response: httpx.Response, payload: object, *, attempts: int) -> JSONResponse:
+        return JSONResponse(
+            payload=payload,
+            request_url=str(response.request.url),
+            request_id=response.headers.get("x-request-id"),
+            attempts=attempts,
+            response_status_code=response.status_code,
+        )
 
     def post_json_object(
         self,
@@ -470,3 +500,35 @@ class DataLensHTTPClient:
             self._log_api_error(invalid_error, operation=self._operation(path))
             raise invalid_error
         return cast(dict[str, object], dict(payload))
+
+
+def post_json_response(
+    client: HTTPClientProtocol,
+    path: str,
+    body: Mapping[str, object],
+    *,
+    retry_policy: RetryPolicy,
+    expect_object: bool = True,
+) -> JSONResponse:
+    """Keep response metadata when using the SDK transport and honor injected client methods."""
+    if type(client) is not DataLensHTTPClient:
+        post = client.post_json_object if expect_object else client.post_json
+        return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
+
+    response = client._post_json_response(path, body, retry_policy=retry_policy)
+    if not expect_object:
+        return response
+    if response.payload is None:
+        return replace(response, payload={})
+    if not isinstance(response.payload, Mapping):
+        error = translate_invalid_response_error(
+            operation=path.removeprefix("/rpc/"),
+            reason="response root is not an object",
+            request_url=response.request_url,
+            request_id=response.request_id,
+            attempts=response.attempts,
+            response_status_code=response.response_status_code,
+        )
+        client._log_api_error(error, operation=path.removeprefix("/rpc/"))
+        raise error
+    return response

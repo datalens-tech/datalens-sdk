@@ -1366,10 +1366,11 @@ class DataLensClientBase:
         )
         self.data = DataNamespace(self._data_service)
         self.navigation = NavigationNamespace(self._navigation_service)
-        self.permissions = PermissionsNamespace(
-            entries_service,
-            PermissionsService(api=PermissionsAPI(self._http), dto_module=cast(PermissionsDtoModule, dto_module)),
-        )
+        if "permissions" in self._installation_info["namespaces"]:
+            self.permissions = PermissionsNamespace(
+                entries_service,
+                PermissionsService(api=PermissionsAPI(self._http), dto_module=cast(PermissionsDtoModule, dto_module)),
+            )
         if "shared_entries" in self._installation_info["namespaces"]:
             self.shared_entries = SharedEntriesService(
                 api=SharedBindingAPI(self._http), dto_module=cast(SharedEntriesDtoModule, dto_module)

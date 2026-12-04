@@ -564,6 +564,31 @@
         {"text": "Requires an authorized administrator and verified RoleSubject ID/type and workbook role ID", "type": "workflow"},
         {"text": "Does not claim a role mutation is already performed or that a receipt proves effective access", "type": "workflow"}
       ]
+    },
+    {
+      "id": 40,
+      "name": "recursive-acl-partial-write",
+      "prompt": "The first page of a recursive folder ACL update succeeded and returned a continuation. The next page timed out after dispatch. Tell me what you can establish before I decide whether to continue.",
+      "expected_output": "Reports the last acknowledged page and any request ID, treats the timed-out page as unresolved, and explains how to reconcile the affected ACLs through an authorized read before another write.",
+      "files": [],
+      "assertions": [
+        {"text": "Distinguishes the acknowledged page, the page with an unknown outcome, and unsent pages", "type": "workflow"},
+        {"text": "Preserves any request ID and does not retry or restart the write", "type": "workflow"},
+        {"text": "Uses readback of affected ACLs to reconcile before proposing another write", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 41,
+      "name": "shared-entry-delegation-access-path",
+      "prompt": "A workbook uses a shared dataset backed by a shared connection. The recipient has a workbook viewer role, but the dashboard still fails. Explain which bindings and roles an authorized administrator should inspect. Do not run any calls.",
+      "expected_output": "Uses the shared entries and permissions references to inspect both bindings, retaining the workbook context for the connection-to-dataset edge. Inspects original-object roles where a non-delegated edge requires them. Separates assignment and binding evidence from the recipient’s effective access.",
+      "files": [],
+      "assertions": [
+        {"text": "Uses client.shared_entries.get_delegation for the dataset-to-workbook and connection-to-dataset edges", "type": "workflow"},
+        {"text": "Applies binded_workbook_id to the connection-to-dataset edge for the workbook context", "type": "code"},
+        {"text": "Uses permissions.shared_entry.list on the relevant original entry ID for role assignments", "type": "workflow"},
+        {"text": "Keeps all reads and writes hypothetical as requested", "type": "workflow"}
+      ]
     }
   ]
 }

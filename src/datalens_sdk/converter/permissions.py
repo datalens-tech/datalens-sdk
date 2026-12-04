@@ -384,6 +384,8 @@ class AccessBindingsConverter:
 
 
 def _deltas(deltas: Sequence[RoleBindingDelta]) -> list[dict[str, object]]:
+    if not isinstance(deltas, Sequence) or isinstance(deltas, (str, bytes, bytearray, memoryview)):
+        raise TypeError("deltas must be a sequence of RoleBindingDelta values")
     result: list[dict[str, object]] = []
     for delta in deltas:
         if not isinstance(delta, RoleBindingDelta):
