@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
+    from datalens_sdk.domain.permissions import EntryPermissionsModificationResult
 
 
 @dataclass(slots=True)
@@ -78,6 +79,28 @@ class DataLensTransportError(DataLensError):
         self.attempts = attempts
         self.reason = reason
         super().__init__(f"DataLens transport error (request={method} {url} attempts={attempts}): {reason}")
+
+
+class RecursivePermissionsError(DataLensError):
+    """A recursive ACL write stopped with the recorded acknowledgements and cause."""
+
+    def __init__(
+        self,
+        *,
+        entry_id: str,
+        page: int | None,
+        acknowledged: tuple[EntryPermissionsModificationResult, ...],
+        error: DataLensError,
+    ) -> None:
+        self.entry_id = entry_id
+        self.page = page
+        self.acknowledged = acknowledged
+        self.error = error
+        position = "the initial page" if page is None else f"page {page}"
+        super().__init__(
+            f"Recursive ACL write for {entry_id!r} stopped at {position} "
+            f"with {len(acknowledged)} acknowledged writes ({error})"
+        )
 
 
 class BadRequestError(DataLensAPIError):

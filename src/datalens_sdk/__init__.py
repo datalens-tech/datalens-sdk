@@ -321,6 +321,7 @@ from datalens_sdk.errors import (
     NotFoundError,
     NotSupportedError,
     RateLimitError,
+    RecursivePermissionsError,
     ServerError,
     UnauthorizedError,
 )
@@ -550,6 +551,7 @@ __all__ = [
     "RawQLChartReplace",
     "RawWizardChartCreate",
     "RawWizardChartReplace",
+    "RecursivePermissionsError",
     "RelativeDate",
     "RelativeDateInterval",
     "ResponseAcceptancePredicate",

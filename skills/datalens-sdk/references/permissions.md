@@ -99,10 +99,10 @@ pending = acl.pending_permissions.acl_view
 from datalens_sdk import EntryPermissionGrant, EntryPermissionsDiff
 
 # Supply a verified ACL subject ID for this installation.
-diff = EntryPermissionsDiff(
+change = EntryPermissionsDiff(
     added=(EntryPermissionGrant(subject=verified_acl_subject, grant_type="acl_view"),),
 )
-receipt = client.permissions.entry_acl.modify(entry_id=entry_id, diff=diff)
+receipt = client.permissions.entry_acl.modify(entry_id=entry_id, diff=change)
 if receipt.continuation_required:
     raise RuntimeError("The ACL write returned continuation information")
 ```
@@ -152,54 +152,41 @@ follows folder containment. Use
 `dashboard.get_relations(link_direction="from")` to discover direct
 dependencies and manage their ACLs by entry ID.
 
-Each `modify()` call sends one write. With `nested=True`, `page` accepts a
-non-negative integer and `page_size` a positive integer. The receipt preserves
-`result` and the raw `next_page_token`. `continuation_required` is true if the
-server returned a token, including an empty string.
+For manual page control with `nested=True`, supply `page` or `page_size`.
+`page` accepts a non-negative integer and `page_size` a positive integer.
+The call sends a single page and preserves the raw `next_page_token` in the
+receipt. Use `page=0` and omit `page_size` to request just the first page at
+the server's default size. `continuation_required` is true if a token is
+present, including an empty string.
 
 ### Continue a recursive write
 
-With the decimal-token contract, start with `page=0` or omit `page`. The first
-page covers the folder and the first batch of descendants. Subsequent pages
-cover descendants. Pass the decimal token as an integer `page` with the same
-folder ID, diff, and page size. Keep the tree stable across requests. A receipt
-without `next_page_token` ends the operation. An earlier YaTeam API v3
-probe verified this sequence. In two later YaTeam live runs, both recursive
-scenarios with `page_size=1` timed out on the first paged write before receiving
-a token. Confirm the continuation contract on your installation before sending
-another write.
-
-This example uses an existing `folder_id`, the `diff` defined above, and a
-`verified_page_size` chosen for the installation and the requested scope.
+Call `entry_acl.modify()` with `nested=True` and omit both page controls to
+apply the change across a folder. On installations with advancing decimal
+tokens, the SDK follows all pages at the server's default page size and
+returns the final receipt. Both modes return an `EntryPermissionsModificationResult`.
+Automatic traversal sends the same change on every request and supplies `page`
+only after a response returns a token. Keep folder membership stable throughout
+the operation. This example uses the `change` defined above.
 
 ```python
-page = 0
-page_size = verified_page_size
-while True:
-    receipt = client.permissions.entry_acl.modify(
-        entry_id=folder_id,
-        diff=diff,
-        nested=True,
-        page=page,
-        page_size=page_size,
-    )
-    token = receipt.next_page_token
-    if token is None:
-        break
-    if not token.isascii() or not token.isdecimal():
-        raise RuntimeError(f"Invalid ACL continuation after page {page}")
-    next_page = int(token)
-    if next_page <= page:
-        raise RuntimeError(f"ACL continuation did not advance after page {page}")
-    page = next_page
+receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True)
 ```
 
-Earlier pages can already have changed ACLs when a later page fails. Keep the
-last acknowledged page and any request ID from the failure. If a write times
-out or the server returns an unusable token, check the affected ACLs before
-deciding what to send next. See
-[write outcomes](#effective-actions-dependencies-and-write-outcomes) for
-reconciling uncertain writes.
+YaTeam API v3 live checks applied ADD, MODIFY, and REMOVE in a folder with
+51 descendants, crossing the default batch size of 50. Separate YaTeam runs
+with explicit `page_size=1` encountered timeouts or errors. Use the server's
+default page size on YaTeam. Verify the continuation contract before using
+automatic traversal on another installation.
+
+A failed write or unusable token stops automatic traversal with
+`RecursivePermissionsError`. Its `acknowledged` tuple contains every receipt
+received before stopping, including a receipt with an unusable token. `page`
+identifies where the operation stopped (`None` for the first request). `error`
+retains the underlying SDK error and any response request ID. The SDK stops
+without replaying a page or restarting the traversal. Earlier pages and the
+failed page may have changed ACLs. Read back the affected entries before any
+further write. See [write outcomes](#effective-actions-dependencies-and-write-outcomes).
 
 The diff applies the same grant rules to each entry's current grants. A YaTeam
 recursive `modified` write returned `DLS_NOT_FOUND_GRANT` when a descendant

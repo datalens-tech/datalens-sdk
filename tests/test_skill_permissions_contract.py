@@ -30,31 +30,31 @@ def test_recursive_acl_example_stops_without_replaying_a_failed_page(failure: st
             raise httpx.ReadTimeout("timed out", request=request)
         return httpx.Response(200, json={"result": "ok", "nextPageToken": "1"})
 
-    expected_error = dl.DataLensError if failure == "timeout" else RuntimeError
-    message = "timed out" if failure == "timeout" else "did not advance after page 1"
     with (
         dl.DataLensClientYC(auth=None, transport=httpx.MockTransport(handler)) as client,
-        pytest.raises(expected_error, match=message),
+        pytest.raises(dl.RecursivePermissionsError) as caught,
     ):
         exec(
             compile(example[1], str(REFERENCES / "permissions.md"), "exec"),
             {
                 "client": client,
-                "diff": dl.EntryPermissionsDiff(
+                "change": dl.EntryPermissionsDiff(
                     added=(dl.EntryPermissionGrant(subject="fixture-principal", grant_type="acl_view"),)
                 ),
                 "folder_id": "folder-id",
-                "verified_page_size": 5,
             },
         )
 
+    error = caught.value
+    assert error.page == 1
+    expected_error = dl.DataLensTransportError if failure == "timeout" else dl.InvalidResponseError
+    assert isinstance(error.error, expected_error)
     shared = {
         "entryId": "folder-id",
         "body": {"diff": {"added": {"acl_view": [{"subject": "fixture-principal"}]}}},
         "nested": True,
-        "pageSize": 5,
     }
-    assert requests == [{**shared, "page": 0}, {**shared, "page": 1}]
+    assert requests == [shared, {**shared, "page": 1}]
 
 
 def test_delegation_example_checks_each_edge_in_the_correct_context() -> None:

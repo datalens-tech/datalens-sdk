@@ -16,9 +16,11 @@
 - Validate permission arguments before HTTP. ACL copy distinguishes an unchanged
   target from a mutation receipt; write receipts alone do not prove effective
   access. Bundle guidance for selecting the access model and verifying results.
-- Support explicit recursive entry ACL changes with `nested=True` and optional
-  `page` and `page_size` controls. Each call returns the server's receipt for
-  that request.
+- Apply folder ACL changes through `entry_acl.modify(..., nested=True)`.
+  Follow advancing decimal tokens at the default page size and return the
+  final receipt. Explicit `page` or `page_size` controls select a single page.
+  If traversal stops, `RecursivePermissionsError` preserves acknowledged
+  receipts and the underlying SDK error. The SDK does not replay a failed page.
 - Preserve request IDs for permission response validation failures and omit
   response values from validation diagnostics. Expose `client.permissions`
   only when the installed SDK declares the capability.

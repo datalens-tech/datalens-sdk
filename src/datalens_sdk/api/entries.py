@@ -6,7 +6,7 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
-from datalens_sdk.api.permissions import _parse_permission_response, _permission_payload
+from datalens_sdk.api.permissions import _parse_permission_response, _permission_payload, _permission_response_error
 from datalens_sdk.converter.entry import EntryMutationConverter, EntryMutationDtoModule
 from datalens_sdk.converter.entry_acl import EntryAclConverter, EntryAclDtoModule, EntryAclSuggestionsConverter
 from datalens_sdk.converter.entry_state import EntryStateConverter, EntryStateDtoModule, EntryStateRecord
@@ -28,7 +28,9 @@ from datalens_sdk.domain.permissions import (
 )
 from datalens_sdk.domain.revisions import EntryRevision, EntryRevisionsOptions
 from datalens_sdk.errors import (
+    DataLensError,
     DataLensValidationError,
+    RecursivePermissionsError,
     translate_dto_validation_error,
     translate_invalid_response_error,
 )
@@ -43,6 +45,20 @@ from datalens_sdk.http import (
 
 # The SDK caps each request at 100 input IDs. page_size controls the number of results per request.
 _RELATIONS_BATCH_SIZE = 100
+
+
+def _next_recursive_acl_page(token: str, page: int | None, response: JSONResponse) -> int:
+    try:
+        next_page = int(token) if token.isascii() and token.isdecimal() else None
+    except ValueError:
+        next_page = None
+    if next_page is None:
+        reason = "nextPageToken is not a supported decimal page number"
+    elif next_page <= (page or 0):
+        reason = "nextPageToken did not advance"
+    else:
+        return next_page
+    raise _permission_response_error("modifyPermissions", response, reason, invalid_response=True)
 
 
 class EntriesAPI:
@@ -226,12 +242,42 @@ class EntriesService:
                 entry_id, diff, nested=nested, page=page, page_size=page_size, dto_module=self._dto_module
             ),
         )
-        return _parse_permission_response(
+        if nested and page is None and page_size is None:
+            return self._modify_permissions_recursive(entry_id=entry_id, payload=payload)
+        receipt, _ = self._modify_permissions_page(payload)
+        return receipt
+
+    def _modify_permissions_recursive(
+        self, *, entry_id: str, payload: dict[str, object]
+    ) -> EntryPermissionsModificationResult:
+        acknowledged: list[EntryPermissionsModificationResult] = []
+        page: int | None = None
+        while True:
+            try:
+                receipt, response = self._modify_permissions_page(
+                    payload if page is None else {**payload, "page": page}
+                )
+                acknowledged.append(receipt)
+                token = receipt.next_page_token
+                if token is None:
+                    return receipt
+                page = _next_recursive_acl_page(token, page, response)
+            except DataLensError as error:
+                raise RecursivePermissionsError(
+                    entry_id=entry_id, page=page, acknowledged=tuple(acknowledged), error=error
+                ) from error
+
+    def _modify_permissions_page(
+        self, payload: dict[str, object]
+    ) -> tuple[EntryPermissionsModificationResult, JSONResponse]:
+        response = self._api.modify_permissions(payload)
+        receipt = _parse_permission_response(
             "modifyPermissions",
-            self._api.modify_permissions(payload),
+            response,
             lambda raw: EntryAclConverter.modify_result(raw, dto_module=self._dto_module),
             invalid_response=True,
         )
+        return receipt, response
 
     def suggest_permission_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]:
         payload = _permission_payload(

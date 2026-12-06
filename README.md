@@ -118,11 +118,13 @@ The client groups operations by intent:
 - Returned resources provide operations such as `.move()`, `.rename()`, `.update`, and `.delete()`.
 - `EntryLocation` identifies a destination path, workbook, or collection.
 - `client.permissions.entry_acl` reads, modifies and copies folder-model ACLs.
-  `permissions.workbook` and `.collection` list roles and apply explicit deltas;
-  `.shared_entry` lists original-object roles, `.effective` checks server-reported
-  actions, and `.list_subjects()` searches the identity directory. See the
-  [permissions guide](skills/datalens-sdk/references/permissions.md) for target
-  selection, verified identity inputs, pagination and operation receipts.
+  `entry_acl.modify(..., nested=True)` applies the same change to a folder and
+  its descendants, following the server's default-sized pages when both page
+  controls are omitted. Use `permissions.workbook` and `.collection` to list
+  roles and apply explicit deltas. `.shared_entry` lists original-object roles,
+  `.effective` checks server-reported actions, and `.list_subjects()` searches
+  the identity directory. The [permissions guide](skills/datalens-sdk/references/permissions.md)
+  covers target selection, verified identity inputs, pagination and operation receipts.
 
 For example, create a workbook and use the returned object directly as a destination:
 

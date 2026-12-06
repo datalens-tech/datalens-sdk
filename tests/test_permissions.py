@@ -369,7 +369,7 @@ def test_modify_permissions_omits_unset_comments_and_unused_diff_groups() -> Non
     }
 
 
-@pytest.mark.parametrize("next_page_token", [None, "continue-1", ""])
+@pytest.mark.parametrize("next_page_token", [None, "continue-1", "", "1"])
 def test_modify_permissions_preserves_continuation_without_repeating_mutation(next_page_token: str | None) -> None:
     response = {"result": "ok"}
     if next_page_token is not None:
@@ -386,28 +386,25 @@ def test_modify_permissions_preserves_continuation_without_repeating_mutation(ne
 
 
 @pytest.mark.parametrize(
-    ("page", "page_size", "paging_payload", "next_page_token"),
+    ("page", "page_size", "paging_payload"),
     [
-        (None, None, {}, None),
-        (None, 1, {"pageSize": 1}, "1"),
-        (0, 1, {"page": 0, "pageSize": 1}, "1"),
+        (0, None, {"page": 0}),
+        (None, 1, {"pageSize": 1}),
+        (0, 1, {"page": 0, "pageSize": 1}),
     ],
 )
-def test_modify_permissions_sends_one_recursive_write(
-    page: int | None, page_size: int | None, paging_payload: dict[str, int], next_page_token: str | None
+def test_modify_permissions_sends_one_recursive_write_with_explicit_paging(
+    page: int | None, page_size: int | None, paging_payload: dict[str, int]
 ) -> None:
-    response = {"result": "ok"}
-    if next_page_token is not None:
-        response["nextPageToken"] = next_page_token
-    recorder = RecordedTransport(httpx.Response(200, json=response))
+    recorder = RecordedTransport(httpx.Response(200, json={"result": "ok", "nextPageToken": "1"}))
     diff = dl.EntryPermissionsDiff(added=(dl.EntryPermissionGrant(subject="user-1", grant_type="acl_view"),))
 
     result = _client(recorder).permissions.entry_acl.modify(
         entry_id="folder-1", diff=diff, nested=True, page=page, page_size=page_size
     )
 
-    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token=next_page_token)
-    assert result.continuation_required is (next_page_token is not None)
+    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token="1")
+    assert result.continuation_required
     assert len(recorder.requests) == 1
     assert recorder.requests[0].url.path == "/rpc/modifyPermissions"
     assert recorder.request_json() == {
@@ -438,6 +435,117 @@ def test_modify_permissions_continues_only_after_an_explicit_page_request() -> N
     assert not last.continuation_required
     assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * 2
     assert recorder.request_json(1) == {**recorder.request_json(0), "page": 1}
+
+
+@pytest.mark.parametrize(
+    "tokens",
+    [(None,), ("1", None), ("1", "3", None)],
+    ids=["single-page", "terminal-full-page", "extra-terminal-page"],
+)
+def test_modify_permissions_follows_the_default_size_continuation(tokens: tuple[str | None, ...]) -> None:
+    response_bodies = [
+        {"result": "ok", "nextPageToken": token} if token is not None else {"result": "ok"} for token in tokens
+    ]
+    recorder = RecordedTransport(*(httpx.Response(200, json=body) for body in response_bodies))
+    diff = dl.EntryPermissionsDiff(added=(dl.EntryPermissionGrant(subject="user-1", grant_type="acl_view"),))
+
+    with _client(recorder) as client:
+        result = client.permissions.entry_acl.modify(entry_id="folder-1", diff=diff, nested=True)
+
+    assert_type(result, dl.EntryPermissionsModificationResult)
+    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token=None)
+    assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(tokens)
+    payload = {
+        "entryId": "folder-1",
+        "nested": True,
+        "body": {"diff": {"added": {"acl_view": [{"subject": "user-1"}]}}},
+    }
+    assert [recorder.request_json(index) for index in range(len(tokens))] == [
+        payload,
+        *({**payload, "page": int(token)} for token in tokens[:-1] if token is not None),
+    ]
+
+
+@pytest.mark.parametrize(
+    "tokens",
+    [("",), ("opaque",), ("+1",), ("\N{ARABIC-INDIC DIGIT ONE}",), ("0",), ("8", "8"), ("8", "2")],
+    ids=["empty", "opaque", "signed", "non-ascii", "initial-zero", "repeated", "backwards"],
+)
+def test_modify_permissions_stops_after_receiving_an_unusable_token(tokens: tuple[str, ...]) -> None:
+    recorder = RecordedTransport(
+        *(
+            httpx.Response(
+                200, json={"result": "ok", "nextPageToken": token}, headers={"x-request-id": f"page-{index}"}
+            )
+            for index, token in enumerate(tokens)
+        )
+    )
+
+    with _client(recorder) as client, pytest.raises(dl.RecursivePermissionsError) as caught:
+        client.permissions.entry_acl.modify(entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True)
+
+    error = caught.value
+    assert error.entry_id == "folder-1"
+    assert error.page == (int(tokens[-2]) if len(tokens) > 1 else None)
+    assert error.acknowledged == tuple(
+        dl.EntryPermissionsModificationResult(result="ok", next_page_token=token) for token in tokens
+    )
+    assert isinstance(error.error, dl.InvalidResponseError)
+    assert error.__cause__ is error.error
+    assert error.error.context.request_id == f"page-{len(tokens) - 1}"
+    assert error.error.context.response_status_code == 200
+    assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(tokens)
+
+
+@pytest.mark.parametrize(("page", "failure"), [(None, "http"), (7, "http"), (7, "timeout")])
+def test_modify_permissions_preserves_progress_on_failure_without_replaying(page: int | None, failure: str) -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if page is not None and len(requests) == 1:
+            return httpx.Response(200, json={"result": "ok", "nextPageToken": str(page)})
+        if failure == "timeout":
+            raise httpx.ReadTimeout("response lost after dispatch", request=request)
+        return httpx.Response(
+            404,
+            json={"code": "DLS_NOT_FOUND_GRANT", "message": "Grant unavailable"},
+            headers={"x-request-id": "failed-page"},
+        )
+
+    sdk = dl.DataLensClientYC(auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler))
+    with sdk as client, pytest.raises(dl.RecursivePermissionsError) as caught:
+        client.permissions.entry_acl.modify(entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True)
+
+    error = caught.value
+    assert error.entry_id == "folder-1"
+    assert error.page == page
+    assert error.__cause__ is error.error
+    first_receipt = dl.EntryPermissionsModificationResult(result="ok", next_page_token=str(page))
+    acknowledged = () if page is None else (first_receipt,)
+    assert error.acknowledged == acknowledged
+    assert [request.url.path for request in requests] == ["/rpc/modifyPermissions"] * (len(acknowledged) + 1)
+    payload = {"entryId": "folder-1", "nested": True, "body": {"diff": {}}}
+    expected_requests = [payload] if page is None else [payload, {**payload, "page": page}]
+    assert [json.loads(request.content) for request in requests] == expected_requests
+    if failure == "timeout":
+        assert isinstance(error.error, dl.DataLensTransportError)
+        assert isinstance(error.error.__cause__, httpx.ReadTimeout)
+        assert error.error.attempts == 1
+    else:
+        assert isinstance(error.error, dl.NotFoundError)
+        assert error.error.context.code == "DLS_NOT_FOUND_GRANT"
+        assert error.error.context.request_id == "failed-page"
+        assert error.error.context.attempts == 1
+
+
+def test_modify_permissions_rejects_invalid_recursive_input_without_wrapping_validation_error() -> None:
+    recorder = RecordedTransport()
+
+    with _client(recorder) as client, pytest.raises(dl.DataLensValidationError, match="modifyPermissions"):
+        client.permissions.entry_acl.modify(entry_id="folder-1", diff=cast(dl.EntryPermissionsDiff, None), nested=True)
+
+    assert recorder.requests == []
 
 
 @pytest.mark.parametrize(

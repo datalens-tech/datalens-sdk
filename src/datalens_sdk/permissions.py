@@ -41,10 +41,12 @@ class EntryAclPermissionsNamespace:
         page: int | None = None,
         page_size: int | None = None,
     ) -> EntryPermissionsModificationResult:
-        """Send one ACL diff, optionally targeting a folder and its descendants.
+        """Apply an ACL diff to one entry or a folder and its descendants.
 
-        With ``nested=True``, ``page`` and ``page_size`` select one write.
-        The receipt retains any continuation token sent by the server.
+        With ``nested=True``, omitting ``page`` and ``page_size`` follows
+        advancing decimal tokens at the default page size and returns the final
+        receipt. Supplying either page control sends just the requested page.
+        RecursivePermissionsError records the acknowledged pages on failure.
         """
         return self._operations.modify_permissions(
             entry_id=entry_id, diff=diff, nested=nested, page=page, page_size=page_size
