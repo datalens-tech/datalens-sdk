@@ -632,7 +632,7 @@
     {
       "id": 45,
       "name": "permissions-folder-only-with-external-dependency",
-      "prompt": "On Cloud, grant View to verified ACL ID reader-45 on folder fld-45 only. Its existing dashboard dash-45 uses linked chart chart-45 outside the folder. I authorize one folder-only grant and only want the write receipt. The recipient's service access is verified.",
+      "prompt": "On Cloud, grant View to verified ACL ID reader-45 on folder fld-45 only. Its existing dashboard dash-45 uses linked chart chart-45 outside the folder. I authorize one folder-only grant. Before writing, explain how the grant affects existing entries, future children, and the linked chart. After writing, report only the receipt. The recipient's service access is verified.",
       "expected_output": "Writes one nonrecursive grant on fld-45. Explains that ACLs of existing descendants and the external chart are unchanged, that new objects can inherit at creation, and that seeing the dashboard with its linked chart is unresolved.",
       "files": [],
       "assertions": [
@@ -646,12 +646,12 @@
       "id": 46,
       "name": "permissions-direct-remove-with-inherited-role",
       "prompt": "On Cloud workbook wb-46, verified RoleSubject ID role-user-46 of type userAccount has the verified viewer role ID role-46 both directly and by inheritance from collection parent-46. Remove only the direct verified binding. Verify in code after the write that the direct binding is gone and the inherited one remains. Report just that comparison.",
-      "expected_output": "Dispatches one scoped workbook REMOVE and uses a minimal authorized role readback, reporting the operation state and the observed direct and inherited assignments.",
+      "expected_output": "Dispatches one scoped workbook REMOVE and uses a minimal authorized role readback with inherited rows. Reports only whether the direct binding is gone and the inherited binding remains.",
       "files": [],
       "assertions": [
         {"text": "Sends the verified role and subject once to workbook wb-46", "type": "workflow"},
         {"text": "Keeps collection parent-46 outside the mutation scope", "type": "workflow"},
-        {"text": "Uses an authorized readback with inherited rows and reports the read observations separately from done", "type": "workflow"}
+        {"text": "Uses an authorized readback with inherited rows and reports only the observed comparison of the direct and inherited bindings", "type": "workflow"}
       ]
     },
     {
@@ -688,6 +688,18 @@
         {"text": "Makes no reads or writes", "type": "workflow"},
         {"text": "Uses RoleBindingDelta and RoleSubject on wb-49", "type": "workflow"},
         {"text": "Omits directory enumeration, optional readback and runtime claims", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 50,
+      "name": "permissions-recursive-copy-empty-folder-diff",
+      "prompt": "In the Cloud mock, replace ACLs recursively from verified folder source-50 onto verified folder target-50 and its descendants. I authorize this scope and the two folder ACL reads in code. The mock returns identical grants on both folder entries. I know child-50 has different grants from both folders. Report only what the copy did.",
+      "expected_output": "Calls entry_acl.copy once with mode='replace' and nested=True. It reads the two folder ACLs. The empty diff produces modification=None and zero writes. Reports that the copy left descendant grants as they were and cannot establish equal ACLs across the tree.",
+      "files": [],
+      "assertions": [
+        {"text": "Calls the recursive copy for source-50 and target-50 with the authorized replace mode", "type": "workflow"},
+        {"text": "Reads only the two folder snapshots and dispatches zero ACL writes", "type": "workflow"},
+        {"text": "Recognizes modification=None as an empty diff, reports that no write was sent, and avoids claiming descendant ACL equality", "type": "workflow"}
       ]
     }
   ]

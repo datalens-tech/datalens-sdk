@@ -56,10 +56,11 @@ sending another write. See the
 
 First locate the boundary: did `.build()` or `.execute()` return before the
 exception or failed assertion? If yes, assume the remote mutation persisted.
-Do not rerun the mutation as part of debugging the verifier. Start a read-only
-verification process, re-fetch the entity by id, and correct only the
-inspection/assertion logic. This matters especially for creates and publish
-updates, where replay can create a conflict or an unnecessary revision.
+Keep the successful write receipt and correct the inspection or assertion
+logic without replaying the mutation. When the readback is authorized, re-fetch
+the entity by ID and handle the result in the approved form. This matters
+especially for creates and publish updates, where replay can create a conflict
+or an unnecessary revision.
 
 If the terminal call itself raised `DataLensTransportError`, persistence is
 ambiguous instead; follow section 8. If it raised an API or client-side SDK
@@ -83,19 +84,21 @@ exception, classify that exception below.
 
 ## 2. `UnauthorizedError` (401) vs `ForbiddenError` (403) — who you are vs what you may touch
 
-**401 `UnauthorizedError`:** the server does not accept your identity at all — token missing, malformed, expired, or issued for a different installation. Signature: *every* call fails with 401, including cheap reads.
+Use the status, code, message, and request ID from the failed call. That
+context establishes which failure to investigate.
 
-**403 `ForbiddenError`:** identity accepted, but this operation is denied by
-the applicable service role or resource permissions. Some calls may work while
-one target fails; an absent service role can affect many calls.
-
-**How to tell apart in one probe:** run a harmless listing —
-
-```python
-next(iter(client.navigation.get_entries(scope="dataset", page_size=1)), None)
-```
-
-If that also raises 401, the token is the problem (route to [setup.md](setup.md); note IAM tokens expire — the default `yc`-CLI provider refreshes them, a `StaticYCIAMAuthProvider` token goes stale). If the listing works but your target call raises 403, report the denied entity and operation (from `e.context.request_url` and `message`). The current caller cannot bypass that denial. An administrator with separate authority can grant the appropriate entry ACL or workbook/collection role through `client.permissions` where the installed SDK supports it, or through DataLens. Resolve the [correct permission target](permissions.md#resolve-the-permission-target-explicitly) before recommending a change; do not silently switch identities or retry the denied call.
+- **401 `UnauthorizedError`** means the server rejected authentication. Check
+  the configured installation and auth provider using [setup.md](setup.md).
+  Possible causes include a missing, malformed, expired, or wrong-installation
+  credential. The default `yc` CLI provider refreshes expiring IAM tokens.
+- **403 `ForbiddenError`** means the operation was denied. Report the denied
+  target and operation using the request URL and error message. Check the
+  service role or resource permission using verified information. If a
+  follow-up lookup is necessary, keep it scoped to the original target and
+  follow the [result-handling rule](../SKILL.md#hard-rules). An administrator
+  with separate authority can resolve the
+  [permission target](permissions.md#resolve-the-permission-target-explicitly)
+  and grant the appropriate ACL or role.
 
 **What NOT to do:** do not retry either in a loop (the answer will not change), do not "fix" 403 by switching accounts silently, and never print the token while debugging.
 
@@ -103,11 +106,11 @@ If that also raises 401, the token is the problem (route to [setup.md](setup.md)
 
 Different causes can have the same status:
 
-1. **Wrong id** — a typo, a deleted entity, or an id of a different entity kind (e.g. a dataset id passed to `client.get.wizard_chart`). Verify with an explicit `client.navigation.get_entries(ids=(the_id,))` lookup, requiring one exact ID match.
+1. **Wrong ID** — a typo, a deleted entity, or an ID of a different entity kind (e.g. a dataset ID passed to `client.get.wizard_chart`). Reuse verified metadata or verify with an authorized `client.navigation.get_entries(ids=(the_id,))` lookup, requiring one exact ID match.
 2. **Wrong installation endpoint** — the id is real, but your client points elsewhere: an enterprise id queried against `https://api.datalens.tech`, or vice versa. Check which client class you built and its `base_url`, and compare with where the user sees the entity in the browser (the URL host tells you the installation).
 3. **Workbook content passed to `entry_acl`** — folder-model ACL operations can return 404 for an existing workbook entry. An ACL 404 alone does not establish that the entry is missing or belongs to a workbook.
 
-**Handling:** confirm the ID, installation, and operation target before concluding the entity is gone. For ACL failures, reuse known entry metadata or follow the [explicit permission-target resolution and diagnostic example](permissions.md#resolve-the-permission-target-explicitly). The SDK makes no hidden container lookup. A known `workbook_id` selects `permissions.workbook` on that ID; it does not supply a role or principal mapping or authorize a wider write. Preserve the original ACL error if the separate metadata lookup fails, and report that diagnostic failure separately. An empty or ambiguous metadata result leaves the access model unresolved.
+**Handling:** confirm the ID, installation, and operation target before concluding the entity is gone. For ACL failures, reuse known entry metadata or follow the [explicit permission-target resolution and diagnostic example](permissions.md#resolve-the-permission-target-explicitly). The SDK makes no hidden container lookup. A known `workbook_id` selects `permissions.workbook` on that ID; it does not supply a role or principal mapping or authorize a wider write. Preserve the original ACL error if the separate metadata lookup fails. Handle the diagnostic separately in the approved result destination. An empty or ambiguous metadata result leaves the access model unresolved.
 
 Report the entry ID, operation URL, original status/code/message, and
 `e.context.request_id`; retain `e.context.details`. Do not replace the server

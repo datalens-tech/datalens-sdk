@@ -29,10 +29,10 @@ contract and role mapping against the intended installation.
 ## Resolve the permission target explicitly
 
 An entry's type and an ACL 404 do not identify its access model or prove
-deletion. ACL methods accept IDs; they never look up a container or redirect
-to a parent. Reuse an `EntrySummary` obtained for this ID and installation, or
-explicitly call `client.navigation.get_entries(ids=(entry_id,))`. Require
-**one exact ID match**; zero or multiple matches leave the container unknown.
+deletion. ACL methods operate on the ID supplied. Reuse an `EntrySummary`
+obtained for this ID and installation, or run an authorized
+`client.navigation.get_entries(ids=(entry_id,))` lookup. Require **one exact
+ID match**. Zero or multiple matches leave the container unknown.
 
 | Verified metadata | Management target |
 |---|---|
@@ -62,31 +62,38 @@ write leaves existing descendants' ACLs in place.
 
 ### Diagnose an ACL 404 without replacing the original error
 
-After an ACL `NotFoundError`, an authorized exact-ID navigation lookup can
-diagnose the container. Report its metadata or the separate lookup failure,
-then preserve and re-raise the original ACL exception, including status, code,
-message, details, URL, and request ID. A failed lookup does not prove deletion
-or justify trying a different permission API. For `copy`, inspect both
-entries: it reads source and target ACLs before writing, so either read
-failure prevents the diff. Never convert a failed ACL copy into a workbook or
-collection role mutation.
+After an ACL `NotFoundError`, reuse verified target metadata when available.
+An authorized exact-ID navigation lookup can diagnose an unknown container.
+Preserve and re-raise the original ACL exception, including status, code,
+message, details, URL, and request ID. Keep the metadata or lookup failure
+separate. Use the user's approved destination for the diagnostic. Permission
+to inspect metadata in code allows keeping it in a variable. Displaying it
+requires permission to display the result.
+
+The example assumes the ACL read is authorized. Set
+`metadata_lookup_authorized` from the user's scope. A failed lookup leaves the
+container unknown. `copy` reads source and target ACLs before computing a diff,
+so either read failure stops the copy. A role mutation requires a separately
+verified target and authorization for its scope.
 
 ```python
 from datalens_sdk import DataLensError, NotFoundError
 
+entry_metadata = None
+metadata_lookup_error = None
+
 try:
     acl = client.permissions.entry_acl.get(entry_id=entry_id)
-except NotFoundError as original:
-    try:
-        matches = [e for e in client.navigation.get_entries(ids=(entry_id,)) if e.id == entry_id]
-        if len(matches) != 1:
-            raise LookupError(f"Expected one exact ID match; found {len(matches)}")
-    except (DataLensError, LookupError) as diagnostic:
-        print(f"Separate metadata lookup failed: {diagnostic}")
-    else:
-        entry = matches[0]  # Choose the API using the table above; no fallback call here.
-        print(f"workbook={entry.workbook_id!r}, collection={entry.collection_id!r}, key={entry.key!r}")
-    raise  # Keep the original ACL error and its request_id.
+except NotFoundError:
+    if metadata_lookup_authorized:
+        try:
+            matches = [entry for entry in client.navigation.get_entries(ids=(entry_id,)) if entry.id == entry_id]
+            if len(matches) != 1:
+                raise LookupError(f"Expected one exact ID match. Found {len(matches)}.")
+            entry_metadata = matches[0]
+        except (DataLensError, LookupError) as error:
+            metadata_lookup_error = error
+    raise  # Preserve the original ACL error and its request ID.
 ```
 
 ## Read and change an entry ACL
@@ -219,8 +226,11 @@ With explicit authorization for the entire target folder tree, pass
 it to the target folder and its descendants across the server's default-sized
 pages. Descendant-only grants are outside the comparison. A descendant that
 lacks the old grant needed for a level change can cause a partial write.
-The copy returns the final receipt on success and raises
-`RecursivePermissionsError` with acknowledged receipts on failure.
+`copy()` returns an `EntryPermissionsCopyResult`. Its `.modification`
+contains the final receipt if the write completes. An empty diff yields
+`.modification is None` and sends no write. Validation and snapshot-read
+errors propagate normally. A failure during recursive write traversal raises
+`RecursivePermissionsError` with the receipts acknowledged so far.
 
 ```python
 result = client.permissions.entry_acl.copy(
@@ -229,18 +239,20 @@ result = client.permissions.entry_acl.copy(
     mode="merge",  # Use for an explicitly additive request with both reads authorized.
     nested=True,  # Include descendants when the entire target folder tree is authorized.
 )
+if result.modification is None:
+    copy_summary = "The folder diff was empty. No ACL write was sent."
+else:
+    copy_summary = f"Final write receipt reported {result.modification.result!r}."
 ```
 
 The comparison uses stored pairs of participant `name` and ACL level.
 Pending requests and participant descriptions/comments are excluded.
 Replace pairs levels for the same subject in ACL field order (`acl_view`,
 `acl_execute`, `acl_edit`, `acl_adm`) and sends surplus additions and removals.
-Matching pairs produce no change. `result.modification is None` means
-the selected mode computed an empty diff. With `nested=True`, this decision
-still uses the target folder's ACL and can leave different descendant ACLs
-intact. A merge can have an empty diff with extra grants still on the target.
-When there is a receipt, check its
-`continuation_required` field.
+Identical root ACLs produce an empty diff even when descendant ACLs differ.
+A merge can also produce an empty diff when the target folder already has all
+source grants plus additional grants. The result describes the computed diff
+and the write receipt. Exact descendant ACLs require separate verification.
 
 Exact equality or preservation of every stored grant pair requires a
 verified achievable plan. Use authorized snapshots to define the expected
@@ -284,8 +296,11 @@ dashboards, and reports, and `datalens.workbooks.viewer` for all workbook
 objects. Choose the needed scope; these product labels do not verify RPC role
 IDs, especially on another installation. A Yandex Cloud service role is a
 separate prerequisite to object access. Confirm it through an authorized
-source or report it unverified; an object grant alone does not prove usable
-service access.
+source or report it unverified. An object grant alone does not prove usable
+service access. Yandex Cloud recommends assigning workbook and collection
+roles only through the DataLens UI. For an authorized SDK workflow, use the
+verified RPC role and subject values for the target installation. See the
+[Yandex Cloud role documentation](https://yandex.cloud/ru/docs/datalens/security/roles#workbooks-roles).
 
 ## List and change workbook or collection roles
 
@@ -340,15 +355,18 @@ it.
 Run the listing example only with authorization to handle those assignments.
 Keep unrelated subjects out of the report.
 
-These lists are lazy pagers: constructing one makes no HTTP call, each
-traversal starts fresh, and `.pages()` exposes the string continuation token.
-Keep it a string when passing it as `page_token`. An empty page can have a
-successor. Report a later-page error with its original diagnostics and mark
-the audit incomplete;
-listing is not an atomic snapshot and does not expand groups. Use the server
-default or a verified practical integer `page_size` for audits; `page_size=1`
-is useful for pagination tests but can mean one RPC per subject. The SDK
-imposes no local page-size range.
+These lists use lazy pagers. Constructing the pager makes no HTTP call.
+Iterate the pager for individual assignments or advance one `.pages()`
+iterator for page-level processing. Each page exposes its string
+`next_page_token` for diagnostics, and the SDK passes it to the next request.
+An empty page can have a successor. Each new traversal starts from the first
+page. Resuming from a saved token is unavailable through these methods.
+
+Report a later-page error with its original diagnostics and mark the audit
+incomplete. Listing does not give an atomic snapshot or expand groups. Use
+the server default or a verified practical integer `page_size` for audits.
+`page_size=1` is useful for pagination tests but can mean one RPC per subject.
+The SDK imposes no local page-size range.
 
 For removal, use `action="REMOVE"` with the exact direct binding subject
 and role. Deltas retain order and duplicates. Removing a direct grant need
@@ -358,11 +376,11 @@ remove a child's inherited row without authority for that ancestor.
 `DataLensOperation` retains `id`, `description`, `created_by`,
 `created_at`, `modified_at`, opaque `metadata`, and `done`; timestamps
 retain string `seconds` and optional `nanos`. `done=False` reports unfinished and `done=True` reports completed.
-The schema carries no separate success or failure result. Report that receipt
-state separately from directly observed assignments and from inherited,
-group, or delegated access. An authorized readback can check the intended
-binding. A write-only workflow reports the acknowledgement and leaves optional
-verification unresolved.
+The schema carries no separate success or failure result. When reporting the
+receipt, distinguish its state from directly observed assignments and from
+inherited, group, or delegated access. An authorized readback can check the
+intended binding. A write-only workflow reports the acknowledgement and
+leaves access unverified.
 
 ## Effective actions, dependencies, and write outcomes
 

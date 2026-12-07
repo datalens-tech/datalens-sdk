@@ -216,14 +216,18 @@ behavior: [references/core-concepts.md](references/core-concepts.md).
    never ask the user to paste one into chat. Secrets live in `.env`, which
    the user edits themselves. The only permitted checks are existence
    checks (`[ -n "$DATALENS_OAUTH_TOKEN" ]`, quiet grep for the key name).
-4. **Validate, don't just create.** "It built without an error" is not
-   done. Re-fetch the entity and check the parts that matter for the task
-   before telling the user it works. If the write succeeded but a later local
-   verifier failed, re-fetch and repair the verifier without repeating the
-   write.
-5. **Edit incrementally.** To change an existing entity: `get` → `update`
-   builder → `.execute()`. Never delete-and-recreate to apply a change —
-   that destroys ids, links, and permissions.
+4. **Validate, don't just create.** Report that a created or modified
+   entity works only after re-fetching it and checking the parts that matter
+   for the task. Re-fetch only when the read and its result handling are
+   authorized. This applies to builder writes and direct operations such as
+   rename, move, and publish.
+   If the write succeeded but the local verifier failed, repair the verifier
+   and repeat only the authorized readback. For ACL, role, binding, or
+   delegation changes, follow the [permissions workflow](#permissions).
+5. **Edit incrementally.** For a builder update, use `get` → `update`
+   builder → `.execute()`. Use documented in-place operations for other
+   edits. Never delete and recreate an entity to apply a change. Deletion
+   destroys its ID, links, and permissions.
 6. **Destructive operations need explicit approval.** Before `.delete()` on
    anything you did not create in this session, or before even constructing
    any `client.raw.replace` builder (last-write-wins, no conflict check), list
@@ -380,19 +384,22 @@ installation's overlay if applicable.
 
 1. Resolve the exact entry and installation. Reuse verified target metadata
    or require one exact ID match from an authorized lookup.
-2. Select the access model and explain the full grant footprint. A workbook
-   write can reach sibling dashboards and charts. Stop if the request covers
-   a single item and only a broader grant is available. Apply the same rule
-   to collection ancestors, recursive folders, and linked dependencies.
+2. Select the access model and verify the full scope of the grant. A workbook
+   write can reach sibling dashboards and charts. If the available grant
+   exceeds the authorized scope, explain its scope and stop before writing.
+   Apply the same rule to collection ancestors, recursive folders, and linked
+   dependencies.
 3. Verify the installation's write IDs, subject types, and roles. Preserve
    opaque values and distinguish ACL IDs from role-binding identities.
-4. Match the user's authorization for mutations and result handling. A
-   prepare-only request produces a draft with zero SDK calls. Copy requires two
-   authorized ACL snapshot reads. An explicitly requested in-code verification
-   permits the minimal readback in code.
-5. Attempt each authorized write once. Report ACL receipts, copy diff status,
-   or role operation `done` separately from observed assignments and effective
-   actions. In a write-only workflow leave optional verification unresolved.
+4. Match the user's authorization for mutations and
+   [result handling](#hard-rules). A prepare-only request produces a draft with
+   zero SDK calls. Copy requires two authorized ACL snapshot reads. Run
+   verification only when the user has authorized the readback and its result
+   handling. In-code verification permits the minimal readback in code.
+5. Attempt each authorized write once. Report the outcome the user requested.
+   When reporting ACL receipts, copy diff status, or role operation `done`,
+   distinguish them from observed assignments and effective actions. In a
+   write-only workflow, report the acknowledgement and leave access unverified.
    For a stopped recursive write or an uncertain response, preserve progress and
    reconcile using scoped authorized reads before any new mutation.
 
