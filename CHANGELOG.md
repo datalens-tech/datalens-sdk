@@ -17,6 +17,9 @@
   best-effort snapshot diff. A copy result with `modification=None` means the
   computed diff was empty. Exact equality and grant-pair preservation require
   readback because service normalization and concurrent edits can affect stored ACLs.
+- Add `entry_acl.copy(..., nested=True)` to apply the source-to-target folder
+  ACL diff recursively using the same pagination and error handling as
+  `entry_acl.modify(..., nested=True)`.
 - On all installations, `entry_acl.modify(..., nested=True)` follows advancing
   decimal tokens at the server's default page size and returns the final receipt.
   An explicit `page` or `page_size` selects a single page. `RecursivePermissionsError`

@@ -688,9 +688,10 @@ def test_modify_permissions_does_not_retry_transient_failure() -> None:
     assert len(recorder.requests) == 1
 
 
+@pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("mode", ["replace", "merge"])
 def test_copy_permissions_applies_only_granted_subject_level_differences(
-    mode: Literal["replace", "merge"],
+    mode: Literal["replace", "merge"], nested: bool
 ) -> None:
     recorder = RecordedTransport(
         _permissions_response(
@@ -709,11 +710,12 @@ def test_copy_permissions_applies_only_granted_subject_level_differences(
                 "acl_adm": ["target-admin"],
             }
         ),
-        httpx.Response(200, json={"result": "ok", "nextPageToken": "continue-copy"}),
+        httpx.Response(200, json={"result": "ok", "nextPageToken": "1" if nested else "continue-copy"}),
+        *([httpx.Response(200, json={"result": "ok"})] if nested else []),
     )
 
     result = _client(recorder).permissions.entry_acl.copy(
-        source_entry_id="source-1", target_entry_id="target-1", mode=mode
+        source_entry_id="source-1", target_entry_id="target-1", mode=mode, **({"nested": True} if nested else {})
     )
 
     diff: dict[str, object] = {
@@ -738,19 +740,23 @@ def test_copy_permissions_applies_only_granted_subject_level_differences(
         diff["modified"] = {
             "acl_view": [{"subject": "level-change", "new": {"subject": "level-change", "grantType": "acl_edit"}}]
         }
+    first_write = {"entryId": "target-1", "nested": nested, "body": {"diff": diff}}
     assert [request.url.path for request in recorder.requests] == [
         "/rpc/getPermissions",
         "/rpc/getPermissions",
-        "/rpc/modifyPermissions",
+        *(["/rpc/modifyPermissions"] * (2 if nested else 1)),
     ]
-    assert [recorder.request_json(index) for index in range(3)] == [
+    assert [recorder.request_json(index) for index in range(len(recorder.requests))] == [
         {"entryId": "source-1"},
         {"entryId": "target-1"},
-        {"entryId": "target-1", "nested": False, "body": {"diff": diff}},
+        first_write,
+        *([dict(first_write, page=1)] if nested else []),
     ]
-    assert result.modification == dl.EntryPermissionsModificationResult(result="ok", next_page_token="continue-copy")
+    assert result.modification == dl.EntryPermissionsModificationResult(
+        result="ok", next_page_token=None if nested else "continue-copy"
+    )
     assert result.modification is not None
-    assert result.modification.continuation_required is True
+    assert result.modification.continuation_required is (not nested)
 
 
 @pytest.mark.parametrize(
@@ -791,9 +797,10 @@ def test_copy_permissions_pairs_multiple_target_levels_in_acl_order(
     assert result.modification == dl.EntryPermissionsModificationResult(result="ok")
 
 
+@pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("mode", ["replace", "merge"])
 def test_copy_permissions_skips_mutation_when_grants_already_match(
-    mode: Literal["replace", "merge"],
+    mode: Literal["replace", "merge"], nested: bool
 ) -> None:
     recorder = RecordedTransport(
         _permissions_response({"acl_view": ["shared"]}),
@@ -801,7 +808,7 @@ def test_copy_permissions_skips_mutation_when_grants_already_match(
     )
 
     result = _client(recorder).permissions.entry_acl.copy(
-        source_entry_id="source-1", target_entry_id="target-1", mode=mode
+        source_entry_id="source-1", target_entry_id="target-1", mode=mode, nested=nested
     )
 
     assert [request.url.path for request in recorder.requests] == ["/rpc/getPermissions", "/rpc/getPermissions"]
@@ -840,6 +847,46 @@ def test_copy_permissions_rejects_invalid_mode_before_http(mode: object) -> None
         )
 
     assert recorder.requests == []
+
+
+def test_copy_permissions_rejects_non_boolean_nested_before_http() -> None:
+    recorder = RecordedTransport()
+
+    with pytest.raises(dl.DataLensValidationError, match="nested must be a boolean"):
+        _client(recorder).permissions.entry_acl.copy(
+            source_entry_id="source-1", target_entry_id="target-1", mode="merge", nested=cast(bool, "true")
+        )
+
+    assert recorder.requests == []
+
+
+def test_nested_copy_preserves_acknowledged_pages_on_failure() -> None:
+    recorder = RecordedTransport(
+        _permissions_response({"acl_view": ["source-user"]}),
+        _permissions_response({}),
+        httpx.Response(200, json={"result": "ok", "nextPageToken": "1"}),
+        httpx.Response(503, json={"message": "Unavailable"}, headers={"x-request-id": "failed-copy-page"}),
+    )
+
+    with pytest.raises(dl.RecursivePermissionsError) as caught:
+        _client(recorder).permissions.entry_acl.copy(
+            source_entry_id="source-1", target_entry_id="target-1", mode="merge", nested=True
+        )
+
+    error = caught.value
+    assert error.entry_id == "target-1"
+    assert error.page == 1
+    assert error.phase == "page"
+    assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token="1"),)
+    assert error.request_id == "failed-copy-page"
+    assert isinstance(error.error, dl.ServerError)
+    assert [request.url.path for request in recorder.requests] == [
+        "/rpc/getPermissions",
+        "/rpc/getPermissions",
+        "/rpc/modifyPermissions",
+        "/rpc/modifyPermissions",
+    ]
+    assert recorder.request_json(3) == {**recorder.request_json(2), "page": 1}
 
 
 def test_copy_permissions_does_not_repeat_mutation_after_transient_failure() -> None:

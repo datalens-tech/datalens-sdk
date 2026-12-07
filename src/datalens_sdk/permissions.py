@@ -57,9 +57,19 @@ class EntryAclPermissionsNamespace:
         return self._operations.suggest_permission_subjects(search_text=search_text)
 
     def copy(
-        self, *, source_entry_id: str, target_entry_id: str, mode: Literal["replace", "merge"]
+        self,
+        *,
+        source_entry_id: str,
+        target_entry_id: str,
+        mode: Literal["replace", "merge"],
+        nested: bool = False,
     ) -> EntryPermissionsCopyResult:
-        """Compare two ACL snapshots and send at most one non-recursive mutation.
+        """Apply the diff between the source and target's stored ACL snapshots.
+
+        With ``nested=True``, use a target folder and apply the same diff to
+        that folder and its descendants through the default recursive pages.
+        The diff is computed once from the two entries. Matching root grants
+        can yield an empty diff even when descendant ACLs differ.
 
         Both modes are best-effort snapshot operations. Replace may remove
         administrative grants. Merge requests additions for missing grant pairs.
@@ -68,9 +78,12 @@ class EntryAclPermissionsNamespace:
         metadata. A result with ``modification=None`` means the computed diff was
         empty. A mutation acknowledgement reports the write, and exact stored
         equality or preservation requires a separate ACL readback.
+        RecursivePermissionsError records the acknowledged pages on failure.
         """
         if mode not in ("replace", "merge"):
             raise DataLensValidationError("copy: mode must be 'replace' or 'merge'")
+        if not isinstance(nested, bool):
+            raise DataLensValidationError("copy: nested must be a boolean")
         if not isinstance(source_entry_id, str) or not isinstance(target_entry_id, str):
             raise DataLensValidationError("copy: source_entry_id and target_entry_id must be strings")
         if source_entry_id == target_entry_id:
@@ -80,7 +93,7 @@ class EntryAclPermissionsNamespace:
         diff = _copy_permissions_diff(source.permissions, target.permissions, mode=mode)
         if not (diff.added or diff.removed or diff.modified):
             return EntryPermissionsCopyResult(modification=None)
-        return EntryPermissionsCopyResult(modification=self.modify(entry_id=target_entry_id, diff=diff))
+        return EntryPermissionsCopyResult(modification=self.modify(entry_id=target_entry_id, diff=diff, nested=nested))
 
 
 class WorkbookPermissionsNamespace:

@@ -44,11 +44,12 @@ after checking the cause type, such as `isinstance(e.error, DataLensAPIError)`.
 For an application-defined cause, report its type and available wrapper
 metadata. Its raw text can contain sensitive data.
 
-During `page`, a timeout or malformed response leaves that page uncertain.
-During `continuation`, the current receipt is acknowledged and the next
-page was never dispatched. In manual mode, retain the previous receipts
-outside the SDK. Reconcile affected entry ACLs with scoped authorized reads
-and agree on the next write plan. See the
+During `page`, an HTTP error, timeout, or malformed response can follow a
+persisted ACL change. During `continuation`, the current receipt is
+acknowledged and the next page was never dispatched. In manual mode, retain
+the previous receipts outside the SDK and treat the failed page's outcome as
+uncertain. Reconcile affected entry ACLs with scoped authorized reads before
+sending another write. See the
 [permission write workflow](permissions.md#reconcile-a-stopped-recursive-write).
 
 ## A local verifier failed after a successful write

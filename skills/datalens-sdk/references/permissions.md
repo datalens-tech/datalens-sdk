@@ -151,8 +151,9 @@ Yandex Cloud, compare [folder-only and recursive grants](https://yandex.cloud/ru
 ### Continue a recursive write
 
 With `nested=True` and both page controls omitted, the SDK follows the
-server's default-sized pages. It continues with strictly advancing ASCII
-decimal tokens and returns the final receipt after a response with
+server's default-sized pages on every supported installation. It treats
+strictly advancing ASCII decimal tokens as page numbers and returns the
+final receipt after a response with
 `next_page_token is None`. Use this example for an authorized whole-tree
 grant. It reuses the `change` defined above.
 
@@ -160,8 +161,9 @@ grant. It reuses the `change` defined above.
 receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True)
 ```
 
-This example is for an explicitly authorized **one-page** change. Supplying
-`page` or `page_size` sends a single request.
+This example is for an explicitly authorized **one-page** change using the
+server's default page size. Supplying `page` or `page_size` sends a single
+request.
 
 ```python
 receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True, page=0)
@@ -170,9 +172,12 @@ receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, n
 `page` accepts a non-negative integer and `page_size` a positive integer.
 The receipt preserves `next_page_token`. `continuation_required` is true
 whenever the token is present, including an empty string. A one-page receipt
-acknowledges that page only. See the installed YaTeam overlay for manual
-traversal. Workbook and collection role lists use a separate string-token
-flow.
+acknowledges that page only. To control traversal manually, start at
+`page=0` and check each receipt. For a strictly advancing ASCII decimal
+token, send `page=int(next_page_token)` with the same folder, diff, and
+page-size setting. A missing token completes the traversal. An unusable
+token calls for reconciliation. Workbook and collection role lists use a
+separate string-token flow.
 
 ### Reconcile a stopped recursive write
 
@@ -182,8 +187,8 @@ flow.
 `request_id` when available. Report the cause type and any safe SDK
 diagnostics. An application-defined exception can contain arbitrary text.
 
-- In phase `page`, the write or response for that page failed. A timeout or
-  malformed receipt can leave that page's outcome uncertain.
+- In phase `page`, the write or response for that page failed. An HTTP
+  error, timeout, or malformed receipt can follow a persisted change.
 - In phase `continuation`, the current page returned a receipt. It is included
   in `acknowledged`. The next page was never dispatched.
 - In manual mode, keep the earlier receipts yourself. The current request
@@ -206,15 +211,23 @@ and concurrent changes can affect the result.
 
 Both modes read the source and target ACLs before a possible write. Stop
 before calling `copy` if either read is outside the authorized scope. The
-SDK rejects identical IDs before HTTP and sends at most one diff to the
-target, in the same installation and organization. A folder target covers
-only that folder entry.
+SDK rejects identical IDs before HTTP. By default a copy to a folder covers
+only the target folder entry, in the same installation and organization.
+
+With explicit authorization for the entire target folder tree, pass
+`nested=True`. The SDK computes one diff from the two snapshots and applies
+it to the target folder and its descendants across the server's default-sized
+pages. Descendant-only grants are outside the comparison. A descendant that
+lacks the old grant needed for a level change can cause a partial write.
+The copy returns the final receipt on success and raises
+`RecursivePermissionsError` with acknowledged receipts on failure.
 
 ```python
 result = client.permissions.entry_acl.copy(
     source_entry_id=source_entry_id,
     target_entry_id=target_entry_id,
     mode="merge",  # Use for an explicitly additive request with both reads authorized.
+    nested=True,  # Include descendants when the entire target folder tree is authorized.
 )
 ```
 
@@ -223,16 +236,18 @@ Pending requests and participant descriptions/comments are excluded.
 Replace pairs levels for the same subject in ACL field order (`acl_view`,
 `acl_execute`, `acl_edit`, `acl_adm`) and sends surplus additions and removals.
 Matching pairs produce no change. `result.modification is None` means
-the selected mode computed an empty diff. A merge can have an empty diff
-with extra grants still on the target. When there is a receipt, check its
+the selected mode computed an empty diff. With `nested=True`, this decision
+still uses the target folder's ACL and can leave different descendant ACLs
+intact. A merge can have an empty diff with extra grants still on the target.
+When there is a receipt, check its
 `continuation_required` field.
 
 Exact equality or preservation of every stored grant pair requires a
 verified achievable plan. Use authorized snapshots to define the expected
 pairs before writing. If a known normalization conflicts with the requested
-pairs, stop before the write and explain the conflict. After at most one
-authorized write, compare the expected pairs to an authorized target
-readback, including every relevant grant level for each subject. Report the
+pairs, stop before the write and explain the conflict. After the write,
+compare the expected pairs to authorized readbacks of every relevant target,
+including every relevant grant level for each subject. Report the
 observed comparison. A mismatch or failed or unauthorized readback leaves
 the exact outcome unresolved. An acknowledgement can coexist with different
 stored grants. See the installed overlay for the YaTeam normalization rules.

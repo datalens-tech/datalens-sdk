@@ -119,8 +119,11 @@ The client groups operations by intent:
 - `EntryLocation` identifies a destination path, workbook, or collection.
 - `client.permissions.entry_acl` reads, modifies and copies folder-model ACLs.
   `entry_acl.modify(..., nested=True)` applies the same change to a folder and
-  its descendants. Omitting both page controls follows the server's default-sized
-  pages. An explicit `page` or `page_size` sends one page. Use `permissions.workbook` and
+  its descendants. On every supported installation, omitting both page controls
+  follows the server's default-sized pages. An explicit `page` or `page_size`
+  sends one page.
+  `entry_acl.copy(..., nested=True)` applies the diff computed for the target
+  folder to that folder and its descendants. Use `permissions.workbook` and
   `.collection` to list
   roles and apply explicit deltas. `.shared_entry` lists original-object roles,
   `.effective` checks server-reported actions, and `.list_subjects()` searches
