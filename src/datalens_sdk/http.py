@@ -512,24 +512,28 @@ def post_json_response(
     allow_missing_body: bool = True,
 ) -> JSONResponse:
     """Keep response metadata when using the SDK transport and honor injected client methods."""
-    if type(client) is not DataLensHTTPClient:
-        post = client.post_json_object if expect_object else client.post_json
-        return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
+    if type(client) is DataLensHTTPClient:
+        response = client._post_json_response(path, body, retry_policy=retry_policy)
+    elif expect_object and allow_missing_body:
+        return JSONResponse(payload=client.post_json_object(path, body, retry_policy=retry_policy))
+    else:
+        response = JSONResponse(payload=client.post_json(path, body, retry_policy=retry_policy))
 
-    response = client._post_json_response(path, body, retry_policy=retry_policy)
     if not expect_object:
         return response
     if response.payload is None and allow_missing_body:
         return replace(response, payload={})
     if not isinstance(response.payload, Mapping):
+        operation = path.removeprefix("/rpc/")
         error = translate_invalid_response_error(
-            operation=path.removeprefix("/rpc/"),
+            operation=operation,
             reason="response root is not an object",
             request_url=response.request_url,
             request_id=response.request_id,
             attempts=response.attempts,
             response_status_code=response.response_status_code,
         )
-        client._log_api_error(error, operation=path.removeprefix("/rpc/"))
+        if type(client) is DataLensHTTPClient:
+            client._log_api_error(error, operation=operation)
         raise error
     return response

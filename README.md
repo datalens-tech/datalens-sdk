@@ -119,8 +119,9 @@ The client groups operations by intent:
 - `EntryLocation` identifies a destination path, workbook, or collection.
 - `client.permissions.entry_acl` reads, modifies and copies folder-model ACLs.
   `entry_acl.modify(..., nested=True)` applies the same change to a folder and
-  its descendants, following the server's default-sized pages when both page
-  controls are omitted. Use `permissions.workbook` and `.collection` to list
+  its descendants. Omitting both page controls follows the server's default-sized
+  pages. An explicit `page` or `page_size` sends one page. Use `permissions.workbook` and
+  `.collection` to list
   roles and apply explicit deltas. `.shared_entry` lists original-object roles,
   `.effective` checks server-reported actions, and `.list_subjects()` searches
   the identity directory. The [permissions guide](skills/datalens-sdk/references/permissions.md)

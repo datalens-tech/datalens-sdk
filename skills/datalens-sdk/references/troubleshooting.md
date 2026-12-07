@@ -7,10 +7,17 @@ Read this when any SDK call raised an exception — before retrying anything, an
 All SDK exceptions derive from `DataLensError`. Server-side failures are `DataLensAPIError` subclasses and carry `e.context` (an `APIErrorContext` with `status_code`, `code`, `message`, `details`, `request_url`, `request_id`, `request_method`, `attempts`). Transport failures are `DataLensTransportError` — **not** an API error, no `context`, no request id. Reuse this shape everywhere:
 
 ```python
-from datalens_sdk import DataLensAPIError, DataLensTransportError, DataLensError
+from datalens_sdk import DataLensAPIError, DataLensTransportError, DataLensError, RecursivePermissionsError
 
 try:
     result = do_sdk_call()
+except RecursivePermissionsError as e:
+    print(
+        f"Recursive ACL write stopped for {e.entry_id} at page {e.page!r} "
+        f"during {e.phase}; {len(e.acknowledged)} acknowledged "
+        f"({type(e.error).__name__}, request_id={e.request_id})"
+    )
+    raise e from None
 except DataLensAPIError as e:
     # ALWAYS surface the request id when reporting a failed call to the user:
     print(
@@ -27,6 +34,22 @@ except DataLensError as e:
 ```
 
 `e.context.request_id` is what DataLens support needs; the exception message already embeds it as `x-request-id=...`, but pull it out explicitly in your own reports. The sections below assume this shape and only show what changes per error.
+
+## `RecursivePermissionsError` in folder writes
+
+Handle this before the generic SDK handler. Report the entry ID, stopped
+page (`None` on the initial request), failure phase, acknowledged count or
+receipts, and the typed `request_id` when available. Inspect SDK context only
+after checking the cause type, such as `isinstance(e.error, DataLensAPIError)`.
+For an application-defined cause, report its type and available wrapper
+metadata. Its raw text can contain sensitive data.
+
+During `page`, a timeout or malformed response leaves that page uncertain.
+During `continuation`, the current receipt is acknowledged and the next
+page was never dispatched. In manual mode, retain the previous receipts
+outside the SDK. Reconcile affected entry ACLs with scoped authorized reads
+and agree on the next write plan. See the
+[permission write workflow](permissions.md#reconcile-a-stopped-recursive-write).
 
 ## A local verifier failed after a successful write
 
@@ -190,6 +213,8 @@ When the user is Russian-speaking, explain it plainly, for example:
 
 ```
 exception raised
+├─ RecursivePermissionsError  → report stopped page, phase and receipts
+│                                → reconcile affected ACLs before a new write
 ├─ DataLensConfigurationError → env/wiring problem → fix per message, see setup.md; never retry
 ├─ DataLensValidationError    → builder input wrong → fix code; never retry
 ├─ NotSupportedError          → surface absent on this installation → check client.capabilities

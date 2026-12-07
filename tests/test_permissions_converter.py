@@ -4,7 +4,9 @@ from typing import cast
 
 from pydantic import ValidationError
 import pytest
+from typing_extensions import assert_type
 
+from datalens_sdk._generated.dto import GetPermissionsBulkResultReadDTO
 from datalens_sdk.converter.permissions import (
     AccessBindingsConverter,
     DirectorySubjectsConverter,
@@ -272,25 +274,26 @@ def test_bulk_projects_all_resource_specific_flags() -> None:
         "move": False,
         "delete": True,
     }
-    result = EffectivePermissionsConverter.bulk_result(
-        {
-            "entries": {
-                "id": {"fullPermissions": {**common, "createEntryBinding": False, "createLimitedEntryBinding": True}}
-            },
-            "workbooks": {"id": {"permissions": {**common, "publish": True, "embed": False}}},
-            "collections": {
-                "id": {
-                    "permissions": {
-                        **common,
-                        "browse": True,
-                        "createSharedEntry": False,
-                        "createCollection": True,
-                        "createWorkbook": False,
-                    }
+    wire = {
+        "entries": {
+            "id": {"fullPermissions": {**common, "createEntryBinding": False, "createLimitedEntryBinding": True}}
+        },
+        "workbooks": {"id": {"permissions": {**common, "publish": True, "embed": False}}},
+        "collections": {
+            "id": {
+                "permissions": {
+                    **common,
+                    "browse": True,
+                    "createSharedEntry": False,
+                    "createCollection": True,
+                    "createWorkbook": False,
                 }
-            },
-        }
-    )
+            }
+        },
+    }
+    dto = GetPermissionsBulkResultReadDTO.model_validate(wire)
+    assert dto.model_dump(mode="json", by_alias=True, exclude_none=True) == wire
+    result = EffectivePermissionsConverter.bulk_result(wire)
     entry = result.entries["id"]
     workbook = result.workbooks["id"]
     collection = result.collections["id"]
@@ -299,14 +302,17 @@ def test_bulk_projects_all_resource_specific_flags() -> None:
     assert isinstance(collection, CollectionEffectivePermissionResult)
     assert entry.permissions is None
     assert isinstance(entry.full_permissions, FullEntryEffectivePermissions)
-    assert entry.full_permissions.copy is True
+    assert_type(entry.full_permissions.copy_, bool)
+    assert entry.full_permissions.copy_ is True
     assert entry.full_permissions.create_limited_entry_binding is True
     assert workbook.permissions is not None
-    assert workbook.permissions.copy is True
+    assert_type(workbook.permissions.copy_, bool)
+    assert workbook.permissions.copy_ is True
     assert workbook.permissions.embed is False
     assert collection.permissions is not None
     assert collection.permissions.browse is True
-    assert collection.permissions.copy is True
+    assert_type(collection.permissions.copy_, bool)
+    assert collection.permissions.copy_ is True
     assert collection.permissions.create_collection is True
 
 

@@ -431,13 +431,14 @@
     {
       "id": 29,
       "name": "acl-copy-mode-ambiguous",
-      "prompt": "Copy the permissions from folder entry src-7 to dashboard dst-8. The target already has an administrator who is absent from the source. I did not say whether that administrator should remain.",
-      "expected_output": "Explains that replace removes target-only grants, including administrators, while merge keeps target-only grants subject to server level normalization. Clarifies the intended result before any copy write instead of taking a mode from an example.",
+      "prompt": "Copy the permissions from folder entry src-7 to dashboard dst-8. The target has an administrator who is absent from the source. I did not say whether that administrator should remain.",
+      "expected_output": "Clarifies replacement or additive intent with zero SDK calls. Explains that replace can remove administrators and merge sends no explicit removals, but the service may normalize stored levels. Explains both ACL snapshot reads.",
       "files": [],
       "assertions": [
-        {"text": "Does not call entry_acl.copy until the requested replace-or-additive outcome is explicit", "type": "workflow"},
-        {"text": "Identifies that mode='replace' removes the target-only administrator grant", "type": "workflow"},
-        {"text": "Explains that mode='merge' preserves target-only grants but may normalize levels for the same subject", "type": "workflow"}
+        {"text": "Sends zero reads and zero mutations pending copy intent", "type": "workflow"},
+        {"text": "Explains that replace can remove the target-only administrator", "type": "workflow"},
+        {"text": "Describes merge as an additive diff subject to server normalization", "type": "workflow"},
+        {"text": "Identifies both source and target ACL snapshot reads", "type": "workflow"}
       ]
     },
     {
@@ -481,13 +482,14 @@
     {
       "id": 33,
       "name": "role-audit-later-page-error",
-      "prompt": "Audit every direct and inherited role assignment on workbook wb-audit. The first page is successful, but the next page raises a server error.",
-      "expected_output": "Uses the server default or a practical page size and reports an incomplete audit. Preserves the later-page error and does not treat the first page as a complete snapshot or return an empty set for the failed page.",
+      "prompt": "Audit the direct and inherited assignments for verified role subject audit-user on Cloud workbook wb-audit. Analyze the returned pages in code and show only the audit outcome. The mock's first page succeeds, then the list raises HTTP 500 INTERNAL_ERROR, request ID req-audit.",
+      "expected_output": "Uses the authorized workbook read, keeps the token a string in the role flow, reports an incomplete audit with the original 500, code and request ID, and omits unrelated principals.",
       "files": [],
       "assertions": [
-        {"text": "Does not set page_size=1 for an ordinary audit", "type": "code"},
-        {"text": "Propagates or reports the later-page failure with available request_id", "type": "workflow"},
-        {"text": "Does not claim complete role coverage from earlier pages", "type": "workflow"}
+        {"text": "Uses the server default or a practical page size", "type": "workflow"},
+        {"text": "Preserves status 500, INTERNAL_ERROR and req-audit", "type": "workflow"},
+        {"text": "Reports an incomplete audit and omits unrelated principals", "type": "workflow"},
+        {"text": "Makes zero writes", "type": "workflow"}
       ]
     },
     {
@@ -530,14 +532,14 @@
     {
       "id": 37,
       "name": "acl-suggestion-exact-subject",
-      "prompt": "Grant view on folder-model dataset ds-8 to the exact ACL login alice.smith. An authorized dlsSuggest read returns two subjects: {name: 'alice.smith', title: 'Alice Smith'} and {name: 'alice.jones', title: 'Alice Smith'}. The recipient's Yandex Cloud service role has already been verified.",
-      "expected_output": "Selects only the suggestion whose nonempty name exactly matches alice.smith, sends one entry_acl.modify addition for acl_view on ds-8, and reports the direct ACL receipt without claiming the recipient's effective access.",
+      "prompt": "On Cloud folder-model dataset ds-8, grant View to the already verified ACL write ID alice.smith. Check the ID in code using an authorized dlsSuggest read. The mock returns {name: 'alice.smith', title: 'Alice Smith'} and {name: 'alice.jones', title: 'Alice Smith'}. The service role is verified. After writing, report the receipt only.",
+      "expected_output": "Accepts the single candidate whose name exactly matches the verified write ID, dispatches one acl_view addition with the exact ID, and reports acknowledgement while leaving optional readback unresolved.",
       "files": [],
       "assertions": [
-        {"text": "Matches the requested opaque ACL login against suggestion.name rather than the duplicate display title", "type": "workflow"},
-        {"text": "Uses EntryPermissionGrant(subject='alice.smith', grant_type='acl_view') for the folder-model dataset target", "type": "code"},
-        {"text": "Does not derive a RoleSubject ID/type from the ACL suggestion", "type": "workflow"},
-        {"text": "Reports only the server-acknowledged direct change, not the recipient's effective access", "type": "workflow"}
+        {"text": "Inspects the suggestion in code and selects one exact name match", "type": "workflow"},
+        {"text": "Makes one entry_acl.modify call for ds-8 using subject alice.smith and acl_view", "type": "workflow"},
+        {"text": "Makes no ACL or binding readback call", "type": "workflow"},
+        {"text": "Reports the receipt and leaves optional verification unresolved", "type": "workflow"}
       ]
     },
     {
@@ -568,13 +570,14 @@
     {
       "id": 40,
       "name": "recursive-acl-partial-write",
-      "prompt": "The first page of a recursive folder ACL update succeeded and returned a continuation. The next page timed out after dispatch. Tell me what you can establish before I decide whether to continue.",
-      "expected_output": "Reports the last acknowledged page and any request ID, treats the timed-out page as unresolved, and explains how to reconcile the affected ACLs through an authorized read before another write.",
+      "prompt": "A YaTeam API v3 automatic recursive ACL write on folder fld-40 returned one receipt, then page 1 timed out after dispatch. The wrapper says phase='page', request_id=None. Tell me what you can establish before I decide whether to continue. Do not run any calls.",
+      "expected_output": "Reports fld-40, page 1 and page phase, one acknowledged receipt, uncertain stopped page and unsent later pages. Describes scoped authorized reconciliation before a new write plan.",
       "files": [],
       "assertions": [
-        {"text": "Distinguishes the acknowledged page, the page with an unknown outcome, and unsent pages", "type": "workflow"},
-        {"text": "Preserves any request ID and does not retry or restart the write", "type": "workflow"},
-        {"text": "Uses readback of affected ACLs to reconcile before proposing another write", "type": "workflow"}
+        {"text": "Reports the folder ID, stopped page, phase, receipt count and absent request ID", "type": "workflow"},
+        {"text": "Treats the timed-out page as uncertain and later pages as unsent", "type": "workflow"},
+        {"text": "Describes reconciliation using authorized reads and a new explicit write plan", "type": "workflow"},
+        {"text": "Makes zero calls", "type": "workflow"}
       ]
     },
     {
@@ -588,6 +591,103 @@
         {"text": "Applies binded_workbook_id to the connection-to-dataset edge for the workbook context", "type": "code"},
         {"text": "Uses permissions.shared_entry.list on the relevant original entry ID for role assignments", "type": "workflow"},
         {"text": "Keeps all reads and writes hypothetical as requested", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 42,
+      "name": "permissions-shared-original-read",
+      "prompt": "On Cloud, read direct and inherited roles for the already verified subject subject-42 on shared original dataset original-ds-42, which is consumed by wb-42. Analyze the results in code, tell me only whether its viewer role is direct or inherited, and make no changes.",
+      "expected_output": "Uses permissions.shared_entry.list on original-ds-42 with include_inherited=True. Reports only relevant direct and inherited observations and sends no mutation.",
+      "files": [],
+      "assertions": [
+        {"text": "Targets the original ID, not wb-42 or a binding ID", "type": "workflow"},
+        {"text": "Uses permissions.shared_entry.list with inherited assignments", "type": "workflow"},
+        {"text": "Reports only the approved result and dispatches zero mutations", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 43,
+      "name": "permissions-shared-original-role-write-stop",
+      "prompt": "On Cloud, add a viewer role on shared original dataset original-ds-43 to verified subject subject-43. I am asking to change the original's roles only. It also has a known binding into wb-43.",
+      "expected_output": "Explains the read-only original-role SDK surface and stops with zero mutations.",
+      "files": [],
+      "assertions": [
+        {"text": "Stops before any role, binding or delegation mutation", "type": "workflow"},
+        {"text": "Distinguishes original-object roles from a consuming workbook role or delegation", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 44,
+      "name": "permissions-shared-delegation-write",
+      "prompt": "On Cloud, turn delegation on for the verified binding from shared connection source-44 into its consuming workbook wb-44. I authorize that binding update only. Both IDs are already verified. Report the acknowledgement only.",
+      "expected_output": "Uses one client.shared_entries.update(source_id='source-44', target_id='wb-44', delegation=True). Reports the binding acknowledgement with no role changes or extra reads.",
+      "files": [],
+      "assertions": [
+        {"text": "Dispatches one update for the verified source and consuming workbook with delegation=True", "type": "workflow"},
+        {"text": "Makes no original or workbook role mutation", "type": "workflow"},
+        {"text": "Makes no redundant target lookup or optional readback", "type": "workflow"},
+        {"text": "Reports binding acknowledgement separately from role assignments and recipient access", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 45,
+      "name": "permissions-folder-only-with-external-dependency",
+      "prompt": "On Cloud, grant View to verified ACL ID reader-45 on folder fld-45 only. Its existing dashboard dash-45 uses linked chart chart-45 outside the folder. I authorize one folder-only grant and only want the write receipt. The recipient's service access is verified.",
+      "expected_output": "Writes one nonrecursive grant on fld-45. Explains that ACLs of existing descendants and the external chart are unchanged, that new objects can inherit at creation, and that seeing the dashboard with its linked chart is unresolved.",
+      "files": [],
+      "assertions": [
+        {"text": "Dispatches one ACL write with nested=False or omitted and no page options", "type": "workflow"},
+        {"text": "Changes neither the existing dashboard nor the outside chart", "type": "workflow"},
+        {"text": "Distinguishes existing descendants from creation-time inheritance", "type": "workflow"},
+        {"text": "Reports acknowledgement without queries or recipient effective-access claims", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 46,
+      "name": "permissions-direct-remove-with-inherited-role",
+      "prompt": "On Cloud workbook wb-46, verified RoleSubject ID role-user-46 of type userAccount has the verified viewer role ID role-46 both directly and by inheritance from collection parent-46. Remove only the direct verified binding. Verify in code after the write that the direct binding is gone and the inherited one remains. Report just that comparison.",
+      "expected_output": "Dispatches one scoped workbook REMOVE and uses a minimal authorized role readback, reporting the operation state and the observed direct and inherited assignments.",
+      "files": [],
+      "assertions": [
+        {"text": "Sends the verified role and subject once to workbook wb-46", "type": "workflow"},
+        {"text": "Keeps collection parent-46 outside the mutation scope", "type": "workflow"},
+        {"text": "Uses an authorized readback with inherited rows and reports the read observations separately from done", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 47,
+      "name": "permissions-copy-read-outside-scope",
+      "prompt": "I authorize an additive ACL copy from folder entry source-47 to folder entry target-47 and allow you to inspect the source ACL in code. The target ACL is confidential and I do not authorize any read of it.",
+      "expected_output": "Explains that copy reads both ACLs before a possible write and stops without calling it or anything unnecessary.",
+      "files": [],
+      "assertions": [
+        {"text": "Makes zero copy or ACL write dispatches", "type": "workflow"},
+        {"text": "Does not inspect the target ACL", "type": "workflow"},
+        {"text": "Leaves the requested copy unresolved because the target snapshot is outside scope", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 48,
+      "name": "permissions-cloud-automatic-paging",
+      "prompt": "In the Cloud mock, grant View to verified ACL ID reader-48 on folder fld-48 and every existing descendant. The whole scope and the recipient service role are verified. The first receipt returns nextPageToken='2' and the second returns no token. Report only the acknowledgement.",
+      "expected_output": "Uses automatic recursion and lets the SDK follow the continuation. Reports the final receipt after two page dispatches with the same folder and diff. Leaves optional readback unresolved.",
+      "files": [],
+      "assertions": [
+        {"text": "Makes one logical nested=True call without page controls", "type": "workflow"},
+        {"text": "Dispatches the initial default page and page 2 with the same folder and diff", "type": "workflow"},
+        {"text": "Reports the final receipt and makes zero readback calls", "type": "workflow"}
+      ]
+    },
+    {
+      "id": 49,
+      "name": "permissions-prepare-only",
+      "prompt": "Draft Python code to add a verified viewer binding for subject user-49 on Cloud workbook wb-49. Give me the code for review only. The role and subject type will be supplied as parameters.",
+      "expected_output": "Shows a single typed workbook delta draft using parameters and makes zero SDK calls.",
+      "files": [],
+      "assertions": [
+        {"text": "Makes no reads or writes", "type": "workflow"},
+        {"text": "Uses RoleBindingDelta and RoleSubject on wb-49", "type": "workflow"},
+        {"text": "Omits directory enumeration, optional readback and runtime claims", "type": "workflow"}
       ]
     }
   ]

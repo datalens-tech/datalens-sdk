@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from functools import partial
+import json
 import traceback
 from typing import cast
 
@@ -110,8 +112,8 @@ def test_effective_entries_preserves_empty_http_object_response_behavior() -> No
         assert sdk.permissions.effective.get_entries(entry_ids=()) == {}
 
 
-@pytest.mark.parametrize("body", [b"", b"null"], ids=["empty", "null"])
-def test_effective_entries_rejects_missing_result_for_requested_entries(body: bytes) -> None:
+@pytest.mark.parametrize("body", [b"", b"null", b"[]"], ids=["empty", "null", "array"])
+def test_effective_entries_rejects_invalid_root_for_requested_entries(body: bytes) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/rpc/getEntriesPermissions"
         return httpx.Response(200, content=body, headers={"x-request-id": "effective-read"})
@@ -139,3 +141,89 @@ def test_effective_entries_accepts_an_empty_result_object_for_requested_entries(
         auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler)
     ) as sdk:
         assert sdk.permissions.effective.get_entries(entry_ids=("entry",)) == {}
+
+
+class _ObjectDispatchTrackingHTTPClient(dl.DataLensHTTPClient):
+    object_calls: list[str]
+
+    def post_json_object(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: dl.RetryPolicy = dl.DEFAULT_RETRY_POLICY,
+        accept_response: dl.ResponseAcceptancePredicate | None = None,
+    ) -> dict[str, object]:
+        self.object_calls.append(path)
+        return super().post_json_object(path, body, retry_policy=retry_policy, accept_response=accept_response)
+
+
+class _InjectedEffectiveHTTPClient:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.object_calls: list[str] = []
+        self.raw_calls: list[str] = []
+
+    def post_json(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: dl.RetryPolicy = dl.DEFAULT_RETRY_POLICY,
+        accept_response: dl.ResponseAcceptancePredicate | None = None,
+    ) -> object:
+        self.raw_calls.append(path)
+        return json.loads(self.body) if self.body else None
+
+    def post_json_object(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: dl.RetryPolicy = dl.DEFAULT_RETRY_POLICY,
+        accept_response: dl.ResponseAcceptancePredicate | None = None,
+    ) -> dict[str, object]:
+        self.object_calls.append(path)
+        if path == "/rpc/getPermissions":
+            return {"editable": True, "permissions": {}, "pendingPermissions": {}}
+        return {}
+
+
+@pytest.mark.parametrize("client_kind", ["subclass", "protocol"])
+@pytest.mark.parametrize("body", [b"", b"null", b"[]", b"{}"], ids=["empty", "null", "array", "object"])
+def test_effective_entries_use_injected_raw_dispatch_for_strict_response(client_kind: str, body: bytes) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rpc/getPermissions":
+            return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
+        assert request.url.path == "/rpc/getEntriesPermissions"
+        content = b"" if json.loads(request.content)["entryIds"] == [] else body
+        return httpx.Response(200, content=content, headers={"x-request-id": "unavailable-through-override"})
+
+    with ExitStack() as stack:
+        injected: _ObjectDispatchTrackingHTTPClient | _InjectedEffectiveHTTPClient
+        if client_kind == "subclass":
+            subclass = _ObjectDispatchTrackingHTTPClient(
+                installation="yacloud",
+                sdk_version="test",
+                base_url="https://datalens.test",
+                transport=httpx.MockTransport(handler),
+            )
+            subclass.object_calls = []
+            stack.enter_context(subclass)
+            injected = subclass
+        else:
+            injected = _InjectedEffectiveHTTPClient(body)
+        sdk = stack.enter_context(dl.DataLensClientYC(http_client=injected))
+        if body == b"{}":
+            assert sdk.permissions.effective.get_entries(entry_ids=["entry"]) == {}
+        else:
+            with pytest.raises(dl.InvalidResponseError, match="getEntriesPermissions") as caught:
+                sdk.permissions.effective.get_entries(entry_ids=["entry"])
+            assert caught.value.context.request_id is None
+            assert caught.value.context.response_status_code is None
+
+        assert sdk.permissions.effective.get_entries(entry_ids=[]) == {}
+        assert sdk.permissions.entry_acl.get(entry_id="entry").editable
+        assert injected.object_calls == ["/rpc/getEntriesPermissions", "/rpc/getPermissions"]
+        if isinstance(injected, _InjectedEffectiveHTTPClient):
+            assert injected.raw_calls == ["/rpc/getEntriesPermissions"]

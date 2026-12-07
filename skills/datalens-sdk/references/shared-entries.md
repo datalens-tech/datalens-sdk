@@ -36,21 +36,26 @@ connection_use = client.shared_entries.get_delegation(
 ```
 
 Inspect `.is_delegated` for each edge. If an edge requires access to the
-original, read role assignments for that edge's source ID. The SDK exposes
-role reads on the original. A binding, its delegation flag, and a role
-assignment each describe part of the access path. Use the
-[permissions guide](permissions.md) for role changes and effective access
-checks. Obtain separate authorization before changing a binding or delegation
-as part of an access request.
+original, read roles on that edge's original source ID. The original-role
+surface is read-only. Stop before writing if the request is to change the
+original's roles. For a grant on a workbook or collection, use the
+[workbook or collection role workflow](permissions.md#list-and-change-workbook-or-collection-roles)
+with that resource's verified ID and authorized scope. A binding or
+delegation mutation requires separate authorization for the verified source
+and target, including the consuming workbook ID when binding to a workbook.
+A binding, its delegation flag, and a role assignment each describe part
+of the access path.
 
 ## Manage bindings
 
-Use `client.shared_entries` to bind a shared connection to a shared dataset, or a shared connection or dataset to a workbook:
+Use `client.shared_entries` to bind a shared connection to a shared dataset,
+or a shared connection or dataset to a workbook. The examples below use
+verified string IDs for the source connection and consuming workbook.
 
 ```python
 binding = client.shared_entries.bind(
-    source_id=connection.id,
-    target_id=workbook.id,
+    source_id=connection_id,
+    target_id=workbook_id,
     delegation=True,
 )
 assert binding.is_delegated
@@ -62,20 +67,20 @@ Run this example when the user has authorized reading and displaying the binding
 Follow [hard rule 12](../SKILL.md#hard-rules) when handling the results.
 
 ```python
-for target in client.shared_entries.list(entry_id=connection.id, entry_as="source"):
+for target in client.shared_entries.list(entry_id=connection_id, entry_as="source"):
     print(target)
 ```
 
 ### Update delegation
 
 ```python
-client.shared_entries.update(source_id=connection.id, target_id=workbook.id, delegation=False)
+client.shared_entries.update(source_id=connection_id, target_id=workbook_id, delegation=False)
 ```
 
 ### Remove a binding
 
 ```python
-client.shared_entries.unbind(source_id=connection.id, target_id=workbook.id)
+client.shared_entries.unbind(source_id=connection_id, target_id=workbook_id)
 ```
 
 `list` accepts `entry_as="source"` or `"target"`, `mode="all"`, `"workbooks"`, or `"entries"`, an optional `filter_string`, and `page_size` from 1 to 200.

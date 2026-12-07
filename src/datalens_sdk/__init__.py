@@ -322,6 +322,7 @@ from datalens_sdk.errors import (
     NotSupportedError,
     RateLimitError,
     RecursivePermissionsError,
+    RecursivePermissionsFailurePhase,
     ServerError,
     UnauthorizedError,
 )
@@ -552,6 +553,7 @@ __all__ = [
     "RawWizardChartCreate",
     "RawWizardChartReplace",
     "RecursivePermissionsError",
+    "RecursivePermissionsFailurePhase",
     "RelativeDate",
     "RelativeDateInterval",
     "ResponseAcceptancePredicate",

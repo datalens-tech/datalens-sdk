@@ -44,8 +44,9 @@ class EntryAclPermissionsNamespace:
         """Apply an ACL diff to one entry or a folder and its descendants.
 
         With ``nested=True``, omitting ``page`` and ``page_size`` follows
-        advancing decimal tokens at the default page size and returns the final
-        receipt. Supplying either page control sends just the requested page.
+        advancing decimal tokens at the server's default page size on all
+        installations and returns the final receipt. Supplying either page
+        control sends just one request.
         RecursivePermissionsError records the acknowledged pages on failure.
         """
         return self._operations.modify_permissions(
@@ -60,9 +61,13 @@ class EntryAclPermissionsNamespace:
     ) -> EntryPermissionsCopyResult:
         """Compare two ACL snapshots and send at most one non-recursive mutation.
 
-        Replace may remove administrative grants. Merge adds missing grant pairs;
-        the server may normalize levels. Pending requests and display metadata
-        are not copied. Concurrent changes can affect the resulting ACL.
+        Both modes are best-effort snapshot operations. Replace may remove
+        administrative grants. Merge requests additions for missing grant pairs.
+        Service normalization and concurrent changes can affect the stored ACL.
+        The diff uses stored grant pairs and excludes pending requests and display
+        metadata. A result with ``modification=None`` means the computed diff was
+        empty. A mutation acknowledgement reports the write, and exact stored
+        equality or preservation requires a separate ACL readback.
         """
         if mode not in ("replace", "merge"):
             raise DataLensValidationError("copy: mode must be 'replace' or 'merge'")

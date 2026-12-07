@@ -138,7 +138,7 @@ class EntryPermissionsModificationResult:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EntryPermissionsCopyResult:
-    """None means the copy mode computed no grant changes."""
+    """Snapshot copy result; ``modification=None`` means the computed diff was empty."""
 
     modification: EntryPermissionsModificationResult | None
 
@@ -244,7 +244,7 @@ class FullEntryEffectivePermissions:
     limited_view: bool
     view: bool
     update: bool
-    copy: bool
+    copy_: bool
     move: bool
     delete: bool
     create_entry_binding: bool
@@ -268,7 +268,7 @@ class WorkbookEffectivePermissions:
     limited_view: bool
     view: bool
     update: bool
-    copy: bool
+    copy_: bool
     move: bool
     publish: bool
     embed: bool
@@ -286,7 +286,7 @@ class CollectionEffectivePermissions:
     browse: bool
     view: bool
     update: bool
-    copy: bool
+    copy_: bool
     move: bool
     delete: bool
 

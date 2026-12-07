@@ -13,23 +13,27 @@
   workbook and collection role reads and changes; shared-entry role reads;
   effective access checks; and identity lookup. Results preserve pagination,
   inherited bindings, operation receipts and API errors.
-- Validate permission arguments before HTTP. ACL copy distinguishes an unchanged
-  target from a mutation receipt; write receipts alone do not prove effective
-  access. Bundle guidance for selecting the access model and verifying results.
-- Apply folder ACL changes through `entry_acl.modify(..., nested=True)`.
-  Follow advancing decimal tokens at the default page size and return the
-  final receipt. Explicit `page` or `page_size` controls select a single page.
-  If traversal stops, `RecursivePermissionsError` preserves acknowledged
-  receipts and the underlying SDK error. The SDK does not replay a failed page.
+- Validate permission arguments before HTTP. Both ACL copy modes apply a
+  best-effort snapshot diff. A copy result with `modification=None` means the
+  computed diff was empty. Exact equality and grant-pair preservation require
+  readback because service normalization and concurrent edits can affect stored ACLs.
+- On all installations, `entry_acl.modify(..., nested=True)` follows advancing
+  decimal tokens at the server's default page size and returns the final receipt.
+  An explicit `page` or `page_size` selects a single page. `RecursivePermissionsError`
+  reports the failure phase, acknowledged receipts, original exception and request
+  ID when available. The SDK does not replay a failed page.
+- Use `copy_` on the entry, workbook, and collection effective permission
+  projections, matching the shared-entry binding permissions accessor. The
+  wire field remains `copy`.
 - Preserve request IDs for permission response validation failures and omit
   response values from validation diagnostics. Expose `client.permissions`
   only when the installed SDK declares the capability.
 
 ### Fixed
 
-- Raise `InvalidResponseError` with the original HTTP status and request ID
-  when an effective entry permissions lookup for one or more IDs returns an
-  empty body or JSON `null`.
+- Raise `InvalidResponseError` when an effective entry permissions lookup
+  for one or more IDs returns an empty body or JSON `null`, including with an
+  injected HTTP client. Preserve HTTP status and request ID when available.
 
 ## 3.3.1 - 2026-12-03
 

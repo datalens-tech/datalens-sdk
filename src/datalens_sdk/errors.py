@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypeAlias
+
+from httpx import HTTPStatusError
 
 if TYPE_CHECKING:
     from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
@@ -81,8 +83,11 @@ class DataLensTransportError(DataLensError):
         super().__init__(f"DataLens transport error (request={method} {url} attempts={attempts}): {reason}")
 
 
+RecursivePermissionsFailurePhase: TypeAlias = Literal["page", "continuation"]
+
+
 class RecursivePermissionsError(DataLensError):
-    """A recursive ACL write stopped with the recorded acknowledgements and cause."""
+    """A recursive ACL write stopped during page handling or continuation decoding."""
 
     def __init__(
         self,
@@ -90,17 +95,32 @@ class RecursivePermissionsError(DataLensError):
         entry_id: str,
         page: int | None,
         acknowledged: tuple[EntryPermissionsModificationResult, ...],
-        error: DataLensError,
+        error: Exception,
+        phase: RecursivePermissionsFailurePhase = "page",
     ) -> None:
         self.entry_id = entry_id
         self.page = page
         self.acknowledged = acknowledged
         self.error = error
+        self.phase: RecursivePermissionsFailurePhase = phase
+        self.request_id = self._request_id(error)
         position = "the initial page" if page is None else f"page {page}"
+        request_id = f" x-request-id={self.request_id}" if self.request_id else ""
         super().__init__(
-            f"Recursive ACL write for {entry_id!r} stopped at {position} "
-            f"with {len(acknowledged)} acknowledged writes ({error})"
+            f"Recursive ACL write for {entry_id!r} stopped at {position} during {phase} handling "
+            f"with {len(acknowledged)} acknowledged writes ({type(error).__name__}){request_id}"
         )
+
+    @staticmethod
+    def _request_id(error: Exception) -> str | None:
+        if isinstance(error, DataLensAPIError):
+            return error.context.request_id
+        # The HTTP transport chains the original status error when a transformer maps it.
+        underlying = error.__cause__ if error.__cause__ is not None else error.__context__
+        if isinstance(underlying, HTTPStatusError):
+            request_id = underlying.response.headers.get("x-request-id")
+            return request_id if isinstance(request_id, str) else None
+        return None
 
 
 class BadRequestError(DataLensAPIError):

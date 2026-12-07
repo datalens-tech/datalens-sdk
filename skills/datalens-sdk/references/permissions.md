@@ -13,25 +13,18 @@ resource's access model before choosing an API:
 | Authenticated caller's effective actions | `effective.get_entries/get_bulk/get_root_collection` |
 | Installation identity directory | `list_subjects` |
 
-These contracts are generated for every supported installation; matching
-schemas do not prove live parity. Use verified principal and role IDs for that
-installation. RLS, publication, embedding, and service roles are outside this
-namespace. Follow the base skill's result-handling rule before any read.
+Check availability and behavior for the selected installation. Use verified
+principal and role IDs from that installation. For RLS, publication, embedding,
+and service roles use their own workflows. Follow the base skill's
+[result-handling rule](../SKILL.md#hard-rules) before any read.
 
 ## Product documentation and SDK contract
 
-For Yandex Cloud, choose the access model and grant level using the official
-[access overview](https://yandex.cloud/ru/docs/datalens/security/workbooks-access),
-[folder ACLs](https://yandex.cloud/ru/docs/datalens/security/manage-access),
-[workbook/collection roles](https://yandex.cloud/ru/docs/datalens/security/workbooks-access-basic),
-[shared-object rules](https://yandex.cloud/ru/docs/datalens/security/workbooks-access-advanced),
-[service/resource roles](https://yandex.cloud/ru/docs/datalens/security/roles),
-[folder-model grant procedure](https://yandex.cloud/ru/docs/datalens/operations/permission/grant),
-and [folder-model access requests](https://yandex.cloud/ru/docs/datalens/operations/permission/request).
-The installed SDK and bundled OpenAPI specs define available RPCs and write
-fields. Product role names alone do not establish RPC role IDs or behavior on
-Enterprise or another installation; verify against its documentation and live
-contract. `entry_acl.copy` is an SDK helper, not a product UI operation.
+See the Yandex Cloud [access overview](https://yandex.cloud/ru/docs/datalens/security/)
+and [workbook and collection access model](https://yandex.cloud/ru/docs/datalens/security/workbooks-access).
+The RPC documentation linked below describes the available payload fields.
+Use the installed YaTeam overlay for its rules. For Enterprise, verify the
+contract and role mapping against the intended installation.
 
 ## Resolve the permission target explicitly
 
@@ -47,17 +40,25 @@ explicitly call `client.navigation.get_entries(ids=(entry_id,))`. Require
 | No workbook or collection ID, and a folder `entry.key` | `permissions.entry_acl` on the entry ID |
 | `collection_id` without `workbook_id`, or unresolved location | Establish the model separately; do not guess an API |
 
-A workbook's parent collection requires
-`client.get.workbook(by_id=entry.workbook_id).collection_id`; an absent
-`entry.collection_id` does not prove there is none. Inspecting an ancestor
-does not authorize writing there. A resolved workbook ID still does not
-provide the role ID, `RoleSubject` ID/type, or scope authorization. Never
-translate ACL levels or participant names into role bindings. If the mapping
-is unknown, stop with the resolved IDs and missing inputs.
+A workbook grant covers the workbook. Even Limited Viewer reaches sibling
+charts and dashboards in that workbook. If the user asks for only one
+dashboard, explain the wider grant and stop before the workbook write. Use
+verified metadata without another lookup when the target is already known.
+For Yandex Cloud, see the [workbook role scope](https://yandex.cloud/ru/docs/datalens/security/roles#workbooks-roles).
+
+A workbook's parent collection can be resolved with an authorized
+`client.get.workbook(by_id=entry.workbook_id).collection_id` read when
+needed. An absent `entry.collection_id` leaves the parent unknown.
+Collection grants can reach nested collections and workbooks. Obtain
+authorization for the entire scope before writing on an ancestor. Apply the
+same check before recursive folder changes and before granting on linked
+dependencies. Resolve installation-specific role and subject values separately
+from the target.
 
 On the folder model, creation or copying inherits the parent's ACL **at that
 time**. Moving an entry does not refresh its ACL. Read and change the moved
-entry's ACL separately if the requested outcome requires it.
+entry's ACL separately if the requested outcome requires it. A folder-only
+write leaves existing descendants' ACLs in place.
 
 ### Diagnose an ACL 404 without replacing the original error
 
@@ -95,7 +96,12 @@ acl = client.permissions.entry_acl.get(entry_id=entry_id)
 can_edit = acl.editable
 granted = acl.permissions.acl_view
 pending = acl.pending_permissions.acl_view
+```
 
+Use the following write example for an authorized grant with a verified ACL
+write ID. The write requires no ACL or directory enumeration.
+
+```python
 from datalens_sdk import EntryPermissionGrant, EntryPermissionsDiff
 
 # Supply a verified ACL subject ID for this installation.
@@ -103,8 +109,6 @@ change = EntryPermissionsDiff(
     added=(EntryPermissionGrant(subject=verified_acl_subject, grant_type="acl_view"),),
 )
 receipt = client.permissions.entry_acl.modify(entry_id=entry_id, diff=change)
-if receipt.continuation_required:
-    raise RuntimeError("The ACL write returned continuation information")
 ```
 
 The four groups are `acl_view`, `acl_execute`, `acl_edit`, and
@@ -131,113 +135,107 @@ identifies the existing group and `new_grant_type` its replacement; keep
 `new_subject=subject` to change only the level. `comment=None` omits it,
 whereas `""` sends an empty comment; read-side `description` is distinct.
 Each call sends one diff, including an empty `diff` object when given no
-changes. Pending requests have a separate approval workflow.
-
-YaTeam ignores an `added` grant below an existing level for the same subject
-on the entry. Adding `acl_view` when the subject has only `acl_edit` returns
-an acknowledgement and leaves that grant unchanged. To explicitly lower the level,
-send a `modified` change from `acl_edit` to `acl_view`.
+changes. The high-level write omits `checkType` and relies on an undocumented
+server default. `nested` is the separate choice of write scope. See the
+[Cloud folder write RPC](https://yandex.cloud/ru/docs/datalens/api-ref/Folder/rpcmodifyPermissions-post)
+and [access request workflow](https://yandex.cloud/ru/docs/datalens/operations/permission/request).
 
 ## Change a folder and its descendants
 
-`entry_acl.modify()` accepts the same `entry_id` argument for folders and
-standalone entries. The SDK validates the write options and sends the ID
-without looking up the entry type. By default, `nested=False` changes only the
-specified entry.
-
-For recursion, pass a folder ID with `nested=True`. The same diff applies to
-the folder and its existing contents at every depth. Use separate entry
-writes to choose different levels or skip specific objects. The recursion
-follows folder containment. Use
-`dashboard.get_relations(link_direction="from")` to discover direct
-dependencies and manage their ACLs by entry ID.
-
-For manual page control with `nested=True`, supply `page` or `page_size`.
-`page` accepts a non-negative integer and `page_size` a positive integer.
-The call sends a single page and preserves the raw `next_page_token` in the
-receipt. Use `page=0` and omit `page_size` to request just the first page at
-the server's default size. `continuation_required` is true if a token is
-present, including an empty string.
+With `nested=False`, the default, `entry_acl.modify` changes only the
+specified entry. Verify the ID and model first. A recursive write uses the
+same diff on the folder and its existing descendants, at every depth.
+Related objects outside that folder require their own authorized grants. For
+Yandex Cloud, compare [folder-only and recursive grants](https://yandex.cloud/ru/docs/datalens/operations/permission/grant#grant-folder).
 
 ### Continue a recursive write
 
-Call `entry_acl.modify()` with `nested=True` and omit both page controls to
-apply the change across a folder. On installations with advancing decimal
-tokens, the SDK follows all pages at the server's default page size and
-returns the final receipt. Both modes return an `EntryPermissionsModificationResult`.
-Automatic traversal sends the same change on every request and supplies `page`
-only after a response returns a token. Keep folder membership stable throughout
-the operation. This example uses the `change` defined above.
+With `nested=True` and both page controls omitted, the SDK follows the
+server's default-sized pages. It continues with strictly advancing ASCII
+decimal tokens and returns the final receipt after a response with
+`next_page_token is None`. Use this example for an authorized whole-tree
+grant. It reuses the `change` defined above.
 
 ```python
 receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True)
 ```
 
-YaTeam API v3 live checks applied ADD, MODIFY, and REMOVE in a folder with
-51 descendants, crossing the default batch size of 50. Separate YaTeam runs
-with explicit `page_size=1` encountered timeouts or errors. Use the server's
-default page size on YaTeam. Verify the continuation contract before using
-automatic traversal on another installation.
+This example is for an explicitly authorized **one-page** change. Supplying
+`page` or `page_size` sends a single request.
 
-A failed write or unusable token stops automatic traversal with
-`RecursivePermissionsError`. Its `acknowledged` tuple contains every receipt
-received before stopping, including a receipt with an unusable token. `page`
-identifies where the operation stopped (`None` for the first request). `error`
-retains the underlying SDK error and any response request ID. The SDK stops
-without replaying a page or restarting the traversal. Earlier pages and the
-failed page may have changed ACLs. Read back the affected entries before any
-further write. See [write outcomes](#effective-actions-dependencies-and-write-outcomes).
+```python
+receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True, page=0)
+```
 
-The diff applies the same grant rules to each entry's current grants. A YaTeam
-recursive `modified` write returned `DLS_NOT_FOUND_GRANT` when a descendant
-lacked the specified original grant. On YaTeam a newly created child can also
-receive its folder's grants at creation time. A subsequent folder-only removal
-leaves those existing child grants in place.
+`page` accepts a non-negative integer and `page_size` a positive integer.
+The receipt preserves `next_page_token`. `continuation_required` is true
+whenever the token is present, including an empty string. A one-page receipt
+acknowledges that page only. See the installed YaTeam overlay for manual
+traversal. Workbook and collection role lists use a separate string-token
+flow.
+
+### Reconcile a stopped recursive write
+
+`RecursivePermissionsError` reports the folder `entry_id`, stopped `page`
+(`None` for the initial automatic request), `phase`, earlier
+`acknowledged` receipts, and the original `error`. Use the wrapper's typed
+`request_id` when available. Report the cause type and any safe SDK
+diagnostics. An application-defined exception can contain arbitrary text.
+
+- In phase `page`, the write or response for that page failed. A timeout or
+  malformed receipt can leave that page's outcome uncertain.
+- In phase `continuation`, the current page returned a receipt. It is included
+  in `acknowledged`. The next page was never dispatched.
+- In manual mode, keep the earlier receipts yourself. The current request
+  raises its ordinary error or returns a receipt whose token you must check.
+
+Report what each receipt acknowledges. Use scoped, authorized ACL reads to
+identify affected entries and reconcile outstanding changes. Reuse an existing
+authorization if it covers those reads. Proceed with a new mutation only after
+reconciliation and an explicit next write plan. See
+[troubleshooting](troubleshooting.md#recursivepermissionserror-in-folder-writes).
 
 ## Copy permissions between entries
 
-Decide the intended effect first. `mode="replace"` computes the difference
-between the source and target **granted** ACL snapshots, including removal of
-target-only admin grants. Use it only with explicit replacement intent.
-`mode="merge"` adds missing source grants without explicit removal. Server
-normalization can affect the result in either mode, so read back the granted
-ACL when exact equality matters. `mode` is required and accepts only these two
-values. For an unspecified “copy permissions” request, clarify the intended
-effect and inspect both IDs and grants within the authorized scope.
+Clarify an unspecified copy request. `mode="replace"` computes the changes
+between the source and target granted ACL snapshots, including removal of
+target-only grants such as administrators. Require explicit replace intent.
+`mode="merge"` adds missing source grants without explicit removals. Both
+are best-effort snapshot operations: the service can normalize stored levels
+and concurrent changes can affect the result.
+
+Both modes read the source and target ACLs before a possible write. Stop
+before calling `copy` if either read is outside the authorized scope. The
+SDK rejects identical IDs before HTTP and sends at most one diff to the
+target, in the same installation and organization. A folder target covers
+only that folder entry.
 
 ```python
 result = client.permissions.entry_acl.copy(
     source_entry_id=source_entry_id,
     target_entry_id=target_entry_id,
-    mode="merge",  # Only for an explicitly additive request.
+    mode="merge",  # Use for an explicitly additive request with both reads authorized.
 )
 ```
 
-The comparison uses participant `name` and ACL level. Matching pairs are
-untouched. The server applies its grant rules to the diff in both copy modes.
-On YaTeam, a `replace` from a source with `acl_view` and `acl_edit` to a target
-that has only `acl_edit` sends only the `acl_view` addition. The target
-keeps `acl_edit` alone. Adding `acl_edit` to a subject with `acl_view` can
-replace `acl_view`. Read back the target ACL after the acknowledgement and
-report the stored grants.
+The comparison uses stored pairs of participant `name` and ACL level.
+Pending requests and participant descriptions/comments are excluded.
+Replace pairs levels for the same subject in ACL field order (`acl_view`,
+`acl_execute`, `acl_edit`, `acl_adm`) and sends surplus additions and removals.
+Matching pairs produce no change. `result.modification is None` means
+the selected mode computed an empty diff. A merge can have an empty diff
+with extra grants still on the target. When there is a receipt, check its
+`continuation_required` field.
 
-Replace-mode copy pairs levels for the same subject in ACL field order
-(`acl_view`, `acl_execute`, `acl_edit`, `acl_adm`) and sends surplus additions
-and removals. For an explicit level change, use `modified`. In a diff that
-adds a lower level and removes a higher one, the server can ignore the
-addition before processing the removal.
-
-Copy excludes pending requests, participant metadata, and source
-descriptions/comments. YaTeam v3 testing also found that a level change in
-`replace` preserved the target grant's existing comment. Both entries use the
-same client installation and organization. The SDK rejects identical IDs
-before HTTP, reads both ACLs, and sends at most one diff. When the target is
-a folder, the diff applies to the folder entry alone. Concurrent changes can
-affect the result. `result.modification is None` means
-the selected copy mode computed no grant changes. A merge can have an empty
-diff while the target retains extra grants. If a write took place, inspect its
-`EntryPermissionsModificationResult.continuation_required`. A failure raises
-an exception.
+Exact equality or preservation of every stored grant pair requires a
+verified achievable plan. Use authorized snapshots to define the expected
+pairs before writing. If a known normalization conflicts with the requested
+pairs, stop before the write and explain the conflict. After at most one
+authorized write, compare the expected pairs to an authorized target
+readback, including every relevant grant level for each subject. Report the
+observed comparison. A mismatch or failed or unauthorized readback leaves
+the exact outcome unresolved. An acknowledgement can coexist with different
+stored grants. See the installed overlay for the YaTeam normalization rules.
 
 ## Resolve identities and role IDs
 
@@ -256,12 +254,15 @@ resource-specific role ID** from a verified installation mapping or explicit
 verified caller input. A read role's occurrence does not define its meaning on
 another resource.
 
-For a new ACL grant, use the caller's opaque ACL subject ID or
-`suggest_subjects` for an exact known login/ID. Choose a single candidate
-whose nonempty `name` exactly matches, and inspect type/profile metadata.
-A fuzzy hit, display `title`, or missing `name` is insufficient; ask the
-caller to disambiguate. That ACL `name` does not imply a `RoleSubject` ID or
-type.
+For an ACL grant with a verified write ID, pass that opaque ID unchanged.
+If validating it with an authorized `suggest_subjects` call, require one
+candidate whose nonempty `name` exactly matches the verified ID. For a login,
+corroborate a single suggestion against a trusted installation mapping or
+obtain the verified ACL write ID from the caller. A login and ACL write ID
+can differ. A matching display `title`, similar login, or uncorroborated
+candidate leaves the identity unresolved. Ask for the verified value and stop
+before writing. Keep the ACL `name` distinct from a role's write
+`RoleSubject` ID/type.
 
 Yandex Cloud documents `datalens.workbooks.limitedViewer` for charts,
 dashboards, and reports, and `datalens.workbooks.viewer` for all workbook
@@ -280,7 +281,12 @@ assignments = tuple(
         include_inherited=True,
     )
 )
+```
 
+Use the write example after verifying scope and write inputs. Use only the
+write example when the user has authorized the grant and supplied the inputs.
+
+```python
 from datalens_sdk import RoleBindingDelta, RoleSubject
 
 receipt = client.permissions.workbook.modify(
@@ -295,8 +301,18 @@ receipt = client.permissions.workbook.modify(
 )
 ```
 
-Use `collection.list/modify(collection_id=...)` for collections and
-`shared_entry.list(entry_id=...)` to read roles on a shared original. Use the
+Use `collection.list/modify(collection_id=...)` for collections. See the
+[Cloud workbook write RPC](https://yandex.cloud/ru/docs/datalens/api-ref/Workbook/rpcupdateWorkbookAccessBindings-post)
+and [Cloud collection write RPC](https://yandex.cloud/ru/docs/datalens/api-ref/Collection/rpcupdateCollectionAccessBindings-post).
+
+Use `shared_entry.list(entry_id=...)` with the original ID to read its roles.
+The SDK surface for original-object roles is read-only. Stop before any
+mutation when asked to change them. A separately authorized change to a
+binding or delegation uses `client.shared_entries` with the verified source
+and the verified target, including the consuming workbook ID for a workbook
+binding. See the
+[Cloud shared-object rules](https://yandex.cloud/ru/docs/datalens/security/workbooks-access-advanced).
+Use the
 [shared entries guide](shared-entries.md#access-and-delegation) to inspect
 whether a workbook uses the original through a delegated binding. List items
 retain `subject_claims`, direct `access_bindings`, and
@@ -306,9 +322,14 @@ distant ancestor. Changing that ancestor requires authority for its wider
 scope. `include_inherited=None` omits the field; `False` explicitly sends
 it.
 
+Run the listing example only with authorization to handle those assignments.
+Keep unrelated subjects out of the report.
+
 These lists are lazy pagers: constructing one makes no HTTP call, each
-traversal starts fresh, and `.pages()` exposes continuation tokens. An empty
-page can have a successor. A later-page error makes the audit incomplete;
+traversal starts fresh, and `.pages()` exposes the string continuation token.
+Keep it a string when passing it as `page_token`. An empty page can have a
+successor. Report a later-page error with its original diagnostics and mark
+the audit incomplete;
 listing is not an atomic snapshot and does not expand groups. Use the server
 default or a verified practical integer `page_size` for audits; `page_size=1`
 is useful for pagination tests but can mean one RPC per subject. The SDK
@@ -321,18 +342,20 @@ remove a child's inherited row without authority for that ancestor.
 
 `DataLensOperation` retains `id`, `description`, `created_by`,
 `created_at`, `modified_at`, opaque `metadata`, and `done`; timestamps
-retain string `seconds` and optional `nanos`. `done=False` is unfinished;
-`done=True` means completed but this schema has no separate success/error
-result. Report the receipt state. A later authorized binding read may observe
-the assignment but does not prove causality or every person's access. No
-polling endpoint, `.wait()`, automatic rollback, or binding-copy operation
-is exposed.
+retain string `seconds` and optional `nanos`. `done=False` reports unfinished and `done=True` reports completed.
+The schema carries no separate success or failure result. Report that receipt
+state separately from directly observed assignments and from inherited,
+group, or delegated access. An authorized readback can check the intended
+binding. A write-only workflow reports the acknowledgement and leaves optional
+verification unresolved.
 
 ## Effective actions, dependencies, and write outcomes
 
 `effective.get_entries(entry_ids=...)`, `get_bulk(entry_ids=...,
 workbook_ids=..., collection_ids=...)`, and `get_root_collection()` report
-actions for the **authenticated caller**, not a recipient. Bulk results keep
+actions for the **authenticated caller**. See the
+[Cloud effective permissions RPC](https://yandex.cloud/ru/docs/datalens/api-ref/Permissions/rpcgetPermissionsBulk-post).
+Bulk results keep
 separate `entries`, `workbooks`, and `collections` maps even for equal
 IDs. Distinguish an `EffectivePermissionError` such as explicit
 `NOT_FOUND`, an omitted ID, a present projection without `permissions`
@@ -340,7 +363,35 @@ IDs. Distinguish an `EffectivePermissionError` such as explicit
 A bulk entry's `full_permissions` retains the returned shape. Inspect
 `FullEntryEffectivePermissions` for shared-entry actions such as `view` and
 `SharedObjectEffectivePermissions` for shared-object actions such as `get` and
-`use`. The SDK does not derive effective actions from ACLs or bindings. Each supplied
+`use`. The entry, workbook, and collection effective projections that expose
+copy use `copy_`, with the wire field `copy`. For example, when the caller
+has authorized this check:
+
+```python
+from datalens_sdk import (
+    BulkEntryEffectivePermissionResult,
+    CollectionEffectivePermissionResult,
+    FullEntryEffectivePermissions,
+    WorkbookEffectivePermissionResult,
+)
+
+bulk = client.permissions.effective.get_bulk(
+    entry_ids=(entry_id,), workbook_ids=(workbook_id,), collection_ids=(collection_id,)
+)
+entry_result = bulk.entries.get(entry_id)
+workbook_result = bulk.workbooks.get(workbook_id)
+collection_result = bulk.collections.get(collection_id)
+if isinstance(entry_result, BulkEntryEffectivePermissionResult) and isinstance(
+    entry_result.full_permissions, FullEntryEffectivePermissions
+):
+    entry_copy = entry_result.full_permissions.copy_
+if isinstance(workbook_result, WorkbookEffectivePermissionResult) and workbook_result.permissions is not None:
+    workbook_copy = workbook_result.permissions.copy_
+if isinstance(collection_result, CollectionEffectivePermissionResult) and collection_result.permissions is not None:
+    collection_copy = collection_result.permissions.copy_
+```
+
+The SDK does not derive effective actions from ACLs or bindings. Each supplied
 bulk ID list must have 1–1000 IDs; `None` omits it. Omitting all three sends
 `{}` but promises no useful result. `get_entries` has no such bulk limit.
 For a collection, `browse` reports whether the caller can traverse it as a
@@ -350,8 +401,10 @@ descendant.
 
 [Recursive ACL writes](#change-a-folder-and-its-descendants) follow folder
 containment. Dashboard access may require separate rights to charts, datasets,
-and connections. Inspect permitted `get_relations()` results or known links,
-check authority for each target, and issue only separately authorized grants.
+and connections. Use already verified links or authorized
+`dashboard.get_relations(link_direction="from")` results. A linked chart in
+another folder lies outside recursive scope. Check authority for each target
+and issue only separately authorized grants.
 Report acknowledged direct changes and unresolved dependencies or pending requests.
 
 For a shared connection or dataset, check the relationship and its delegation
@@ -360,16 +413,21 @@ the role assignments on the original only where the access path requires them.
 
 Attempt each permission write once. A post-dispatch timeout, malformed HTTP
 200, or opaque 5xx can leave the outcome unknown: preserve error details,
-reconcile with authorized reads, and do not resend after an uncertain failure
-or failed verification. Bound any read-propagation retry to valid stale
-states; 403, validation errors, malformed responses, and 500s are failures.
+reconcile with authorized reads, and stop further writes until the result is
+reconciled and a new write plan is explicit. A user request to verify in code
+permits the minimal ACL or binding readback in that form. Reuse authorization
+that already covers reconciliation. Report each operation and observation
+separately and omit unrelated assignments and directory entries. Bound any
+read-propagation retry to valid stale states. A 403, validation error,
+malformed response, or 500 leaves the read incomplete.
 Invalid arguments raise `DataLensValidationError` before HTTP. DTO validation
 failures in `entry_acl.get()` and `.modify()` raise `InvalidResponseError`.
 DTO validation failures in `entry_acl.suggest_subjects()` and other permission
 operations raise `DTOValidationError`. When `effective.get_entries()` requests
-one or more IDs, an empty body or JSON `null` raises `InvalidResponseError`.
-A literal `{}` is a valid result. These errors use synthetic 502 status.
-With SDK transport, `context.response_status_code` preserves the original
-HTTP status, and the context includes the request URL and any supplied request
-ID. See
+one or more IDs, an empty body, JSON `null`, or any other non-object body
+raises `InvalidResponseError`. A literal `{}` is a valid result. These
+errors use synthetic 502 status. With SDK transport,
+`context.response_status_code` preserves the original HTTP status. The
+context includes the request URL and any supplied request ID. With an
+injected client, report only metadata available to the SDK. See
 [troubleshooting](troubleshooting.md).

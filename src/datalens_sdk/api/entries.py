@@ -28,9 +28,9 @@ from datalens_sdk.domain.permissions import (
 )
 from datalens_sdk.domain.revisions import EntryRevision, EntryRevisionsOptions
 from datalens_sdk.errors import (
-    DataLensError,
     DataLensValidationError,
     RecursivePermissionsError,
+    RecursivePermissionsFailurePhase,
     translate_dto_validation_error,
     translate_invalid_response_error,
 )
@@ -253,6 +253,7 @@ class EntriesService:
         acknowledged: list[EntryPermissionsModificationResult] = []
         page: int | None = None
         while True:
+            phase: RecursivePermissionsFailurePhase = "page"
             try:
                 receipt, response = self._modify_permissions_page(
                     payload if page is None else {**payload, "page": page}
@@ -261,10 +262,15 @@ class EntriesService:
                 token = receipt.next_page_token
                 if token is None:
                     return receipt
+                phase = "continuation"
                 page = _next_recursive_acl_page(token, page, response)
-            except DataLensError as error:
+            except Exception as error:
                 raise RecursivePermissionsError(
-                    entry_id=entry_id, page=page, acknowledged=tuple(acknowledged), error=error
+                    entry_id=entry_id,
+                    page=page,
+                    acknowledged=tuple(acknowledged),
+                    error=error,
+                    phase=phase,
                 ) from error
 
     def _modify_permissions_page(

@@ -492,12 +492,13 @@ def test_modify_permissions_stops_after_receiving_an_unusable_token(tokens: tupl
     )
     assert isinstance(error.error, dl.InvalidResponseError)
     assert error.__cause__ is error.error
-    assert error.error.context.request_id == f"page-{len(tokens) - 1}"
+    assert error.phase == "continuation"
+    assert error.request_id == error.error.context.request_id == f"page-{len(tokens) - 1}"
     assert error.error.context.response_status_code == 200
     assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(tokens)
 
 
-@pytest.mark.parametrize(("page", "failure"), [(None, "http"), (7, "http"), (7, "timeout")])
+@pytest.mark.parametrize(("page", "failure"), [(None, "http"), (7, "http"), (7, "timeout"), (7, "malformed")])
 def test_modify_permissions_preserves_progress_on_failure_without_replaying(page: int | None, failure: str) -> None:
     requests: list[httpx.Request] = []
 
@@ -507,6 +508,8 @@ def test_modify_permissions_preserves_progress_on_failure_without_replaying(page
             return httpx.Response(200, json={"result": "ok", "nextPageToken": str(page)})
         if failure == "timeout":
             raise httpx.ReadTimeout("response lost after dispatch", request=request)
+        if failure == "malformed":
+            return httpx.Response(200, json={"result": "ok", "nextPageToken": 8}, headers={"x-request-id": "bad"})
         return httpx.Response(
             404,
             json={"code": "DLS_NOT_FOUND_GRANT", "message": "Grant unavailable"},
@@ -520,6 +523,9 @@ def test_modify_permissions_preserves_progress_on_failure_without_replaying(page
     error = caught.value
     assert error.entry_id == "folder-1"
     assert error.page == page
+    assert_type(error.phase, dl.RecursivePermissionsFailurePhase)
+    assert_type(error.error, Exception)
+    assert error.phase == "page"
     assert error.__cause__ is error.error
     first_receipt = dl.EntryPermissionsModificationResult(result="ok", next_page_token=str(page))
     acknowledged = () if page is None else (first_receipt,)
@@ -532,11 +538,60 @@ def test_modify_permissions_preserves_progress_on_failure_without_replaying(page
         assert isinstance(error.error, dl.DataLensTransportError)
         assert isinstance(error.error.__cause__, httpx.ReadTimeout)
         assert error.error.attempts == 1
+        assert error.request_id is None
+    elif failure == "malformed":
+        assert isinstance(error.error, dl.InvalidResponseError)
+        assert error.error.context.response_status_code == 200
+        assert error.request_id == "bad"
     else:
         assert isinstance(error.error, dl.NotFoundError)
         assert error.error.context.code == "DLS_NOT_FOUND_GRANT"
-        assert error.error.context.request_id == "failed-page"
+        assert error.request_id == error.error.context.request_id == "failed-page"
         assert error.error.context.attempts == 1
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_mapped_acl_error_preserves_custom_exception_and_automatic_progress(explicit: bool) -> None:
+    class ApplicationError(Exception):
+        pass
+
+    private_text = "synthetic private diagnostic"
+    original = ApplicationError(private_text)
+    failed_page = httpx.Response(404, json={"message": "Missing grant"}, headers={"x-request-id": "mapped-error"})
+    responses = [failed_page]
+    if not explicit:
+        responses.insert(0, httpx.Response(200, json={"result": "ok", "nextPageToken": "7"}))
+    recorder = RecordedTransport(*responses)
+    with (
+        dl.DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://datalens.test",
+            transport=httpx.MockTransport(recorder.handler),
+            error_transformer=dl.StatusMapTransformer(status_map={404: lambda _: original}),
+        ) as http_client,
+        dl.DataLensClientYC(http_client=http_client) as client,
+    ):
+        acl = client.permissions.entry_acl
+        if explicit:
+            with pytest.raises(ApplicationError) as caught:
+                acl.modify(entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True, page=7)
+            assert caught.value is original
+        else:
+            with pytest.raises(dl.RecursivePermissionsError) as stopped:
+                acl.modify(entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True)
+            error = stopped.value
+            assert error.entry_id == "folder-1"
+            assert error.page == 7
+            assert error.phase == "page"
+            assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token="7"),)
+            assert error.error is error.__cause__ is original
+            assert error.request_id == "mapped-error"
+            assert "mapped-error" in str(error)
+            assert private_text not in str(error)
+
+    assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(responses)
+    assert recorder.request_json(len(responses) - 1)["page"] == 7
 
 
 def test_modify_permissions_rejects_invalid_recursive_input_without_wrapping_validation_error() -> None:

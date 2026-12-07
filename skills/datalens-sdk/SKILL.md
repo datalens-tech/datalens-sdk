@@ -373,14 +373,28 @@ skill-specific workflow narrow:
 5. Treat semantic validation/rendering as separate from successful
    `.execute()`.
 
-Permissions use their own completion contract: ACL acknowledgements can carry
-continuation information; copy can return a local no-op without a receipt;
-role operations report `done` without a success/error result. A returned
-receipt alone does not prove effective access. Read
-[references/permissions.md](references/permissions.md) before any access task,
-select its management target explicitly, and preserve partial/unknown outcomes.
-Permission writes are attempted once. After a timeout, malformed response or
-opaque 5xx, reconcile through authorized reads without resubmitting the write.
+### Permissions
+
+Read the [permissions reference](references/permissions.md) and the selected
+installation's overlay if applicable.
+
+1. Resolve the exact entry and installation. Reuse verified target metadata
+   or require one exact ID match from an authorized lookup.
+2. Select the access model and explain the full grant footprint. A workbook
+   write can reach sibling dashboards and charts. Stop if the request covers
+   a single item and only a broader grant is available. Apply the same rule
+   to collection ancestors, recursive folders, and linked dependencies.
+3. Verify the installation's write IDs, subject types, and roles. Preserve
+   opaque values and distinguish ACL IDs from role-binding identities.
+4. Match the user's authorization for mutations and result handling. A
+   prepare-only request produces a draft with zero SDK calls. Copy requires two
+   authorized ACL snapshot reads. An explicitly requested in-code verification
+   permits the minimal readback in code.
+5. Attempt each authorized write once. Report ACL receipts, copy diff status,
+   or role operation `done` separately from observed assignments and effective
+   actions. In a write-only workflow leave optional verification unresolved.
+   For a stopped recursive write or an uncertain response, preserve progress and
+   reconcile using scoped authorized reads before any new mutation.
 
 ## Capability stops
 
@@ -422,13 +436,16 @@ existing chart.
 
 ## Errors in brief
 
-All SDK exceptions derive from `DataLensError`. Two families:
+All SDK exceptions derive from `DataLensError`.
 
 - **Client-side** (`DataLensValidationError`, `DataLensConfigurationError`,
   `NotSupportedError`): your code or setup is wrong — fix it, never retry.
 - **Empty dashboard create**: add at least one `DashboardTab` with
   `.add_tab(...)` before `.build()`; otherwise `DataLensValidationError` is
   raised before HTTP.
+- **Partial recursive ACL write** (`RecursivePermissionsError`): report the
+  folder, stopped page, phase, acknowledged receipts and any request ID.
+  [Reconcile the affected ACLs](references/permissions.md#reconcile-a-stopped-recursive-write).
 - **Server-side** (`DataLensAPIError` and typed subclasses:
   `UnauthorizedError` 401, `ForbiddenError` 403, `NotFoundError` 404,
   `ConflictError` (usually 409; unique-name conflicts may retain legacy 400),

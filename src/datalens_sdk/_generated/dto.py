@@ -2,9 +2,11 @@
 # ruff: noqa
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
-from typing import Annotated, Any, Literal
-from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, RootModel, model_validator
+from functools import partial
+from typing import Annotated, Any, Literal, Protocol
+from pydantic import AfterValidator, AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, RootModel, TypeAdapter, model_validator
 
 from datalens_sdk._runtime.wizard_structure import WizardFieldStructure, WizardVisualizationRegistry
 from datalens_sdk.domain.dataset_types import RawSchemaColumnPayload
@@ -5783,12 +5785,6 @@ class GetScreenshotResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
     data: str
-
-from collections.abc import Mapping
-import re
-from functools import partial
-from pydantic import AfterValidator, RootModel, TypeAdapter
-from typing import Protocol
 
 
 class _TaggedRpcTypeAdapter(Protocol):
