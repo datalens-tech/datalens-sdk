@@ -277,7 +277,7 @@ class DataLensHTTPClient:
         context = error.context
         LOGGER.error(
             "DataLens request failed: installation=%s operation=%s method=%s url=%s status=%s code=%s "
-            "request_id=%s attempts=%s",
+            "request_id=%s attempts=%s message=%s details=%r",
             self._installation,
             operation,
             context.request_method or "POST",
@@ -286,6 +286,8 @@ class DataLensHTTPClient:
             context.code,
             context.request_id,
             context.attempts,
+            context.message,
+            context.details,
         )
 
     @staticmethod

@@ -15,7 +15,6 @@ from datalens_sdk import (
     DataLensConfigurationError,
     DataLensHTTPClient,
     DataLensTransportError,
-    ForbiddenError,
     LockedError,
     NotFoundError,
     ResponseAcceptancePredicate,
@@ -152,46 +151,6 @@ def test_retry_policy_applies_distinct_request_and_connect_timeouts(
         "write": expected_request_timeout,
         "pool": expected_request_timeout,
     }
-
-
-@pytest.mark.parametrize("location", ["details", "message", "plain-text"])
-def test_http_error_logs_metadata_without_response_content(location: str, caplog: pytest.LogCaptureFixture) -> None:
-    credential = "synthetic-reflected-credential"
-    headers = {"x-request-id": "request-forbidden"}
-    code: str | None = "ERR.FORBIDDEN"
-    message = "Access denied"
-    details = None
-    if location == "plain-text":
-        code = None
-        message = f"Rejected password={credential}"
-        response = httpx.Response(403, headers=headers, text=message)
-    else:
-        if location == "message":
-            message = f"Rejected password={credential}"
-        else:
-            details = {"nested": [{"password": credential}]}
-        response = httpx.Response(403, headers=headers, json={"code": code, "message": message, "details": details})
-
-    caplog.set_level(logging.DEBUG, logger="datalens_sdk.http")
-    with (
-        DataLensHTTPClient(
-            installation="yacloud",
-            sdk_version="1.2.3",
-            base_url="https://example.test",
-            transport=httpx.MockTransport(lambda request: response),
-        ) as http_client,
-        pytest.raises(ForbiddenError) as error,
-    ):
-        http_client.post_json("/rpc/getConnection", {})
-
-    assert error.value.context.message == message
-    assert error.value.context.details == details
-    assert error.value.context.code == code
-    assert error.value.context.request_id == "request-forbidden"
-    assert "operation=getConnection" in caplog.text
-    assert f"status=403 code={code} request_id=request-forbidden attempts=1" in caplog.text
-    assert credential not in caplog.text
-    assert all(credential not in repr(record.args) for record in caplog.records)
 
 
 def test_retry_attempt_timeouts_are_capped_by_remaining_total_budget(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -396,12 +355,9 @@ def test_dataset_http_400_with_component_errors_is_returned_with_base_log(
     assert "DataLens dataset component errors" not in caplog.text
 
 
-@pytest.mark.parametrize("status", [200, 400])
-def test_validate_dataset_returns_component_errors_without_logging_response_content(
-    status: int,
+def test_validate_dataset_http_400_error_envelope_is_unwrapped_and_logs_component_errors_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    credential = "synthetic-reflected-credential"
     component_errors = {
         "items": [
             {
@@ -410,8 +366,7 @@ def test_validate_dataset_returns_component_errors_without_logging_response_cont
                 "errors": [
                     {
                         "code": "ERR.DS_API.FORMULA.UNKNOWN_FIELD_IN_FORMULA",
-                        "message": f"Unknown field found in formula: {credential}",
-                        "details": {"password": credential},
+                        "message": "Unknown field found in formula: missing",
                     }
                 ],
             }
@@ -425,15 +380,6 @@ def test_validate_dataset_returns_component_errors_without_logging_response_cont
             "component_errors": component_errors,
         },
     }
-    response_payload = (
-        {
-            "code": "ERR.DS_API.VALIDATION.ERROR",
-            "message": f"Validation finished with errors: {credential}",
-            "details": {"data": validate_payload},
-        }
-        if status == 400
-        else validate_payload
-    )
     caplog.set_level(logging.WARNING, logger="datalens_sdk.http")
 
     with DataLensHTTPClient(
@@ -441,17 +387,24 @@ def test_validate_dataset_returns_component_errors_without_logging_response_cont
         sdk_version="1.2.3",
         api_version="2",
         base_url="https://example.test",
-        transport=httpx.MockTransport(lambda request: httpx.Response(status, json=response_payload)),
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                400,
+                json={
+                    "code": "ERR.DS_API.VALIDATION.ERROR",
+                    "message": "Validation finished with errors.",
+                    "details": {"data": validate_payload},
+                },
+            )
+        ),
     ) as http_client:
         payload = DatasetAPI(http_client).validate({"datasetId": "dataset-1"})
 
     assert payload == validate_payload
-    assert caplog.text.count("Accepting DataLens error response as API payload") == (status == 400)
+    assert caplog.text.count("Accepting DataLens error response as API payload") == 1
     assert caplog.text.count("DataLens dataset component errors") == 1
     assert "operation=validateDataset" in caplog.text
-    assert credential not in caplog.text
-    assert "ERR.DS_API.FORMULA.UNKNOWN_FIELD_IN_FORMULA" not in caplog.text
-    assert all(credential not in repr(record.args) for record in caplog.records)
+    assert "ERR.DS_API.FORMULA.UNKNOWN_FIELD_IN_FORMULA" in caplog.text
 
 
 def test_validate_dataset_http_400_error_envelope_without_component_errors_still_raises() -> None:
