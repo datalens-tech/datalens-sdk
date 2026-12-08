@@ -141,8 +141,9 @@ not participant lists.
 identifies the existing group and `new_grant_type` its replacement; keep
 `new_subject=subject` to change only the level. `comment=None` omits it,
 whereas `""` sends an empty comment; read-side `description` is distinct.
-Each call sends one diff, including an empty `diff` object when given no
-changes. The high-level write omits `checkType` and relies on an undocumented
+Each request sends one diff, including an empty `diff` object when given no
+changes. A recursive traversal sends the same diff once per page. The high-level
+write omits `checkType` and relies on an undocumented
 server default. `nested` is the separate choice of write scope. See the
 [Cloud folder write RPC](https://yandex.cloud/ru/docs/datalens/api-ref/Folder/rpcmodifyPermissions-post)
 and [access request workflow](https://yandex.cloud/ru/docs/datalens/operations/permission/request).
@@ -157,12 +158,14 @@ Yandex Cloud, compare [folder-only and recursive grants](https://yandex.cloud/ru
 
 ### Continue a recursive write
 
-With `nested=True` and both page controls omitted, the SDK follows the
-server's default-sized pages on every supported installation. It treats
-strictly advancing ASCII decimal tokens as page numbers and returns the
-final receipt after a response with
-`next_page_token is None`. Use this example for an authorized whole-tree
-grant. It reuses the `change` defined above.
+With `nested=True` and both page controls omitted, the SDK treats strictly
+advancing ASCII decimal tokens as page numbers. It sends one request per page
+at the server's default page size and returns the final receipt when the
+response omits the token (`next_page_token is None`). An empty or unusable
+token stops traversal with the receipts gathered so far.
+
+Use this example for an authorized whole-tree grant. It reuses the `change`
+defined above.
 
 ```python
 receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True)
@@ -179,12 +182,12 @@ receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, n
 `page` accepts a non-negative integer and `page_size` a positive integer.
 The receipt preserves `next_page_token`. `continuation_required` is true
 whenever the token is present, including an empty string. A one-page receipt
-acknowledges that page only. To control traversal manually, start at
-`page=0` and check each receipt. For a strictly advancing ASCII decimal
-token, send `page=int(next_page_token)` with the same folder, diff, and
-page-size setting. A missing token completes the traversal. An unusable
-token calls for reconciliation. Workbook and collection role lists use a
-separate string-token flow.
+acknowledges that page only. For an authorized manual traversal, start at
+`page=0` and check each receipt. For a strictly advancing ASCII decimal token,
+send `page=int(next_page_token)` with the same folder, diff, and page-size
+setting. An omitted token completes that traversal. An unusable token calls for
+reconciliation. Workbook and collection role lists use a separate string-token
+flow.
 
 ### Reconcile a stopped recursive write
 
@@ -221,10 +224,11 @@ before calling `copy` if either read is outside the authorized scope. The
 SDK rejects identical IDs before HTTP. By default a copy to a folder covers
 only the target folder entry, in the same installation and organization.
 
-With explicit authorization for the entire target folder tree, pass
-`nested=True`. The SDK computes one diff from the two snapshots and applies
-it to the target folder and its descendants across the server's default-sized
-pages. Descendant-only grants are outside the comparison. A descendant that
+With explicit authorization for the entire target folder tree, pass `nested=True`.
+The SDK computes one diff from the two snapshots and sends it once per page
+to the target folder and its descendants using the same
+[pagination](#continue-a-recursive-write) as `modify()`.
+Descendant-only grants are outside the comparison. A descendant that
 lacks the old grant needed for a level change can cause a partial write.
 `copy()` returns an `EntryPermissionsCopyResult`. Its `.modification`
 contains the final receipt if the write completes. An empty diff yields
@@ -426,7 +430,8 @@ if isinstance(collection_result, CollectionEffectivePermissionResult) and collec
 
 The SDK does not derive effective actions from ACLs or bindings. Each supplied
 bulk ID list must have 1–1000 IDs; `None` omits it. Omitting all three sends
-`{}` but promises no useful result. `get_entries` has no such bulk limit.
+`{}` but promises no useful result. `get_entries` accepts an empty list and
+returns `{}` locally. It has no such bulk limit.
 For a collection, `browse` reports whether the caller can traverse it as a
 transit node; `view` separately reports whether the collection itself can be
 viewed. Preserve the distinction when deciding whether to navigate to a

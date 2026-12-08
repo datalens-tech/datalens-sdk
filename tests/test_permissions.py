@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import json
+import sys
 from typing import TYPE_CHECKING, Literal, cast
 
 import httpx
@@ -496,6 +497,28 @@ def test_modify_permissions_stops_after_receiving_an_unusable_token(tokens: tupl
     assert error.request_id == error.error.context.request_id == f"page-{len(tokens) - 1}"
     assert error.error.context.response_status_code == 200
     assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(tokens)
+
+
+def test_modify_permissions_stops_after_decimal_token_exceeds_int_digit_limit() -> None:
+    if not hasattr(sys, "set_int_max_str_digits"):
+        pytest.skip("This interpreter has no integer string conversion limit")
+    original_limit = sys.get_int_max_str_digits()
+    test_limit = sys.int_info.str_digits_check_threshold
+    token = "1" * (test_limit + 1)
+    recorder = RecordedTransport(httpx.Response(200, json={"result": "ok", "nextPageToken": token}))
+
+    try:
+        sys.set_int_max_str_digits(test_limit)
+        with _client(recorder) as client, pytest.raises(dl.RecursivePermissionsError) as caught:
+            client.permissions.entry_acl.modify(entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True)
+    finally:
+        sys.set_int_max_str_digits(original_limit)
+
+    error = caught.value
+    assert error.phase == "continuation"
+    assert isinstance(error.error, dl.InvalidResponseError)
+    assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token=token),)
+    assert len(recorder.requests) == 1
 
 
 @pytest.mark.parametrize(("page", "failure"), [(None, "http"), (7, "http"), (7, "timeout"), (7, "malformed")])

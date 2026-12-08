@@ -7,36 +7,32 @@
 - Add `client.shared_entries` for shared object bindings on Yandex Cloud and
   Enterprise. Binding lists return typed permissions for entries and workbooks
   when requested.
-- Preserve the collection `browse` effective permission returned by
-  `client.permissions.effective.get_bulk()`, distinct from `view`.
 - Add typed `client.permissions` APIs for entry ACL reads, changes and copy;
   workbook and collection role reads and changes; shared-entry role reads;
   effective access checks; and identity lookup. Results preserve pagination,
-  inherited bindings, operation receipts and API errors.
+  inherited bindings, operation receipts and API errors. Effective permission
+  results expose `copy_` and distinguish collection `browse` from `view`.
+  Effective entry checks return `{}` locally for an empty ID list and raise
+  `InvalidResponseError` for a missing, null, or non-object response when IDs
+  were requested. Response validation retains available HTTP status and request
+  ID and omits response values from diagnostics. The namespace is available
+  when the installation declares the permissions capability.
 - Validate permission arguments before HTTP. Both ACL copy modes apply a
   best-effort snapshot diff. A copy result with `modification=None` means the
   computed diff was empty. Exact equality and grant-pair preservation require
   readback because service normalization and concurrent edits can affect stored ACLs.
-- Add `entry_acl.copy(..., nested=True)` to apply the source-to-target folder
-  ACL diff recursively using the same pagination and error handling as
-  `entry_acl.modify(..., nested=True)`.
-- On all installations, `entry_acl.modify(..., nested=True)` follows advancing
-  decimal tokens at the server's default page size and returns the final receipt.
-  An explicit `page` or `page_size` selects a single page. `RecursivePermissionsError`
-  reports the failure phase, acknowledged receipts, original exception and request
-  ID when available. The SDK does not replay a failed page.
-- Use `copy_` on the entry, workbook, and collection effective permission
-  projections, matching the shared-entry binding permissions accessor. The
-  wire field remains `copy`.
-- Preserve request IDs for permission response validation failures and omit
-  response values from validation diagnostics. Expose `client.permissions`
-  only when the installed SDK declares the capability.
+- Recursive ACL modification and copy send the same diff once per page. With
+  default page controls, the SDK follows advancing decimal tokens and returns
+  the final receipt when the response omits the token. An explicit `page` or
+  `page_size` selects a single `modify()` request. `RecursivePermissionsError`
+  reports the failure phase, acknowledged receipts, original exception and
+  available request ID.
 
 ### Fixed
 
-- Raise `InvalidResponseError` when an effective entry permissions lookup
-  for one or more IDs returns an empty body or JSON `null`, including with an
-  injected HTTP client. Preserve HTTP status and request ID when available.
+- Preserve the configured base URL path prefix in transport error URLs and
+  request logs.
+- Preserve the original HTTP status in invalid JSON response diagnostics.
 
 ## 3.3.1 - 2026-12-03
 

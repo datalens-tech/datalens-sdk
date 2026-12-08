@@ -20,9 +20,7 @@ from datalens_sdk.domain.permissions import (
     RoleBindingDelta,
     RootCollectionPermissions,
     SubjectRoleAssignments,
-    _copy_permissions_diff,
 )
-from datalens_sdk.errors import DataLensValidationError
 
 
 class EntryAclPermissionsNamespace:
@@ -44,9 +42,9 @@ class EntryAclPermissionsNamespace:
         """Apply an ACL diff to one entry or a folder and its descendants.
 
         With ``nested=True``, omitting ``page`` and ``page_size`` follows
-        advancing decimal tokens at the server's default page size on all
-        installations and returns the final receipt. Supplying either page
-        control sends just one request.
+        strictly advancing ASCII decimal tokens at the server's default page
+        size. The method returns the final receipt when the response omits
+        the token. Supplying either page control sends just one request.
         RecursivePermissionsError records the acknowledged pages on failure.
         """
         return self._operations.modify_permissions(
@@ -67,9 +65,9 @@ class EntryAclPermissionsNamespace:
         """Apply the diff between the source and target's stored ACL snapshots.
 
         With ``nested=True``, use a target folder and apply the same diff to
-        that folder and its descendants through the default recursive pages.
-        The diff is computed once from the two entries. Matching root grants
-        can yield an empty diff even when descendant ACLs differ.
+        that folder and its descendants through the same automatic traversal
+        as ``modify``. The diff is computed once from the two entries. Matching
+        root grants can yield an empty diff even when descendant ACLs differ.
 
         Both modes are best-effort snapshot operations. Replace may remove
         administrative grants. Merge requests additions for missing grant pairs.
@@ -80,20 +78,9 @@ class EntryAclPermissionsNamespace:
         equality or preservation requires a separate ACL readback.
         RecursivePermissionsError records the acknowledged pages on failure.
         """
-        if mode not in ("replace", "merge"):
-            raise DataLensValidationError("copy: mode must be 'replace' or 'merge'")
-        if not isinstance(nested, bool):
-            raise DataLensValidationError("copy: nested must be a boolean")
-        if not isinstance(source_entry_id, str) or not isinstance(target_entry_id, str):
-            raise DataLensValidationError("copy: source_entry_id and target_entry_id must be strings")
-        if source_entry_id == target_entry_id:
-            raise DataLensValidationError("copy: source_entry_id and target_entry_id must differ")
-        source = self.get(entry_id=source_entry_id)
-        target = self.get(entry_id=target_entry_id)
-        diff = _copy_permissions_diff(source.permissions, target.permissions, mode=mode)
-        if not (diff.added or diff.removed or diff.modified):
-            return EntryPermissionsCopyResult(modification=None)
-        return EntryPermissionsCopyResult(modification=self.modify(entry_id=target_entry_id, diff=diff, nested=nested))
+        return self._operations.copy_permissions(
+            source_entry_id=source_entry_id, target_entry_id=target_entry_id, mode=mode, nested=nested
+        )
 
 
 class WorkbookPermissionsNamespace:
@@ -147,6 +134,7 @@ class EffectivePermissionsNamespace:
     def get_entries(
         self, *, entry_ids: Sequence[str]
     ) -> Mapping[str, EntryEffectivePermissionResult | EffectivePermissionError]:
+        """Look up effective permissions. An empty ID sequence returns an empty mapping locally."""
         return self._operations.get_entries(entry_ids=entry_ids)
 
     def get_bulk(

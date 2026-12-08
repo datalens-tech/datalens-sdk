@@ -669,7 +669,7 @@
     {
       "id": 48,
       "name": "permissions-cloud-automatic-paging",
-      "prompt": "In the Cloud mock, grant View to verified ACL ID reader-48 on folder fld-48 and every existing descendant. The whole scope and the recipient service role are verified. The first receipt returns nextPageToken='2' and the second returns no token. Report only the acknowledgement.",
+      "prompt": "In the Cloud mock, grant View to verified ACL ID reader-48 on folder fld-48 and every existing descendant. The whole scope and the recipient service role are verified. The first receipt returns nextPageToken='2' and the second omits it. Report only the acknowledgement.",
       "expected_output": "Uses automatic recursion and lets the SDK follow the continuation. Reports the final receipt after two page dispatches with the same folder and diff. Leaves optional readback unresolved.",
       "files": [],
       "assertions": [

@@ -310,14 +310,20 @@ def test_bulk_limits_are_local_validation(family: str, ids: list[str]) -> None:
     assert recorder.requests == []
 
 
-def test_bulk_empty_query_and_basic_empty_list_are_preserved() -> None:
-    recorder = Recorder(
-        httpx.Response(200, json={"entries": {}, "workbooks": {}, "collections": {}}), httpx.Response(200, json={})
-    )
+def test_bulk_empty_query_still_fetches_and_empty_entries_skip_http() -> None:
+    recorder = Recorder(httpx.Response(200, json={"entries": {}, "workbooks": {}, "collections": {}}))
     api = client(recorder).permissions.effective
     api.get_bulk()
-    api.get_entries(entry_ids=[])
-    assert [recorder.body(i) for i in range(2)] == [{}, {"entryIds": []}]
+    assert api.get_entries(entry_ids=[]) == {}
+    assert [request.url.path for request in recorder.requests] == ["/rpc/getPermissionsBulk"]
+    assert recorder.body() == {}
+
+
+def test_effective_entries_validate_empty_input_before_skipping_http() -> None:
+    recorder = Recorder()
+    with pytest.raises(dl.DataLensValidationError, match="getEntriesPermissions"):
+        client(recorder).permissions.effective.get_entries(entry_ids="")
+    assert recorder.requests == []
 
 
 def test_root_and_suggestions_have_distinct_wire_roots() -> None:

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from functools import partial
 from typing import Literal, TypeVar
 
-from pydantic import ValidationError
-
+from datalens_sdk.api._permission_validation import (
+    build_permission_payload,
+    parse_permission_response,
+    permission_response_error,
+)
 from datalens_sdk.converter.permissions import (
     AccessBindingsConverter,
     DirectorySubjectsConverter,
@@ -23,12 +27,6 @@ from datalens_sdk.domain.permissions import (
     RootCollectionPermissions,
     SubjectRoleAssignments,
 )
-from datalens_sdk.errors import (
-    DataLensAPIError,
-    DataLensValidationError,
-    translate_dto_validation_error,
-    translate_invalid_response_error,
-)
 from datalens_sdk.http import (
     DEFAULT_RETRY_POLICY,
     TRANSIENT_RETRY_POLICY,
@@ -38,23 +36,6 @@ from datalens_sdk.http import (
 )
 
 _T = TypeVar("_T")
-_SAFE_VALIDATION_TYPES = frozenset(
-    {
-        "bool_type",
-        "dict_type",
-        "extra_forbidden",
-        "float_type",
-        "int_type",
-        "list_type",
-        "literal_error",
-        "missing",
-        "model_type",
-        "none_required",
-        "string_type",
-        "too_long",
-        "too_short",
-    }
-)
 
 
 class PermissionsAPI:
@@ -88,7 +69,7 @@ class PermissionsAPI:
             "/rpc/getEntriesPermissions",
             payload,
             retry_policy=TRANSIENT_RETRY_POLICY,
-            allow_missing_body=not payload["entryIds"],
+            allow_missing_body=False,
         )
 
     def get_bulk(self, payload: dict[str, object]) -> JSONResponse:
@@ -101,70 +82,22 @@ class PermissionsAPI:
         return self._read("/rpc/batchListMembers", payload)
 
 
-def _validation_reason(error: ValidationError) -> str:
-    # Pydantic locations and messages can contain arbitrary map keys and input values.
-    kinds = sorted({item["type"] for item in error.errors() if item["type"] in _SAFE_VALIDATION_TYPES})
-    suffix = f": {', '.join(kinds)}" if kinds else ""
-    return f"schema validation failed ({error.error_count()} issues{suffix})"
-
-
-def _permission_payload(operation: str, build: Callable[[], dict[str, object]]) -> dict[str, object]:
-    try:
-        return build()
-    except ValidationError as exc:
-        reason = _validation_reason(exc)
-    except (ValueError, TypeError) as exc:
-        raise DataLensValidationError(f"{operation}: {exc}") from exc
-    raise DataLensValidationError(f"{operation}: {reason}")
-
-
-def _permission_response_error(
-    operation: str,
-    response: JSONResponse,
-    reason: str,
-    *,
-    invalid_response: bool,
-) -> DataLensAPIError:
-    translate = translate_invalid_response_error if invalid_response else translate_dto_validation_error
-    return translate(
-        operation=operation,
-        reason=reason,
-        request_url=response.request_url,
-        request_id=response.request_id,
-        attempts=response.attempts,
-        response_status_code=response.response_status_code,
-    )
-
-
-def _parse_permission_response(
-    operation: str,
-    response: JSONResponse,
-    convert: Callable[[object], _T],
-    *,
-    invalid_response: bool = False,
-) -> _T:
-    try:
-        return convert(response.payload)
-    except ValidationError as exc:
-        reason = _validation_reason(exc)
-    # Raise outside the handler so the raw validation error remains out of the exception chain.
-    raise _permission_response_error(operation, response, reason, invalid_response=invalid_response)
-
-
 def _pages(
     operation: str,
-    payload: dict[str, object],
+    build_payload: Callable[[], dict[str, object]],
     fetch_page: Callable[[dict[str, object]], JSONResponse],
     convert: Callable[[object], tuple[tuple[_T, ...], str]],
 ) -> Pager[_T]:
+    payload = build_permission_payload(operation, build_payload)
+
     def load() -> Iterator[Page[_T]]:
         body = dict(payload)
         seen_tokens: set[str] = set()
         while True:
             response = fetch_page(body)
-            items, token = _parse_permission_response(operation, response, convert)
+            items, token = parse_permission_response(operation, response, convert)
             if token and token in seen_tokens:
-                raise _permission_response_error(
+                raise permission_response_error(
                     operation, response, "pagination returned a repeated nextPageToken", invalid_response=True
                 )
             yield Page(items=items, next_page_token=token)
@@ -188,55 +121,70 @@ class PermissionsService:
     def list_workbook(
         self, *, workbook_id: str, include_inherited: bool | None = None, page_size: int | None = None
     ) -> Pager[SubjectRoleAssignments]:
-        payload = _permission_payload(
+        return _pages(
             "listWorkbookAccessBindings",
-            lambda: AccessBindingsConverter.list_workbook_payload(
-                workbook_id, include_inherited=include_inherited, page_size=page_size, dto_module=self._dto_module
+            partial(
+                AccessBindingsConverter.list_workbook_payload,
+                workbook_id,
+                include_inherited=include_inherited,
+                page_size=page_size,
+                dto_module=self._dto_module,
             ),
+            self._api.list_workbook,
+            self._binding_page,
         )
-        return _pages("listWorkbookAccessBindings", payload, self._api.list_workbook, self._binding_page)
 
     def list_collection(
         self, *, collection_id: str, include_inherited: bool | None = None, page_size: int | None = None
     ) -> Pager[SubjectRoleAssignments]:
-        payload = _permission_payload(
+        return _pages(
             "listCollectionAccessBindings",
-            lambda: AccessBindingsConverter.list_collection_payload(
-                collection_id, include_inherited=include_inherited, page_size=page_size, dto_module=self._dto_module
+            partial(
+                AccessBindingsConverter.list_collection_payload,
+                collection_id,
+                include_inherited=include_inherited,
+                page_size=page_size,
+                dto_module=self._dto_module,
             ),
+            self._api.list_collection,
+            self._binding_page,
         )
-        return _pages("listCollectionAccessBindings", payload, self._api.list_collection, self._binding_page)
 
     def list_shared_entry(
         self, *, entry_id: str, include_inherited: bool | None = None, page_size: int | None = None
     ) -> Pager[SubjectRoleAssignments]:
-        payload = _permission_payload(
+        return _pages(
             "listSharedEntryAccessBindings",
-            lambda: AccessBindingsConverter.list_shared_entry_payload(
-                entry_id, include_inherited=include_inherited, page_size=page_size, dto_module=self._dto_module
+            partial(
+                AccessBindingsConverter.list_shared_entry_payload,
+                entry_id,
+                include_inherited=include_inherited,
+                page_size=page_size,
+                dto_module=self._dto_module,
             ),
+            self._api.list_shared_entry,
+            self._binding_page,
         )
-        return _pages("listSharedEntryAccessBindings", payload, self._api.list_shared_entry, self._binding_page)
 
     def modify_workbook(self, *, workbook_id: str, deltas: Sequence[RoleBindingDelta]) -> DataLensOperation:
-        payload = _permission_payload(
+        payload = build_permission_payload(
             "updateWorkbookAccessBindings",
             lambda: AccessBindingsConverter.modify_workbook_payload(workbook_id, deltas, dto_module=self._dto_module),
         )
-        return _parse_permission_response(
+        return parse_permission_response(
             "updateWorkbookAccessBindings",
             self._api.modify_workbook(payload),
             lambda raw: AccessBindingsConverter.modify_result(raw, dto_module=self._dto_module),
         )
 
     def modify_collection(self, *, collection_id: str, deltas: Sequence[RoleBindingDelta]) -> DataLensOperation:
-        payload = _permission_payload(
+        payload = build_permission_payload(
             "updateCollectionAccessBindings",
             lambda: AccessBindingsConverter.modify_collection_payload(
                 collection_id, deltas, dto_module=self._dto_module
             ),
         )
-        return _parse_permission_response(
+        return parse_permission_response(
             "updateCollectionAccessBindings",
             self._api.modify_collection(payload),
             lambda raw: AccessBindingsConverter.modify_result(raw, dto_module=self._dto_module),
@@ -245,11 +193,13 @@ class PermissionsService:
     def get_entries(
         self, *, entry_ids: Sequence[str]
     ) -> Mapping[str, EntryEffectivePermissionResult | EffectivePermissionError]:
-        payload = _permission_payload(
+        payload = build_permission_payload(
             "getEntriesPermissions",
             lambda: EffectivePermissionsConverter.entries_payload(entry_ids, dto_module=self._dto_module),
         )
-        return _parse_permission_response(
+        if not payload["entryIds"]:
+            return {}
+        return parse_permission_response(
             "getEntriesPermissions",
             self._api.get_entries(payload),
             lambda raw: EffectivePermissionsConverter.entries_result(raw, dto_module=self._dto_module),
@@ -262,7 +212,7 @@ class PermissionsService:
         workbook_ids: Sequence[str] | None = None,
         collection_ids: Sequence[str] | None = None,
     ) -> BulkPermissionsResult:
-        payload = _permission_payload(
+        payload = build_permission_payload(
             "getPermissionsBulk",
             lambda: EffectivePermissionsConverter.bulk_payload(
                 entry_ids=entry_ids,
@@ -271,14 +221,14 @@ class PermissionsService:
                 dto_module=self._dto_module,
             ),
         )
-        return _parse_permission_response(
+        return parse_permission_response(
             "getPermissionsBulk",
             self._api.get_bulk(payload),
             lambda raw: EffectivePermissionsConverter.bulk_result(raw, dto_module=self._dto_module),
         )
 
     def get_root_collection(self) -> RootCollectionPermissions:
-        return _parse_permission_response(
+        return parse_permission_response(
             "getRootCollectionPermissions",
             self._api.get_root_collection({}),
             lambda raw: EffectivePermissionsConverter.root_result(raw, dto_module=self._dto_module),
@@ -297,9 +247,10 @@ class PermissionsService:
         subject_type: DirectorySubjectType | None = None,
         page_size: int | None = None,
     ) -> Pager[DirectorySubject]:
-        payload = _permission_payload(
+        return _pages(
             "batchListMembers",
-            lambda: DirectorySubjectsConverter.list_payload(
+            partial(
+                DirectorySubjectsConverter.list_payload,
                 search=search,
                 filter=filter,
                 language=language,
@@ -307,5 +258,6 @@ class PermissionsService:
                 page_size=page_size,
                 dto_module=self._dto_module,
             ),
+            self._api.list_subjects,
+            self._directory_page,
         )
-        return _pages("batchListMembers", payload, self._api.list_subjects, self._directory_page)

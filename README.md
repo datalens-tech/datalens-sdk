@@ -119,13 +119,14 @@ The client groups operations by intent:
 - `EntryLocation` identifies a destination path, workbook, or collection.
 - `client.permissions.entry_acl` reads, modifies and copies folder-model ACLs.
   `entry_acl.modify(..., nested=True)` applies the same change to a folder and
-  its descendants. On every supported installation, omitting both page controls
-  follows the server's default-sized pages. An explicit `page` or `page_size`
-  sends one page.
+  its descendants. When both page controls are omitted, the SDK follows advancing
+  decimal tokens at the server's default page size and returns the final receipt
+  when the response omits the token. An explicit `page` or `page_size` sends one
+  request.
   `entry_acl.copy(..., nested=True)` applies the diff computed for the target
-  folder to that folder and its descendants. Use `permissions.workbook` and
-  `.collection` to list
-  roles and apply explicit deltas. `.shared_entry` lists original-object roles,
+  folder to that folder and its descendants using the same pagination contract.
+  Use `permissions.workbook` and `.collection` to list roles and apply explicit
+  deltas. `.shared_entry` lists original-object roles,
   `.effective` checks server-reported actions, and `.list_subjects()` searches
   the identity directory. The [permissions guide](skills/datalens-sdk/references/permissions.md)
   covers target selection, verified identity inputs, pagination and operation receipts.
@@ -371,6 +372,11 @@ The `charts/` and `datasets/` directories are export-only:
 do not import or remap dependencies.
 
 ## Development
+
+The [permissions namespace](src/datalens_sdk/permissions.py) delegates through
+[domain ports](src/datalens_sdk/domain/permission_ports.py) to the entries and
+permissions services. The services own workflows such as ACL copy and paging.
+Converters own wire payloads, and the domain computes ACL diffs from grant snapshots.
 
 The project uses [Nox](https://nox.thea.codes/) for every development check:
 

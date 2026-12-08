@@ -6,7 +6,7 @@ from http import HTTPStatus
 import logging
 import math
 import time
-from typing import Protocol, cast
+from typing import Protocol, cast, runtime_checkable
 
 import httpx
 
@@ -139,6 +139,13 @@ class JSONResponse:
 
 
 class HTTPClientProtocol(Protocol):
+    """JSON methods required by injected transports.
+
+    An injected transport can also implement
+    `DataLensHTTPClient.post_json_with_metadata` to supply optional HTTP
+    response details for permission diagnostics.
+    """
+
     def post_json(
         self,
         path: str,
@@ -156,6 +163,30 @@ class HTTPClientProtocol(Protocol):
         retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> dict[str, object]: ...
+
+
+@runtime_checkable
+class _JSONResponseClient(Protocol):
+    def post_json_with_metadata(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy,
+        prefer_object: bool,
+    ) -> JSONResponse: ...
+
+
+def _legacy_json_response(
+    client: HTTPClientProtocol,
+    path: str,
+    body: Mapping[str, object],
+    *,
+    retry_policy: RetryPolicy,
+    prefer_object: bool,
+) -> JSONResponse:
+    post = client.post_json_object if prefer_object else client.post_json
+    return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
 class DataLensHTTPClient:
@@ -301,6 +332,26 @@ class DataLensHTTPClient:
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> object | None:
         return self._post_json_response(path, body, retry_policy=retry_policy, accept_response=accept_response).payload
+
+    def post_json_with_metadata(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
+        prefer_object: bool = False,
+    ) -> JSONResponse:
+        """Return JSON and available HTTP metadata, honoring legacy method overrides.
+
+        When `prefer_object` is set, preserve overrides of the object method
+        as well as overrides of the raw method.
+        """
+        if getattr(self.post_json, "__func__", None) is not DataLensHTTPClient.post_json or (
+            prefer_object
+            and getattr(self.post_json_object, "__func__", None) is not DataLensHTTPClient.post_json_object
+        ):
+            return _legacy_json_response(self, path, body, retry_policy=retry_policy, prefer_object=prefer_object)
+        return self._post_json_response(path, body, retry_policy=retry_policy)
 
     def _post_json_response(
         self,
@@ -511,13 +562,12 @@ def post_json_response(
     expect_object: bool = True,
     allow_missing_body: bool = True,
 ) -> JSONResponse:
-    """Keep response metadata when using the SDK transport and honor injected client methods."""
-    if type(client) is DataLensHTTPClient:
-        response = client._post_json_response(path, body, retry_policy=retry_policy)
-    elif expect_object and allow_missing_body:
-        return JSONResponse(payload=client.post_json_object(path, body, retry_policy=retry_policy))
+    """Use optional response metadata or fall back to the existing transport protocol."""
+    prefer_object = expect_object and allow_missing_body
+    if isinstance(client, _JSONResponseClient):
+        response = client.post_json_with_metadata(path, body, retry_policy=retry_policy, prefer_object=prefer_object)
     else:
-        response = JSONResponse(payload=client.post_json(path, body, retry_policy=retry_policy))
+        response = _legacy_json_response(client, path, body, retry_policy=retry_policy, prefer_object=prefer_object)
 
     if not expect_object:
         return response
@@ -533,7 +583,11 @@ def post_json_response(
             attempts=response.attempts,
             response_status_code=response.response_status_code,
         )
-        if type(client) is DataLensHTTPClient:
-            client._log_api_error(error, operation=operation)
+        LOGGER.error(
+            "Invalid DataLens response: operation=%s response_status=%s error=%s",
+            operation,
+            response.response_status_code,
+            error,
+        )
         raise error
     return response

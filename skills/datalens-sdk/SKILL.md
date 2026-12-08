@@ -388,7 +388,8 @@ installation's overlay if applicable.
    write can reach sibling dashboards and charts. If the available grant
    exceeds the authorized scope, explain its scope and stop before writing.
    Apply the same rule to collection ancestors, recursive folders, and linked
-   dependencies.
+   dependencies. For recursive writes, follow the
+   [continuation contract](references/permissions.md#continue-a-recursive-write).
 3. Verify the installation's write IDs, subject types, and roles. Preserve
    opaque values and distinguish ACL IDs from role-binding identities.
 4. Match the user's authorization for mutations and

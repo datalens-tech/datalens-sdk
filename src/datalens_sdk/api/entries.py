@@ -2,11 +2,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import ValidationError
 
-from datalens_sdk.api.permissions import _parse_permission_response, _permission_payload, _permission_response_error
+from datalens_sdk.api._permission_validation import (
+    build_permission_payload,
+    parse_permission_response,
+    permission_response_error,
+)
 from datalens_sdk.converter.entry import EntryMutationConverter, EntryMutationDtoModule
 from datalens_sdk.converter.entry_acl import EntryAclConverter, EntryAclDtoModule, EntryAclSuggestionsConverter
 from datalens_sdk.converter.entry_state import EntryStateConverter, EntryStateDtoModule, EntryStateRecord
@@ -22,9 +26,11 @@ from datalens_sdk.domain.navigation import (
 )
 from datalens_sdk.domain.permissions import (
     EntryPermissions,
+    EntryPermissionsCopyResult,
     EntryPermissionsDiff,
     EntryPermissionsModificationResult,
     EntryPermissionSubject,
+    copy_permissions_diff,
 )
 from datalens_sdk.domain.revisions import EntryRevision, EntryRevisionsOptions
 from datalens_sdk.errors import (
@@ -51,6 +57,7 @@ def _next_recursive_acl_page(token: str, page: int | None, response: JSONRespons
     try:
         next_page = int(token) if token.isascii() and token.isdecimal() else None
     except ValueError:
+        # An interpreter digit limit can reject even a strictly decimal string.
         next_page = None
     if next_page is None:
         reason = "nextPageToken is not a supported decimal page number"
@@ -58,7 +65,7 @@ def _next_recursive_acl_page(token: str, page: int | None, response: JSONRespons
         reason = "nextPageToken did not advance"
     else:
         return next_page
-    raise _permission_response_error("modifyPermissions", response, reason, invalid_response=True)
+    raise permission_response_error("modifyPermissions", response, reason, invalid_response=True)
 
 
 class EntriesAPI:
@@ -217,10 +224,10 @@ class EntriesService:
             raise translate_dto_validation_error(operation="createEntryState", reason=str(exc)) from exc
 
     def get_permissions(self, *, entry_id: str) -> EntryPermissions:
-        payload = _permission_payload(
+        payload = build_permission_payload(
             "getPermissions", lambda: EntryAclConverter.get_payload(entry_id, dto_module=self._dto_module)
         )
-        return _parse_permission_response(
+        return parse_permission_response(
             "getPermissions",
             self._api.get_permissions(payload),
             lambda raw: EntryAclConverter.get_result(raw, dto_module=self._dto_module),
@@ -236,7 +243,7 @@ class EntriesService:
         page: int | None = None,
         page_size: int | None = None,
     ) -> EntryPermissionsModificationResult:
-        payload = _permission_payload(
+        payload = build_permission_payload(
             "modifyPermissions",
             lambda: EntryAclConverter.modify_payload(
                 entry_id, diff, nested=nested, page=page, page_size=page_size, dto_module=self._dto_module
@@ -246,6 +253,30 @@ class EntriesService:
             return self._modify_permissions_recursive(entry_id=entry_id, payload=payload)
         receipt, _ = self._modify_permissions_page(payload)
         return receipt
+
+    def copy_permissions(
+        self,
+        *,
+        source_entry_id: str,
+        target_entry_id: str,
+        mode: Literal["replace", "merge"],
+        nested: bool = False,
+    ) -> EntryPermissionsCopyResult:
+        if mode not in ("replace", "merge"):
+            raise DataLensValidationError("copy: mode must be 'replace' or 'merge'")
+        if not isinstance(nested, bool):
+            raise DataLensValidationError("copy: nested must be a boolean")
+        if not isinstance(source_entry_id, str) or not isinstance(target_entry_id, str):
+            raise DataLensValidationError("copy: source_entry_id and target_entry_id must be strings")
+        if source_entry_id == target_entry_id:
+            raise DataLensValidationError("copy: source_entry_id and target_entry_id must differ")
+        source = self.get_permissions(entry_id=source_entry_id)
+        target = self.get_permissions(entry_id=target_entry_id)
+        diff = copy_permissions_diff(source.permissions, target.permissions, mode=mode)
+        if not (diff.added or diff.removed or diff.modified):
+            return EntryPermissionsCopyResult(modification=None)
+        receipt = self.modify_permissions(entry_id=target_entry_id, diff=diff, nested=nested)
+        return EntryPermissionsCopyResult(modification=receipt)
 
     def _modify_permissions_recursive(
         self, *, entry_id: str, payload: dict[str, object]
@@ -277,7 +308,7 @@ class EntriesService:
         self, payload: dict[str, object]
     ) -> tuple[EntryPermissionsModificationResult, JSONResponse]:
         response = self._api.modify_permissions(payload)
-        receipt = _parse_permission_response(
+        receipt = parse_permission_response(
             "modifyPermissions",
             response,
             lambda raw: EntryAclConverter.modify_result(raw, dto_module=self._dto_module),
@@ -286,10 +317,10 @@ class EntriesService:
         return receipt, response
 
     def suggest_permission_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]:
-        payload = _permission_payload(
+        payload = build_permission_payload(
             "dlsSuggest", lambda: EntryAclSuggestionsConverter.payload(search_text, dto_module=self._dto_module)
         )
-        return _parse_permission_response(
+        return parse_permission_response(
             "dlsSuggest",
             self._api.suggest_permission_subjects(payload),
             lambda raw: EntryAclSuggestionsConverter.result(raw, dto_module=self._dto_module),

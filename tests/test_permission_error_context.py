@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 import datalens_sdk as dl
+from datalens_sdk.http import JSONResponse
 
 PRIVATE_VALUE = "synthetic-private-value@example.test"
 
@@ -101,13 +102,12 @@ def test_permission_request_redacts_validation_values_before_dispatch() -> None:
     _assert_redacted(error.value)
 
 
-def test_effective_entries_preserves_empty_http_object_response_behavior() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/rpc/getEntriesPermissions"
-        return httpx.Response(200)
+def test_effective_entries_skips_http_for_empty_ids() -> None:
+    def unexpected_request(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"Unexpected request to {request.url}")
 
     with dl.DataLensClientYC(
-        auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler)
+        auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(unexpected_request)
     ) as sdk:
         assert sdk.permissions.effective.get_entries(entry_ids=()) == {}
 
@@ -196,8 +196,8 @@ def test_effective_entries_use_injected_raw_dispatch_for_strict_response(client_
         if request.url.path == "/rpc/getPermissions":
             return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
         assert request.url.path == "/rpc/getEntriesPermissions"
-        content = b"" if json.loads(request.content)["entryIds"] == [] else body
-        return httpx.Response(200, content=content, headers={"x-request-id": "unavailable-through-override"})
+        assert json.loads(request.content) == {"entryIds": ["entry"]}
+        return httpx.Response(200, content=body, headers={"x-request-id": "inherited-raw-dispatch"})
 
     with ExitStack() as stack:
         injected: _ObjectDispatchTrackingHTTPClient | _InjectedEffectiveHTTPClient
@@ -219,11 +219,95 @@ def test_effective_entries_use_injected_raw_dispatch_for_strict_response(client_
         else:
             with pytest.raises(dl.InvalidResponseError, match="getEntriesPermissions") as caught:
                 sdk.permissions.effective.get_entries(entry_ids=["entry"])
-            assert caught.value.context.request_id is None
-            assert caught.value.context.response_status_code is None
+            if isinstance(injected, _ObjectDispatchTrackingHTTPClient):
+                assert caught.value.context.request_id == "inherited-raw-dispatch"
+                assert caught.value.context.response_status_code == 200
+            else:
+                assert caught.value.context.request_id is None
+                assert caught.value.context.response_status_code is None
 
         assert sdk.permissions.effective.get_entries(entry_ids=[]) == {}
         assert sdk.permissions.entry_acl.get(entry_id="entry").editable
-        assert injected.object_calls == ["/rpc/getEntriesPermissions", "/rpc/getPermissions"]
+        assert injected.object_calls == ["/rpc/getPermissions"]
         if isinstance(injected, _InjectedEffectiveHTTPClient):
             assert injected.raw_calls == ["/rpc/getEntriesPermissions"]
+
+
+class _RawDispatchTrackingHTTPClient(dl.DataLensHTTPClient):
+    raw_calls: list[str]
+
+    def post_json(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: dl.RetryPolicy = dl.DEFAULT_RETRY_POLICY,
+        accept_response: dl.ResponseAcceptancePredicate | None = None,
+    ) -> object | None:
+        self.raw_calls.append(path)
+        if path == "/rpc/getPermissions":
+            return {"editable": True, "permissions": {}, "pendingPermissions": {}}
+        return None
+
+
+def test_permissions_preserve_raw_override_for_strict_and_permissive_dispatch() -> None:
+    def unexpected_request(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"Unexpected request to {request.url}")
+
+    injected = _RawDispatchTrackingHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://datalens.test",
+        transport=httpx.MockTransport(unexpected_request),
+    )
+    injected.raw_calls = []
+    with injected, dl.DataLensClientYC(http_client=injected) as sdk:
+        with pytest.raises(dl.InvalidResponseError, match="getEntriesPermissions") as caught:
+            sdk.permissions.effective.get_entries(entry_ids=["entry"])
+        assert sdk.permissions.entry_acl.get(entry_id="entry").editable
+
+    assert caught.value.context.request_id is None
+    assert caught.value.context.response_status_code is None
+    assert injected.raw_calls == ["/rpc/getEntriesPermissions", "/rpc/getPermissions"]
+
+
+class _MetadataEffectiveHTTPClient(_InjectedEffectiveHTTPClient):
+    def __init__(self) -> None:
+        super().__init__(body=b"[]")
+        self.metadata_calls: list[tuple[str, bool]] = []
+
+    def post_json_with_metadata(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: dl.RetryPolicy,
+        prefer_object: bool,
+    ) -> JSONResponse:
+        self.metadata_calls.append((path, prefer_object))
+        if path == "/rpc/getPermissions":
+            return JSONResponse(payload={"editable": True, "permissions": {}, "pendingPermissions": {}})
+        return JSONResponse(
+            payload=json.loads(self.body),
+            request_url=f"https://datalens.test/api{path}",
+            request_id="opt-in-metadata",
+            attempts=2,
+            response_status_code=200,
+        )
+
+
+def test_injected_permissions_transport_can_supply_response_metadata() -> None:
+    injected = _MetadataEffectiveHTTPClient()
+
+    with dl.DataLensClientYC(http_client=injected) as sdk:
+        with pytest.raises(dl.InvalidResponseError, match="getEntriesPermissions") as caught:
+            sdk.permissions.effective.get_entries(entry_ids=["entry"])
+        assert sdk.permissions.entry_acl.get(entry_id="entry").editable
+
+    assert caught.value.context.request_id == "opt-in-metadata"
+    assert caught.value.context.request_url == "https://datalens.test/api/rpc/getEntriesPermissions"
+    assert caught.value.context.response_status_code == 200
+    assert caught.value.context.attempts == 2
+    assert injected.metadata_calls == [("/rpc/getEntriesPermissions", False), ("/rpc/getPermissions", True)]
+    assert injected.raw_calls == []
+    assert injected.object_calls == []

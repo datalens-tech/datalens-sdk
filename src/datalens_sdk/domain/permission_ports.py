@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         EffectivePermissionError,
         EntryEffectivePermissionResult,
         EntryPermissions,
+        EntryPermissionsCopyResult,
         EntryPermissionsDiff,
         EntryPermissionsModificationResult,
         EntryPermissionSubject,
@@ -35,6 +36,15 @@ class PermissionsOperations(Protocol):
         page: int | None = None,
         page_size: int | None = None,
     ) -> EntryPermissionsModificationResult: ...
+
+    def copy_permissions(
+        self,
+        *,
+        source_entry_id: str,
+        target_entry_id: str,
+        mode: Literal["replace", "merge"],
+        nested: bool = False,
+    ) -> EntryPermissionsCopyResult: ...
 
     def suggest_permission_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]: ...
 

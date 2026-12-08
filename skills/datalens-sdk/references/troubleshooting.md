@@ -85,7 +85,9 @@ exception, classify that exception below.
 ## 2. `UnauthorizedError` (401) vs `ForbiddenError` (403) — who you are vs what you may touch
 
 Use the status, code, message, and request ID from the failed call. That
-context establishes which failure to investigate.
+context establishes which failure to investigate. A general dataset listing
+checks access to a different operation and can read metadata outside the
+original target's scope.
 
 - **401 `UnauthorizedError`** means the server rejected authentication. Check
   the configured installation and auth provider using [setup.md](setup.md).

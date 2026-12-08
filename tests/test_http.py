@@ -286,7 +286,9 @@ def test_unlisted_server_status_is_not_retried_for_read_rpc() -> None:
     assert len(requests) == 1
 
 
+@pytest.mark.parametrize("base_url", ["https://example.test", "https://example.test/prefix"])
 def test_transport_errors_retry_then_raise_typed_context(
+    base_url: str,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -305,7 +307,7 @@ def test_transport_errors_retry_then_raise_typed_context(
             installation="yacloud",
             sdk_version="1.2.3",
             api_version="2",
-            base_url="https://example.test",
+            base_url=base_url,
             transport=httpx.MockTransport(handler),
         ) as http_client,
         pytest.raises(DataLensTransportError) as exc_info,
@@ -315,7 +317,10 @@ def test_transport_errors_retry_then_raise_typed_context(
     assert len(requests) == 3
     assert sleeps == [0.1, 0.2]
     assert exc_info.value.method == "POST"
-    assert exc_info.value.url == "https://example.test/rpc/getDataset"
+    expected_url = f"{base_url}/rpc/getDataset"
+    assert exc_info.value.url == expected_url
+    assert [str(request.url) for request in requests] == [expected_url] * 3
+    assert f"url={expected_url}" in caplog.text
     assert exc_info.value.attempts == 3
     assert exc_info.value.reason == "network down"
     assert caplog.text.count("Retrying DataLens request after transport error") == 2

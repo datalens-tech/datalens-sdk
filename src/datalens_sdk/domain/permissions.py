@@ -342,7 +342,7 @@ def _grant_keys(
     return {(level, participant.name) for level, participants in groups.items() for participant in participants}
 
 
-def _copy_permissions_diff(
+def copy_permissions_diff(
     source: EntryPermissionSet[EntryPermissionParticipant],
     target: EntryPermissionSet[EntryPermissionParticipant],
     *,
