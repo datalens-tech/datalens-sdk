@@ -89,7 +89,17 @@ def retry_after_seconds(value: str | None) -> float | None:
 
 @dataclass(frozen=True, slots=True)
 class RetryPolicy:
-    """Retry settings selected explicitly by an API operation."""
+    """Retry and HTTP timeout settings selected by an API operation.
+
+    All timeouts are in seconds. `connect_timeout` limits connection
+    establishment, and `request_timeout` limits each read, write, and wait
+    for a connection from the pool.
+
+    `total_timeout` caps those phase limits to the remaining retry budget
+    at the start of each attempt and governs retry admission, including
+    backoff. An attempt in progress can finish after the budget expires.
+    HTTPX applies read and write limits per chunk.
+    """
 
     total_timeout: float = 100.0
     request_timeout: float = 30.0
@@ -241,9 +251,8 @@ class DataLensHTTPClient:
     @staticmethod
     def _timeout_for_remaining_budget(*, policy: RetryPolicy, remaining: float) -> httpx.Timeout:
         return httpx.Timeout(
-            None,
+            min(policy.request_timeout, remaining),
             connect=min(policy.connect_timeout, remaining),
-            read=min(policy.request_timeout, remaining),
         )
 
     def _timeout_before_attempt(
@@ -268,7 +277,7 @@ class DataLensHTTPClient:
         context = error.context
         LOGGER.error(
             "DataLens request failed: installation=%s operation=%s method=%s url=%s status=%s code=%s "
-            "request_id=%s attempts=%s message=%s details=%r",
+            "request_id=%s attempts=%s",
             self._installation,
             operation,
             context.request_method or "POST",
@@ -277,8 +286,6 @@ class DataLensHTTPClient:
             context.code,
             context.request_id,
             context.attempts,
-            context.message,
-            context.details,
         )
 
     @staticmethod

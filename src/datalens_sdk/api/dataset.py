@@ -67,9 +67,8 @@ class DatasetAPI:
         elif not component_errors:
             return
         LOGGER.warning(
-            "DataLens dataset component errors: operation=%s component_errors=%r",
+            "DataLens dataset component errors: operation=%s",
             path.removeprefix("/rpc/"),
-            component_errors,
         )
 
     def _post(

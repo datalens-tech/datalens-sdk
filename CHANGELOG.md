@@ -30,6 +30,11 @@
 
 ### Fixed
 
+- Omit server error messages, details, and dataset validation component errors
+  from automatic SDK logs. These values remain available in API exceptions and
+  validation results.
+- Apply the request timeout to HTTP writes and connection-pool acquisition.
+  All four HTTP phase limits use the remaining retry budget.
 - Preserve the configured base URL path prefix in transport error URLs and
   request logs.
 - Preserve the original HTTP status in invalid JSON response diagnostics.
