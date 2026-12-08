@@ -30,6 +30,8 @@
 
 ### Fixed
 
+- Apply the request timeout to HTTP writes and connection-pool acquisition.
+  All four HTTP phase limits use the remaining retry budget.
 - Preserve the configured base URL path prefix in transport error URLs and
   request logs.
 - Preserve the original HTTP status in invalid JSON response diagnostics.

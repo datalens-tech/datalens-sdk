@@ -112,14 +112,20 @@ def test_mutating_rpc_is_not_retried_and_logs_no_request_body(caplog: pytest.Log
     assert requests[0].extensions["timeout"] == {
         "connect": 30.0,
         "read": 30.0,
-        "write": None,
-        "pool": None,
+        "write": 30.0,
+        "pool": 30.0,
     }
     assert "must-not-be-logged" not in caplog.text
     assert "Retrying DataLens request" not in caplog.text
 
 
-def test_retry_policy_applies_distinct_request_and_connect_timeouts() -> None:
+@pytest.mark.parametrize(
+    ("total_timeout", "expected_connect_timeout", "expected_request_timeout"),
+    [(100.0, 5.0, 20.0), (7.0, 5.0, 7.0), (3.0, 3.0, 3.0)],
+)
+def test_retry_policy_applies_distinct_request_and_connect_timeouts(
+    total_timeout: float, expected_connect_timeout: float, expected_request_timeout: float
+) -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -136,14 +142,14 @@ def test_retry_policy_applies_distinct_request_and_connect_timeouts() -> None:
         http_client.post_json(
             "/rpc/getConnection",
             {},
-            retry_policy=RetryPolicy(request_timeout=20.0, connect_timeout=5.0),
+            retry_policy=RetryPolicy(total_timeout=total_timeout, request_timeout=20.0, connect_timeout=5.0),
         )
 
     assert requests[0].extensions["timeout"] == {
-        "connect": 5.0,
-        "read": 20.0,
-        "write": None,
-        "pool": None,
+        "connect": expected_connect_timeout,
+        "read": expected_request_timeout,
+        "write": expected_request_timeout,
+        "pool": expected_request_timeout,
     }
 
 
@@ -186,15 +192,15 @@ def test_retry_attempt_timeouts_are_capped_by_remaining_total_budget(monkeypatch
     assert requests[0].extensions["timeout"] == {
         "connect": 30.0,
         "read": 30.0,
-        "write": None,
-        "pool": None,
+        "write": 30.0,
+        "pool": 30.0,
     }
     assert requests[1].extensions["timeout"] == pytest.approx(
         {
             "connect": 24.9,
             "read": 24.9,
-            "write": None,
-            "pool": None,
+            "write": 24.9,
+            "pool": 24.9,
         }
     )
 
