@@ -208,13 +208,27 @@ def test_recursive_example_stops_on_empty_token_with_receipt() -> None:
     assert stopped.value.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token=""),)
 
 
+def test_custom_size_recursive_example_preserves_the_size_on_continuation() -> None:
+    payload = FOLDER_CHANGE | {"pageSize": 40}
+    with _client(
+        ("modifyPermissions", payload, _write_receipt(nextPageToken="1")),
+        ("modifyPermissions", payload | {"page": 1}, _write_receipt()),
+        folder_id="folder-id",
+        change=_view_change(),
+        verified_page_size=40,
+    ) as values:
+        _run_example("### Continue a recursive write", values, index=1)
+
+    assert values["receipt"] == dl.EntryPermissionsModificationResult(result="ok")
+
+
 def test_explicit_recursive_page_example_dispatches_one_request() -> None:
     with _client(
         ("modifyPermissions", FOLDER_CHANGE | {"page": 0}, _write_receipt(nextPageToken="1")),
         folder_id="folder-id",
         change=_view_change(),
     ) as values:
-        _run_example("### Continue a recursive write", values, index=1)
+        _run_example("### Continue a recursive write", values, index=2)
 
     assert values["receipt"] == dl.EntryPermissionsModificationResult(result="ok", next_page_token="1")
 

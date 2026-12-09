@@ -390,21 +390,22 @@ def test_modify_permissions_preserves_continuation_without_repeating_mutation(ne
     ("page", "page_size", "paging_payload"),
     [
         (0, None, {"page": 0}),
-        (None, 1, {"pageSize": 1}),
-        (0, 1, {"page": 0, "pageSize": 1}),
+        (0, 40, {"page": 0, "pageSize": 40}),
+        (3, 40, {"page": 3, "pageSize": 40}),
     ],
 )
 def test_modify_permissions_sends_one_recursive_write_with_explicit_paging(
-    page: int | None, page_size: int | None, paging_payload: dict[str, int]
+    page: int, page_size: int | None, paging_payload: dict[str, int]
 ) -> None:
-    recorder = RecordedTransport(httpx.Response(200, json={"result": "ok", "nextPageToken": "1"}))
+    token = str(page + 1)
+    recorder = RecordedTransport(httpx.Response(200, json={"result": "ok", "nextPageToken": token}))
     diff = dl.EntryPermissionsDiff(added=(dl.EntryPermissionGrant(subject="user-1", grant_type="acl_view"),))
 
     result = _client(recorder).permissions.entry_acl.modify(
         entry_id="folder-1", diff=diff, nested=True, page=page, page_size=page_size
     )
 
-    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token="1")
+    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token=token)
     assert result.continuation_required
     assert len(recorder.requests) == 1
     assert recorder.requests[0].url.path == "/rpc/modifyPermissions"
@@ -438,12 +439,15 @@ def test_modify_permissions_continues_only_after_an_explicit_page_request() -> N
     assert recorder.request_json(1) == {**recorder.request_json(0), "page": 1}
 
 
+@pytest.mark.parametrize("page_size", [None, 40], ids=["default-size", "custom-size"])
 @pytest.mark.parametrize(
     "tokens",
     [(None,), ("1", None), ("1", "3", None)],
     ids=["single-page", "terminal-full-page", "extra-terminal-page"],
 )
-def test_modify_permissions_follows_the_default_size_continuation(tokens: tuple[str | None, ...]) -> None:
+def test_modify_permissions_follows_automatic_continuation(
+    tokens: tuple[str | None, ...], page_size: int | None
+) -> None:
     response_bodies = [
         {"result": "ok", "nextPageToken": token} if token is not None else {"result": "ok"} for token in tokens
     ]
@@ -451,16 +455,18 @@ def test_modify_permissions_follows_the_default_size_continuation(tokens: tuple[
     diff = dl.EntryPermissionsDiff(added=(dl.EntryPermissionGrant(subject="user-1", grant_type="acl_view"),))
 
     with _client(recorder) as client:
-        result = client.permissions.entry_acl.modify(entry_id="folder-1", diff=diff, nested=True)
+        result = client.permissions.entry_acl.modify(entry_id="folder-1", diff=diff, nested=True, page_size=page_size)
 
     assert_type(result, dl.EntryPermissionsModificationResult)
     assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token=None)
     assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(tokens)
-    payload = {
+    payload: dict[str, object] = {
         "entryId": "folder-1",
         "nested": True,
         "body": {"diff": {"added": {"acl_view": [{"subject": "user-1"}]}}},
     }
+    if page_size is not None:
+        payload["pageSize"] = page_size
     assert [recorder.request_json(index) for index in range(len(tokens))] == [
         payload,
         *({**payload, "page": int(token)} for token in tokens[:-1] if token is not None),
@@ -521,8 +527,11 @@ def test_modify_permissions_stops_after_decimal_token_exceeds_int_digit_limit() 
     assert len(recorder.requests) == 1
 
 
+@pytest.mark.parametrize("page_size", [None, 40], ids=["default-size", "custom-size"])
 @pytest.mark.parametrize(("page", "failure"), [(None, "http"), (7, "http"), (7, "timeout"), (7, "malformed")])
-def test_modify_permissions_preserves_progress_on_failure_without_replaying(page: int | None, failure: str) -> None:
+def test_modify_permissions_preserves_progress_on_failure_without_replaying(
+    page: int | None, failure: str, page_size: int | None
+) -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -541,7 +550,9 @@ def test_modify_permissions_preserves_progress_on_failure_without_replaying(page
 
     sdk = dl.DataLensClientYC(auth=None, base_url="https://datalens.test", transport=httpx.MockTransport(handler))
     with sdk as client, pytest.raises(dl.RecursivePermissionsError) as caught:
-        client.permissions.entry_acl.modify(entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True)
+        client.permissions.entry_acl.modify(
+            entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True, page_size=page_size
+        )
 
     error = caught.value
     assert error.entry_id == "folder-1"
@@ -554,7 +565,9 @@ def test_modify_permissions_preserves_progress_on_failure_without_replaying(page
     acknowledged = () if page is None else (first_receipt,)
     assert error.acknowledged == acknowledged
     assert [request.url.path for request in requests] == ["/rpc/modifyPermissions"] * (len(acknowledged) + 1)
-    payload = {"entryId": "folder-1", "nested": True, "body": {"diff": {}}}
+    payload: dict[str, object] = {"entryId": "folder-1", "nested": True, "body": {"diff": {}}}
+    if page_size is not None:
+        payload["pageSize"] = page_size
     expected_requests = [payload] if page is None else [payload, {**payload, "page": page}]
     assert [json.loads(request.content) for request in requests] == expected_requests
     if failure == "timeout":

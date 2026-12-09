@@ -158,28 +158,36 @@ Yandex Cloud, compare [folder-only and recursive grants](https://yandex.cloud/ru
 
 ### Continue a recursive write
 
-With `nested=True` and both page controls omitted, the SDK treats strictly
-advancing ASCII decimal tokens as page numbers. It sends one request per page
-at the server's default page size and returns the final receipt when the
-response omits the token (`next_page_token is None`). An empty or unusable
-token stops traversal with the receipts gathered so far.
-
-Use this example for an authorized whole-tree grant. It reuses the `change`
-defined above.
+For an authorized whole-tree grant, use `nested=True` and omit `page` and
+`page_size` to use the server's default size. The SDK follows strictly advancing
+ASCII decimal tokens and returns its final receipt when the response omits the
+token (`next_page_token is None`).
+An empty or unusable token stops traversal with the receipts gathered so far.
+This example reuses the `change` defined above.
 
 ```python
 receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True)
 ```
 
-This example is for an explicitly authorized **one-page** change using the
-server's default page size. Supplying `page` or `page_size` sends a single
-request.
+If the installation supports a custom size and the operation calls for it,
+pass a verified positive integer as `page_size`. When the call omits `page`,
+the SDK follows every page at that size.
+
+```python
+receipt = client.permissions.entry_acl.modify(
+    entry_id=folder_id, diff=change, nested=True, page_size=verified_page_size
+)
+```
+
+For an explicitly authorized **one-page** change, pass `page`. The following
+call selects the first page at the server's default size. To choose a custom
+size for that single page, also pass `page_size`.
 
 ```python
 receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True, page=0)
 ```
 
-`page` accepts a non-negative integer and `page_size` a positive integer.
+`page` accepts a non-negative integer.
 The receipt preserves `next_page_token`. `continuation_required` is true
 whenever the token is present, including an empty string. A one-page receipt
 acknowledges that page only. For an authorized manual traversal, start at

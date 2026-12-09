@@ -21,12 +21,13 @@
   best-effort snapshot diff. A copy result with `modification=None` means the
   computed diff was empty. Exact equality and grant-pair preservation require
   readback because service normalization and concurrent edits can affect stored ACLs.
-- Recursive ACL modification and copy send the same diff once per page. With
-  default page controls, the SDK follows advancing decimal tokens and returns
-  the final receipt when the response omits the token. An explicit `page` or
-  `page_size` selects a single `modify()` request. `RecursivePermissionsError`
-  reports the failure phase, acknowledged receipts, original exception and
-  available request ID.
+- Recursive ACL modification and copy send the same diff once per page and
+  follow advancing decimal tokens until the response omits the token. The SDK
+  uses the server's default page size unless `modify()` sets `page_size`.
+  An explicit `page` selects a single `modify()` request. To write only the
+  first page with a custom size, pass `page=0` along with `page_size`.
+  `RecursivePermissionsError` reports the failure phase, acknowledged receipts,
+  original exception and available request ID.
 
 ### Fixed
 

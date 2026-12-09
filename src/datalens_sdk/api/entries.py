@@ -249,7 +249,7 @@ class EntriesService:
                 entry_id, diff, nested=nested, page=page, page_size=page_size, dto_module=self._dto_module
             ),
         )
-        if nested and page is None and page_size is None:
+        if nested and page is None:
             return self._modify_permissions_recursive(entry_id=entry_id, payload=payload)
         receipt, _ = self._modify_permissions_page(payload)
         return receipt

@@ -388,7 +388,9 @@ installation's overlay if applicable.
    write can reach sibling dashboards and charts. If the available grant
    exceeds the authorized scope, explain its scope and stop before writing.
    Apply the same rule to collection ancestors, recursive folders, and linked
-   dependencies. For recursive writes, follow the
+   dependencies. For an authorized whole-tree write, use `nested=True` and
+   omit `page` and `page_size` to use the server default. Supply `page` for a
+   single page. Follow the
    [continuation contract](references/permissions.md#continue-a-recursive-write).
 3. Verify the installation's write IDs, subject types, and roles. Preserve
    opaque values and distinguish ACL IDs from role-binding identities.

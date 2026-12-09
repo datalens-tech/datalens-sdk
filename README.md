@@ -119,10 +119,10 @@ The client groups operations by intent:
 - `EntryLocation` identifies a destination path, workbook, or collection.
 - `client.permissions.entry_acl` reads, modifies and copies folder-model ACLs.
   `entry_acl.modify(..., nested=True)` applies the same change to a folder and
-  its descendants. When both page controls are omitted, the SDK follows advancing
-  decimal tokens at the server's default page size and returns the final receipt
-  when the response omits the token. An explicit `page` or `page_size` sends one
-  request.
+  its descendants. With `page` omitted, the SDK follows advancing decimal tokens
+  and returns the final receipt when the response omits the token. It uses the
+  server's default size unless `page_size` is set. An explicit `page` selects
+  one request.
   `entry_acl.copy(..., nested=True)` applies the diff computed for the target
   folder to that folder and its descendants using the same pagination contract.
   Use `permissions.workbook` and `.collection` to list roles and apply explicit
