@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Reject `labels_position()` for Wizard pie and donut charts when the
+  method is called. Omit the method to keep the default label placement.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added
