@@ -51,9 +51,11 @@ dataset = client.get.dataset(by_id=dataset_id, workbook_id="wb-reader")
 result = dataset.get_dataset_data(columns=[date, sales])
 ```
 
-The bound method uses an explicit `workbook_id` first. It then reuses the
-context from the fetch, or the dataset's workbook metadata when no context
-was supplied. This does not change the dataset's location.
+The bound method uses an explicit `workbook_id` first, then
+`dataset.request_workbook_id`. This read-only property returns the workbook
+used to access the dataset, or falls back to `dataset.workbook_id` if no
+accessing workbook is known. `dataset.workbook_id` still describes the owning
+workbook. An override for one request does not change either property.
 
 The SDK always sends `limit=500` unless an explicit limit is provided. This
 keeps an accidental read small while still allowing an explicit value from 1

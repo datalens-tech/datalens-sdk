@@ -49,7 +49,7 @@ from datalens_sdk.domain.entry_location import (
 )
 from datalens_sdk.domain.fields import DatasetField, FieldLike, FieldRef, FieldsProxy
 from datalens_sdk.domain.navigation import EntryRelation, EntryScope, LinkDirection, Pager, RelationOptions
-from datalens_sdk.domain.ports import DatasetOperations
+from datalens_sdk.domain.ports import DatasetOperations, SourceValidationOperations, SourceWorkbookValidationOperations
 from datalens_sdk.domain.revisions import EntryRevision, EntryRevisionsOptions
 from datalens_sdk.domain.specs.dataset import DatasetCreateSpec
 from datalens_sdk.errors import DataLensConfigurationError, DataLensValidationError, NotSupportedError
@@ -152,14 +152,21 @@ class SourceBuilder:
 
 
 class SourceCreate:
-    def __init__(self, *, source: Source, operations: DatasetOperations | None) -> None:
+    def __init__(self, *, source: Source, operations: SourceValidationOperations | None) -> None:
         self._source = source
         self._operations = operations
 
     def build(self, *, strict: bool = False, workbook_id: str | None = None) -> Source:
         if self._operations is None:
             raise DataLensConfigurationError(_UNBOUND)
-        schema, valid = self._operations.validate_source(self._source, strict=strict, workbook_id=workbook_id)
+        if workbook_id is None:
+            schema, valid = self._operations.validate_source(self._source, strict=strict)
+        elif isinstance(self._operations, SourceWorkbookValidationOperations):
+            schema, valid = self._operations.validate_source_in_workbook(
+                self._source, workbook_id=workbook_id, strict=strict
+            )
+        else:
+            raise NotSupportedError("The source validation adapter does not support workbook_id.")
         return Source(
             id=self._source.id,
             source_type=self._source.source_type,
@@ -472,12 +479,10 @@ class Dataset:
     def workbook_id(self) -> str | None:
         return workbook_id_from_location(self.location) or _optional_str(self.raw.get("workbook_id"))
 
-    def _workbook_id_for_request(self, workbook_id: str | None = None) -> str | None:
-        if workbook_id is not None:
-            return workbook_id
-        if self._workbook_context_id is not None:
-            return self._workbook_context_id
-        return self.workbook_id
+    @property
+    def request_workbook_id(self) -> str | None:
+        """Return the workbook used to access this dataset, or its owning workbook as a fallback."""
+        return self._workbook_context_id if self._workbook_context_id is not None else self.workbook_id
 
     @property
     def collection_id(self) -> str | None:
@@ -622,7 +627,7 @@ class Dataset:
                 sort=sort,
                 limit=limit,
                 offset=offset,
-                workbook_id=self._workbook_id_for_request(workbook_id),
+                workbook_id=workbook_id if workbook_id is not None else self.request_workbook_id,
             )
         )
 

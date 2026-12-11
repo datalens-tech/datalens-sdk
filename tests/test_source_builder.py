@@ -10,6 +10,7 @@ import pytest
 import datalens_sdk as dl
 from datalens_sdk import JoinCondition
 from datalens_sdk.domain.dataset import Source, SourceCreate
+from datalens_sdk.domain.dataset_types import RawSchemaColumnPayload
 
 
 class RecordedTransport:
@@ -367,3 +368,29 @@ def test_source_create_build_without_operations_raises_configuration_error() -> 
 
     with pytest.raises(dl.DataLensConfigurationError):
         unbound.build()
+
+
+class LegacySourceOperations:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Source, bool]] = []
+
+    def validate_source(
+        self, source: Source, *, strict: bool = False
+    ) -> tuple[tuple[RawSchemaColumnPayload, ...], bool]:
+        self.calls.append((source, strict))
+        return (), True
+
+
+def test_source_build_with_legacy_validator() -> None:
+    operations = LegacySourceOperations()
+    source = Source("source", "TABLE", "Source", "connection", "clickhouse")
+    builder = SourceCreate(source=source, operations=operations)
+
+    assert builder.build().valid
+    assert builder.build(strict=True, workbook_id=None).valid
+    assert operations.calls == [(source, False), (source, True)]
+
+    with pytest.raises(dl.NotSupportedError, match="workbook_id"):
+        builder.build(workbook_id="wb-reader")
+
+    assert operations.calls == [(source, False), (source, True)]

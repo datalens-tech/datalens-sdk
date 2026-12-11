@@ -270,7 +270,7 @@ class DatasetService(DatasetOperations):
         if not dataset.id:
             raise ValueError("Cannot rename a dataset without an id")
         self._entries_service.rename_entry(entry_id=dataset.id, name=name)
-        return self.get_dataset(dataset.id, workbook_id=dataset._workbook_id_for_request())
+        return self.get_dataset(dataset.id, workbook_id=dataset.request_workbook_id)
 
     def move_dataset(
         self,
@@ -282,13 +282,18 @@ class DatasetService(DatasetOperations):
         if not dataset.id:
             raise ValueError("Cannot move a dataset without an id")
         self._navigation_operations.move_folder_entry(entry_id=dataset.id, location=location, name=name)
-        return self.get_dataset(dataset.id, workbook_id=dataset._workbook_id_for_request())
+        return self.get_dataset(dataset.id, workbook_id=dataset.request_workbook_id)
 
     def get_entry_revisions(self, entry_id: str, options: EntryRevisionsOptions) -> Pager[EntryRevision]:
         return self._entries_service.get_entry_revisions(entry_id, options)
 
     def get_entry_relations(self, entry_id: str, options: RelationOptions) -> Pager[EntryRelation]:
         return self._navigation_operations.get_entry_relations(entry_id, options)
+
+    def validate_source_in_workbook(
+        self, source: Source, *, workbook_id: str, strict: bool = False
+    ) -> tuple[tuple[RawSchemaColumnPayload, ...], bool]:
+        return self.validate_source(source, strict=strict, workbook_id=workbook_id)
 
     def validate_source(
         self,

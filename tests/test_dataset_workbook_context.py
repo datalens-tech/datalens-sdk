@@ -65,6 +65,7 @@ def test_get_dataset_data_sends_explicit_workbook_context(
 @pytest.mark.parametrize(
     ("snapshot", "read_context", "expected_context"),
     [
+        (_SNAPSHOT, None, None),
         (_SNAPSHOT, "wb-read", "wb-read"),
         ({**_SNAPSHOT, "workbook_id": "wb-owner"}, None, "wb-owner"),
         ({**_SNAPSHOT, "workbook_id": "wb-owner"}, "wb-read", "wb-read"),
@@ -74,14 +75,17 @@ def test_bound_dataset_data_reuses_read_workbook_context(
     client: Callable[[RecordedTransport], DataLensClientBase],
     snapshot: dict[str, object],
     read_context: str | None,
-    expected_context: str,
+    expected_context: str | None,
 ) -> None:
     recorder = RecordedTransport({"/rpc/getDataset": snapshot, "/rpc/getDatasetData": _DATA})
     dataset = client(recorder).get.dataset(by_id="ds-1", workbook_id=read_context)
+    assert dataset.workbook_id == snapshot.get("workbook_id")
+    assert dataset.request_workbook_id == expected_context
     if "workbook_id" not in snapshot:
         assert dataset.location == dl.EntryLocation.path("folder")
     dataset.get_dataset_data(columns=["amount"])
     dataset.get_dataset_data(columns=["amount"], workbook_id="wb-override")
+    assert dataset.request_workbook_id == expected_context
     dataset.get_dataset_data(columns=["amount"])
     assert [body.get("workbookId") for _, body in recorder.requests] == [
         read_context,
@@ -89,6 +93,18 @@ def test_bound_dataset_data_reuses_read_workbook_context(
         "wb-override",
         expected_context,
     ]
+
+    for (_, body), context in zip(
+        recorder.requests, [read_context, expected_context, "wb-override", expected_context], strict=True
+    ):
+        assert ("workbookId" in body) is (context is not None)
+
+
+def test_detached_dataset_has_no_request_workbook_id() -> None:
+    dataset = dl.Dataset(id="ds-1", name="Dataset")
+
+    assert dataset.workbook_id is None
+    assert dataset.request_workbook_id is None
 
 
 def test_bound_dataset_context_is_per_instance(
