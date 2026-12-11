@@ -49,7 +49,7 @@ from datalens_sdk.domain.entry_location import (
 )
 from datalens_sdk.domain.fields import DatasetField, FieldLike, FieldRef, FieldsProxy
 from datalens_sdk.domain.navigation import EntryRelation, EntryScope, LinkDirection, Pager, RelationOptions
-from datalens_sdk.domain.ports import DatasetOperations
+from datalens_sdk.domain.ports import DatasetOperations, SourceValidationOperations, SourceWorkbookValidationOperations
 from datalens_sdk.domain.revisions import EntryRevision, EntryRevisionsOptions
 from datalens_sdk.domain.specs.dataset import DatasetCreateSpec
 from datalens_sdk.errors import DataLensConfigurationError, DataLensValidationError, NotSupportedError
@@ -152,14 +152,21 @@ class SourceBuilder:
 
 
 class SourceCreate:
-    def __init__(self, *, source: Source, operations: DatasetOperations | None) -> None:
+    def __init__(self, *, source: Source, operations: SourceValidationOperations | None) -> None:
         self._source = source
         self._operations = operations
 
-    def build(self, *, strict: bool = False) -> Source:
+    def build(self, *, strict: bool = False, workbook_id: str | None = None) -> Source:
         if self._operations is None:
             raise DataLensConfigurationError(_UNBOUND)
-        schema, valid = self._operations.validate_source(self._source, strict=strict)
+        if workbook_id is None:
+            schema, valid = self._operations.validate_source(self._source, strict=strict)
+        elif isinstance(self._operations, SourceWorkbookValidationOperations):
+            schema, valid = self._operations.validate_source_in_workbook(
+                self._source, workbook_id=workbook_id, strict=strict
+            )
+        else:
+            raise NotSupportedError("The source validation adapter does not support workbook_id.")
         return Source(
             id=self._source.id,
             source_type=self._source.source_type,
@@ -454,6 +461,7 @@ class Dataset:
     rev_id: str | None = None
     saved_id: str | None = None
     _operations: DatasetOperations | None = field(default=None, repr=False, compare=False)
+    _workbook_context_id: str | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.name is None:
@@ -470,6 +478,11 @@ class Dataset:
     @property
     def workbook_id(self) -> str | None:
         return workbook_id_from_location(self.location) or _optional_str(self.raw.get("workbook_id"))
+
+    @property
+    def request_workbook_id(self) -> str | None:
+        """Return the workbook used to access this dataset, or its owning workbook as a fallback."""
+        return self._workbook_context_id if self._workbook_context_id is not None else self.workbook_id
 
     @property
     def collection_id(self) -> str | None:
@@ -593,11 +606,13 @@ class Dataset:
         sort: Sequence[DatasetDataSort] = (),
         limit: int = 500,
         offset: int | None = None,
+        workbook_id: str | None = None,
     ) -> DatasetData:
         """Execute by ID without pinning the loaded revision or local dataset state.
 
         The server chooses the configuration; this does not select a saved or
-        published branch based on the revision loaded into this object.
+        published branch based on the revision loaded into this object. An
+        explicit workbook ID overrides the context used to load the dataset.
         """
         if self._operations is None:
             raise DataLensConfigurationError(_UNBOUND)
@@ -612,6 +627,7 @@ class Dataset:
                 sort=sort,
                 limit=limit,
                 offset=offset,
+                workbook_id=workbook_id if workbook_id is not None else self.request_workbook_id,
             )
         )
 
