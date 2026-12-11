@@ -207,12 +207,11 @@ amount = chart.fields.by_guid("amount-guid")
 updated = chart.update.change_field_type(amount, data_type="float").mode("save").execute()
 ```
 
-The SDK keeps the GUID and aggregation in the request. Re-read the saved
-chart and verify that the server executes the cast before SUM. This runtime
-behavior is unverified on DataLens On-premises. For charts without a
-compatible field update definition, edit the type in Wizard and re-fetch
-the chart. `change_aggregation()` creates a replacement measure with a
-different GUID.
+The SDK keeps the GUID and aggregation in the request. If your calculation
+depends on the cast running before SUM, re-read the saved chart and check
+the result on your installation. For charts without a compatible field
+update definition, edit the type in Wizard and re-fetch the chart.
+`change_aggregation()` creates a replacement measure with a different GUID.
 
 ## Configure Encodings, Axes, and Formatting
 

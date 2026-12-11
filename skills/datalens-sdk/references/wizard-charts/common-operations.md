@@ -374,9 +374,8 @@ The experimental `change_field_type()` uses an exact GUID or a fetched
 `DatasetField`. The loaded chart must already contain a complete update
 definition for a dataset-backed integer measure with explicit SUM. The
 SDK sends the new cast and data type in that definition and keeps the same
-field identity, aggregation, and dataset. Server execution of the cast
-before SUM has not been verified on DataLens On-premises. Confirm the
-calculation in the chart before depending on it.
+field identity, aggregation, and dataset. Check the calculation on your
+installation if it depends on the server applying the cast before SUM.
 
 ### Titles, Labels, Legend, and Axes
 
