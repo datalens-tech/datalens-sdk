@@ -644,7 +644,7 @@ class DatasetUpdate:
             name_change=self._name_change,
             rls2_changes=self.rls2_changes,
             mode=self._mode,
-            workbook_id=self._dataset._workbook_id_for_request(self._workbook_id),
+            workbook_id=self._workbook_id if self._workbook_id is not None else self._dataset.request_workbook_id,
         )
 
     def execute(self) -> Dataset:

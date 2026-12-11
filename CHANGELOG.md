@@ -2,19 +2,6 @@
 
 ## Unreleased
 
-<<<<<<< HEAD
-=======
-### Fixed
-
-- Preserve workbook context for datasets accessed through a shared connection.
-  Dataset data queries, typed updates, and raw replacements can use the
-  workbook context supplied when the dataset was fetched or an explicit
-  override. Reloads after renaming or moving a dataset preserve its accessing
-  workbook. Dataset creation uses the destination workbook for validation.
-
-## 3.3.1 - 2026-12-03
-
->>>>>>> 6a77eba (Preserve dataset workbook context after a folder move)
 ### Added
 
 - Add `client.shared_entries` for shared object bindings on Yandex Cloud and
@@ -67,6 +54,13 @@
 
 ### Fixed
 
+- Preserve workbook context for datasets accessed through a shared connection.
+  Dataset data queries, typed updates, and raw replacements can use the
+  workbook context supplied when the dataset was fetched or an explicit
+  override. Reloads after renaming or moving a dataset preserve its accessing
+  workbook. Dataset creation uses the destination workbook for validation.
+  Inspect the default request context with `dataset.request_workbook_id`
+  without changing what `dataset.workbook_id` returns.
 - Refresh the Yandex Cloud OpenAPI snapshot and align the shared Enterprise
   contracts with it. Generation accepts `exclusiveMinimum` in tagged RPC
   schemas, mutually exclusive request properties, and `minLength`, `pattern`,

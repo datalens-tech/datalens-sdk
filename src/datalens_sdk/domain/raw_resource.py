@@ -163,7 +163,7 @@ class RawDatasetReplace:
             target_id=target.id,
             target_name=target.name,
             target_location=target.location,
-            target_workbook_id=target._workbook_id_for_request(workbook_id),
+            target_workbook_id=workbook_id if workbook_id is not None else target.request_workbook_id,
         )
         self._operations = operations
         self._mode: EntryUpdateMode = "save"
