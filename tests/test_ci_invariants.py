@@ -482,6 +482,27 @@ def test_ui_domain_literals_match_spec_enums() -> None:
         assert set(get_args(UITheme)) == set(cast(list[str], preview_properties["theme"]["enum"])), spec_name
 
 
+def test_permission_subject_domain_literals_match_spec_enums() -> None:
+    binding_subject_types = set(get_args(dl.BindingSubjectType))
+    directory_subject_types = set(get_args(dl.DirectorySubjectType))
+    binding_contracts = {
+        "yacloud": ("SubjectWithBindings", binding_subject_types),
+        # Enterprise role bindings omit the system claim, while the directory includes it.
+        "enterprise": ("IamSubjectWithBindings", binding_subject_types - {"_system"}),
+    }
+    for spec_name in SPEC_NAMES:
+        _, schemas = _spec_schemas(spec_name)
+        binding_schema, expected_binding_types = binding_contracts[spec_name]
+        binding_properties = cast(dict[str, dict[str, object]], schemas[binding_schema]["properties"])
+        binding_claims = cast(dict[str, dict[str, object]], binding_properties["subjectClaims"]["properties"])
+        directory_claims = cast(dict[str, dict[str, object]], schemas["AccessExtSubjectClaims"]["properties"])
+        directory_filters = cast(dict[str, dict[str, object]], schemas["AccessExtBatchListMembersArgs"]["properties"])
+
+        assert set(cast(list[str], binding_claims["subType"]["enum"])) == expected_binding_types, spec_name
+        assert set(cast(list[str], directory_claims["subType"]["enum"])) == directory_subject_types, spec_name
+        assert set(cast(list[str], directory_filters["tabId"]["enum"])) == directory_subject_types, spec_name
+
+
 def test_shared_ui_types_are_exported_from_public_facades() -> None:
     assert dl.UILanguage is domain.UILanguage is UILanguage
     assert dl.UITheme is domain.UITheme is UITheme

@@ -311,8 +311,8 @@ def test_modify_permissions_serializes_explicit_diff_for_all_four_levels() -> No
 
     result = _client(recorder).permissions.entry_acl.modify(entry_id="entry-1", diff=diff)
 
-    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token=None)
-    assert result.continuation_required is False
+    assert result == dl.EntryPermissionsModificationResult(result="ok")
+    assert asdict(result) == {"result": "ok"}
     assert recorder.request_json() == {
         "entryId": "entry-1",
         "nested": False,
@@ -370,73 +370,25 @@ def test_modify_permissions_omits_unset_comments_and_unused_diff_groups() -> Non
     }
 
 
-@pytest.mark.parametrize("next_page_token", [None, "continue-1", "", "1"])
-def test_modify_permissions_preserves_continuation_without_repeating_mutation(next_page_token: str | None) -> None:
-    response = {"result": "ok"}
-    if next_page_token is not None:
-        response["nextPageToken"] = next_page_token
-    recorder = RecordedTransport(httpx.Response(200, json=response))
+def test_nonrecursive_acl_write_does_not_follow_a_continuation_token() -> None:
+    recorder = RecordedTransport(httpx.Response(200, json={"result": "ok", "nextPageToken": "1"}))
 
-    result = _client(recorder).permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
+    with _client(recorder) as client:
+        result = client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
 
-    assert result.result == "ok"
-    assert result.next_page_token == next_page_token
-    assert result.continuation_required is (next_page_token is not None)
-    assert recorder.request_json() == {"entryId": "entry-1", "nested": False, "body": {"diff": {}}}
+    assert asdict(result) == {"result": "ok"}
     assert len(recorder.requests) == 1
 
 
-@pytest.mark.parametrize(
-    ("page", "page_size", "paging_payload"),
-    [
-        (0, None, {"page": 0}),
-        (0, 40, {"page": 0, "pageSize": 40}),
-        (3, 40, {"page": 3, "pageSize": 40}),
-    ],
-)
-def test_modify_permissions_sends_one_recursive_write_with_explicit_paging(
-    page: int, page_size: int | None, paging_payload: dict[str, int]
-) -> None:
-    token = str(page + 1)
-    recorder = RecordedTransport(httpx.Response(200, json={"result": "ok", "nextPageToken": token}))
-    diff = dl.EntryPermissionsDiff(added=(dl.EntryPermissionGrant(subject="user-1", grant_type="acl_view"),))
+def test_modify_permissions_rejects_explicit_page_before_http() -> None:
+    recorder = RecordedTransport()
 
-    result = _client(recorder).permissions.entry_acl.modify(
-        entry_id="folder-1", diff=diff, nested=True, page=page, page_size=page_size
-    )
+    with _client(recorder) as client, pytest.raises(TypeError, match="unexpected keyword argument 'page'"):
+        client.permissions.entry_acl.modify(  # type: ignore[call-arg]
+            entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True, page=0
+        )
 
-    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token=token)
-    assert result.continuation_required
-    assert len(recorder.requests) == 1
-    assert recorder.requests[0].url.path == "/rpc/modifyPermissions"
-    assert recorder.request_json() == {
-        "entryId": "folder-1",
-        "nested": True,
-        "body": {"diff": {"added": {"acl_view": [{"subject": "user-1"}]}}},
-        **paging_payload,
-    }
-
-
-def test_modify_permissions_continues_only_after_an_explicit_page_request() -> None:
-    recorder = RecordedTransport(
-        httpx.Response(200, json={"result": "ok", "nextPageToken": "1"}),
-        httpx.Response(200, json={"result": "ok"}),
-    )
-    acl = _client(recorder).permissions.entry_acl
-    diff = dl.EntryPermissionsDiff(added=(dl.EntryPermissionGrant(subject="user-1", grant_type="acl_view"),))
-
-    first = acl.modify(entry_id="folder-1", diff=diff, nested=True, page=0, page_size=1)
-
-    assert first.next_page_token == "1"
-    assert first.continuation_required
-    assert len(recorder.requests) == 1
-
-    last = acl.modify(entry_id="folder-1", diff=diff, nested=True, page=int(first.next_page_token), page_size=1)
-
-    assert last == dl.EntryPermissionsModificationResult(result="ok", next_page_token=None)
-    assert not last.continuation_required
-    assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * 2
-    assert recorder.request_json(1) == {**recorder.request_json(0), "page": 1}
+    assert recorder.requests == []
 
 
 @pytest.mark.parametrize("page_size", [None, 40], ids=["default-size", "custom-size"])
@@ -458,7 +410,7 @@ def test_modify_permissions_follows_automatic_continuation(
         result = client.permissions.entry_acl.modify(entry_id="folder-1", diff=diff, nested=True, page_size=page_size)
 
     assert_type(result, dl.EntryPermissionsModificationResult)
-    assert result == dl.EntryPermissionsModificationResult(result="ok", next_page_token=None)
+    assert result == dl.EntryPermissionsModificationResult(result="ok")
     assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(tokens)
     payload: dict[str, object] = {
         "entryId": "folder-1",
@@ -494,9 +446,7 @@ def test_modify_permissions_stops_after_receiving_an_unusable_token(tokens: tupl
     error = caught.value
     assert error.entry_id == "folder-1"
     assert error.page == (int(tokens[-2]) if len(tokens) > 1 else None)
-    assert error.acknowledged == tuple(
-        dl.EntryPermissionsModificationResult(result="ok", next_page_token=token) for token in tokens
-    )
+    assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok"),) * len(tokens)
     assert isinstance(error.error, dl.InvalidResponseError)
     assert error.__cause__ is error.error
     assert error.phase == "continuation"
@@ -523,7 +473,7 @@ def test_modify_permissions_stops_after_decimal_token_exceeds_int_digit_limit() 
     error = caught.value
     assert error.phase == "continuation"
     assert isinstance(error.error, dl.InvalidResponseError)
-    assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token=token),)
+    assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok"),)
     assert len(recorder.requests) == 1
 
 
@@ -561,7 +511,7 @@ def test_modify_permissions_preserves_progress_on_failure_without_replaying(
     assert_type(error.error, Exception)
     assert error.phase == "page"
     assert error.__cause__ is error.error
-    first_receipt = dl.EntryPermissionsModificationResult(result="ok", next_page_token=str(page))
+    first_receipt = dl.EntryPermissionsModificationResult(result="ok")
     acknowledged = () if page is None else (first_receipt,)
     assert error.acknowledged == acknowledged
     assert [request.url.path for request in requests] == ["/rpc/modifyPermissions"] * (len(acknowledged) + 1)
@@ -586,8 +536,8 @@ def test_modify_permissions_preserves_progress_on_failure_without_replaying(
         assert error.error.context.attempts == 1
 
 
-@pytest.mark.parametrize("explicit", [False, True])
-def test_mapped_acl_error_preserves_custom_exception_and_automatic_progress(explicit: bool) -> None:
+@pytest.mark.parametrize("nested", [False, True])
+def test_mapped_acl_error_preserves_custom_exception_and_automatic_progress(nested: bool) -> None:
     class ApplicationError(Exception):
         pass
 
@@ -595,7 +545,7 @@ def test_mapped_acl_error_preserves_custom_exception_and_automatic_progress(expl
     original = ApplicationError(private_text)
     failed_page = httpx.Response(404, json={"message": "Missing grant"}, headers={"x-request-id": "mapped-error"})
     responses = [failed_page]
-    if not explicit:
+    if nested:
         responses.insert(0, httpx.Response(200, json={"result": "ok", "nextPageToken": "7"}))
     recorder = RecordedTransport(*responses)
     with (
@@ -609,9 +559,9 @@ def test_mapped_acl_error_preserves_custom_exception_and_automatic_progress(expl
         dl.DataLensClientYC(http_client=http_client) as client,
     ):
         acl = client.permissions.entry_acl
-        if explicit:
+        if not nested:
             with pytest.raises(ApplicationError) as caught:
-                acl.modify(entry_id="folder-1", diff=dl.EntryPermissionsDiff(), nested=True, page=7)
+                acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
             assert caught.value is original
         else:
             with pytest.raises(dl.RecursivePermissionsError) as stopped:
@@ -620,14 +570,17 @@ def test_mapped_acl_error_preserves_custom_exception_and_automatic_progress(expl
             assert error.entry_id == "folder-1"
             assert error.page == 7
             assert error.phase == "page"
-            assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token="7"),)
+            assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok"),)
             assert error.error is error.__cause__ is original
             assert error.request_id == "mapped-error"
             assert "mapped-error" in str(error)
             assert private_text not in str(error)
 
     assert [request.url.path for request in recorder.requests] == ["/rpc/modifyPermissions"] * len(responses)
-    assert recorder.request_json(len(responses) - 1)["page"] == 7
+    if nested:
+        assert recorder.request_json(1) == {**recorder.request_json(0), "page": 7}
+    else:
+        assert recorder.request_json() == {"entryId": "entry-1", "nested": False, "body": {"diff": {}}}
 
 
 def test_modify_permissions_rejects_invalid_recursive_input_without_wrapping_validation_error() -> None:
@@ -640,22 +593,18 @@ def test_modify_permissions_rejects_invalid_recursive_input_without_wrapping_val
 
 
 @pytest.mark.parametrize(
-    ("nested", "page", "page_size", "message"),
+    ("nested", "page_size", "message"),
     [
-        ("true", None, None, "nested must be a boolean"),
-        ("false", 0, 1, "nested must be a boolean"),
-        (False, 0, None, "require nested=True"),
-        (False, None, 1, "require nested=True"),
-        (True, -1, None, "page must be a non-negative integer"),
-        (True, True, None, "page must be a non-negative integer"),
-        (True, 1.5, None, "page must be a non-negative integer"),
-        (True, None, 0, "page_size must be a positive integer"),
-        (True, None, False, "page_size must be a positive integer"),
-        (True, None, "1", "page_size must be a positive integer"),
+        ("true", None, "nested must be a boolean"),
+        ("false", 1, "nested must be a boolean"),
+        (False, 1, "page_size requires nested=True"),
+        (True, 0, "page_size must be a positive integer"),
+        (True, False, "page_size must be a positive integer"),
+        (True, "1", "page_size must be a positive integer"),
     ],
 )
 def test_modify_permissions_rejects_invalid_recursion_options_before_http(
-    nested: object, page: object, page_size: object, message: str
+    nested: object, page_size: object, message: str
 ) -> None:
     recorder = RecordedTransport()
 
@@ -664,7 +613,6 @@ def test_modify_permissions_rejects_invalid_recursion_options_before_http(
             entry_id="folder-1",
             diff=dl.EntryPermissionsDiff(),
             nested=cast(bool, nested),
-            page=cast(int | None, page),
             page_size=cast(int | None, page_size),
         )
 
@@ -746,7 +694,7 @@ def test_copy_permissions_applies_only_granted_subject_level_differences(
                 "acl_adm": ["target-admin"],
             }
         ),
-        httpx.Response(200, json={"result": "ok", "nextPageToken": "1" if nested else "continue-copy"}),
+        httpx.Response(200, json={"result": "ok", **({"nextPageToken": "1"} if nested else {})}),
         *([httpx.Response(200, json={"result": "ok"})] if nested else []),
     )
 
@@ -788,11 +736,7 @@ def test_copy_permissions_applies_only_granted_subject_level_differences(
         first_write,
         *([dict(first_write, page=1)] if nested else []),
     ]
-    assert result.modification == dl.EntryPermissionsModificationResult(
-        result="ok", next_page_token=None if nested else "continue-copy"
-    )
-    assert result.modification is not None
-    assert result.modification.continuation_required is (not nested)
+    assert result.modification == dl.EntryPermissionsModificationResult(result="ok")
 
 
 @pytest.mark.parametrize(
@@ -913,7 +857,7 @@ def test_nested_copy_preserves_acknowledged_pages_on_failure() -> None:
     assert error.entry_id == "target-1"
     assert error.page == 1
     assert error.phase == "page"
-    assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token="1"),)
+    assert error.acknowledged == (dl.EntryPermissionsModificationResult(result="ok"),)
     assert error.request_id == "failed-copy-page"
     assert isinstance(error.error, dl.ServerError)
     assert [request.url.path for request in recorder.requests] == [
@@ -1047,8 +991,7 @@ if TYPE_CHECKING:
         assert_type(permissions.pending_permissions.acl_view, tuple[dl.PendingEntryPermissionParticipant, ...])
         result = client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
         assert_type(result, dl.EntryPermissionsModificationResult)
-        assert_type(result.next_page_token, str | None)
-        assert_type(result.continuation_required, bool)
+        assert_type(result.result, Literal["ok"])
 
 
 @pytest.mark.parametrize("mode", ["replace", "merge"])

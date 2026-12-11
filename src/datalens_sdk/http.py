@@ -569,18 +569,16 @@ def post_json_response(
     *,
     retry_policy: RetryPolicy,
     expect_object: bool = True,
-    allow_missing_body: bool = True,
 ) -> JSONResponse:
     """Use optional response metadata or fall back to the existing transport protocol."""
-    prefer_object = expect_object and allow_missing_body
     if isinstance(client, _JSONResponseClient):
-        response = client.post_json_with_metadata(path, body, retry_policy=retry_policy, prefer_object=prefer_object)
+        response = client.post_json_with_metadata(path, body, retry_policy=retry_policy, prefer_object=expect_object)
     else:
-        response = _legacy_json_response(client, path, body, retry_policy=retry_policy, prefer_object=prefer_object)
+        response = _legacy_json_response(client, path, body, retry_policy=retry_policy, prefer_object=expect_object)
 
     if not expect_object:
         return response
-    if response.payload is None and allow_missing_body:
+    if response.payload is None:
         return replace(response, payload={})
     if not isinstance(response.payload, Mapping):
         operation = path.removeprefix("/rpc/")

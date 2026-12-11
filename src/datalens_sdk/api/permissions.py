@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import partial
 from typing import Literal, TypeVar
 
@@ -17,15 +17,17 @@ from datalens_sdk.converter.permissions import (
 )
 from datalens_sdk.domain.navigation import Page, Pager
 from datalens_sdk.domain.permissions import (
+    BulkEntryEffectivePermissionResult,
     BulkPermissionsResult,
+    CollectionEffectivePermissionResult,
     DataLensOperation,
     DirectorySubject,
     DirectorySubjectType,
     EffectivePermissionError,
-    EntryEffectivePermissionResult,
     RoleBindingDelta,
     RootCollectionPermissions,
     SubjectRoleAssignments,
+    WorkbookEffectivePermissionResult,
 )
 from datalens_sdk.http import (
     DEFAULT_RETRY_POLICY,
@@ -63,19 +65,10 @@ class PermissionsAPI:
     def modify_collection(self, payload: dict[str, object]) -> JSONResponse:
         return self._write("/rpc/updateCollectionAccessBindings", payload)
 
-    def get_entries(self, payload: dict[str, object]) -> JSONResponse:
-        return post_json_response(
-            self._client,
-            "/rpc/getEntriesPermissions",
-            payload,
-            retry_policy=TRANSIENT_RETRY_POLICY,
-            allow_missing_body=False,
-        )
-
     def get_bulk(self, payload: dict[str, object]) -> JSONResponse:
         return self._read("/rpc/getPermissionsBulk", payload)
 
-    def get_root_collection(self, payload: dict[str, object]) -> JSONResponse:
+    def get_root(self, payload: dict[str, object]) -> JSONResponse:
         return self._read("/rpc/getRootCollectionPermissions", payload)
 
     def list_subjects(self, payload: dict[str, object]) -> JSONResponse:
@@ -190,21 +183,6 @@ class PermissionsService:
             lambda raw: AccessBindingsConverter.modify_result(raw, dto_module=self._dto_module),
         )
 
-    def get_entries(
-        self, *, entry_ids: Sequence[str]
-    ) -> Mapping[str, EntryEffectivePermissionResult | EffectivePermissionError]:
-        payload = build_permission_payload(
-            "getEntriesPermissions",
-            lambda: EffectivePermissionsConverter.entries_payload(entry_ids, dto_module=self._dto_module),
-        )
-        if not payload["entryIds"]:
-            return {}
-        return parse_permission_response(
-            "getEntriesPermissions",
-            self._api.get_entries(payload),
-            lambda raw: EffectivePermissionsConverter.entries_result(raw, dto_module=self._dto_module),
-        )
-
     def get_bulk(
         self,
         *,
@@ -212,25 +190,33 @@ class PermissionsService:
         workbook_ids: Sequence[str] | None = None,
         collection_ids: Sequence[str] | None = None,
     ) -> BulkPermissionsResult:
-        payload = build_permission_payload(
+        payloads = build_permission_payload(
             "getPermissionsBulk",
-            lambda: EffectivePermissionsConverter.bulk_payload(
+            lambda: EffectivePermissionsConverter.bulk_payloads(
                 entry_ids=entry_ids,
                 workbook_ids=workbook_ids,
                 collection_ids=collection_ids,
                 dto_module=self._dto_module,
             ),
         )
-        return parse_permission_response(
-            "getPermissionsBulk",
-            self._api.get_bulk(payload),
-            lambda raw: EffectivePermissionsConverter.bulk_result(raw, dto_module=self._dto_module),
-        )
+        entries: dict[str, BulkEntryEffectivePermissionResult | EffectivePermissionError] = {}
+        workbooks: dict[str, WorkbookEffectivePermissionResult | EffectivePermissionError] = {}
+        collections: dict[str, CollectionEffectivePermissionResult | EffectivePermissionError] = {}
+        for payload in payloads:
+            result = parse_permission_response(
+                "getPermissionsBulk",
+                self._api.get_bulk(payload),
+                lambda raw: EffectivePermissionsConverter.bulk_result(raw, dto_module=self._dto_module),
+            )
+            entries.update(result.entries)
+            workbooks.update(result.workbooks)
+            collections.update(result.collections)
+        return BulkPermissionsResult(entries=entries, workbooks=workbooks, collections=collections)
 
-    def get_root_collection(self) -> RootCollectionPermissions:
+    def get_root(self) -> RootCollectionPermissions:
         return parse_permission_response(
             "getRootCollectionPermissions",
-            self._api.get_root_collection({}),
+            self._api.get_root({}),
             lambda raw: EffectivePermissionsConverter.root_result(raw, dto_module=self._dto_module),
         )
 

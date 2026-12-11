@@ -214,40 +214,32 @@ def test_local_invalid_role_subject_and_binding_id_rejected_without_http() -> No
     assert recorder.requests == []
 
 
-def test_effective_entries_keep_false_error_and_missing_id_distinct() -> None:
-    raw = {
-        "yes": {"permissions": {"read": False, "edit": False, "admin": False, "execute": False}},
-        "gone": {"error": "NOT_FOUND"},
-    }
-    recorder = Recorder(httpx.Response(200, json=raw))
-    api = client(recorder).permissions.effective
-    ids = ["yes", "gone", "omitted"]
-    result = api.get_entries(entry_ids=ids)
-    assert result["gone"] == dl.EffectivePermissionError(error="NOT_FOUND")
-    actual = result["yes"]
-    assert isinstance(actual, dl.EntryEffectivePermissionResult)
-    assert actual.permissions.read is False
-    assert "omitted" not in result
-    assert recorder.body() == {"entryIds": ids}
-
-
-def test_effective_bulk_preserves_independent_maps_and_absent_projections() -> None:
+def test_effective_bulk_distinguishes_false_flags_absent_projections_errors_and_missing_ids() -> None:
     recorder = Recorder(
         httpx.Response(
             200,
             json={
-                "entries": {"same": {}, "error": {"error": "NOT_FOUND"}},
+                "entries": {
+                    "same": {},
+                    "denied": {"permissions": {"read": False, "edit": False, "admin": False, "execute": False}},
+                    "error": {"error": "NOT_FOUND"},
+                },
                 "workbooks": {"same": {}},
                 "collections": {"same": {"error": "NOT_FOUND"}},
             },
         )
     )
-    result = client(recorder).permissions.effective.get_bulk(entry_ids=["same", "error", "missing"])
+    ids = ["same", "denied", "error", "missing"]
+    result = client(recorder).permissions.caller.get_bulk(entry_ids=ids, workbook_ids=["same"], collection_ids=["same"])
     assert result.entries["same"] == dl.BulkEntryEffectivePermissionResult()
+    assert result.entries["denied"] == dl.BulkEntryEffectivePermissionResult(
+        permissions=dl.EntryEffectivePermissions(read=False, edit=False, admin=False, execute=False)
+    )
+    assert result.entries["error"] == dl.EffectivePermissionError(error="NOT_FOUND")
     assert result.workbooks["same"] == dl.WorkbookEffectivePermissionResult()
     assert result.collections["same"] == dl.EffectivePermissionError(error="NOT_FOUND")
     assert "missing" not in result.entries
-    assert recorder.body() == {"entryIds": ["same", "error", "missing"]}
+    assert recorder.body() == {"entryIds": ids, "workbookIds": ["same"], "collectionIds": ["same"]}
 
 
 def test_effective_bulk_preserves_collection_transit_permission() -> None:
@@ -279,7 +271,7 @@ def test_effective_bulk_preserves_collection_transit_permission() -> None:
         )
     )
 
-    result = client(recorder).permissions.effective.get_bulk(collection_ids=["transit"])
+    result = client(recorder).permissions.caller.get_bulk(collection_ids=["transit"])
 
     collection = result.collections["transit"]
     assert isinstance(collection, dl.CollectionEffectivePermissionResult)
@@ -296,34 +288,94 @@ def test_effective_bulk_rejects_unknown_errors_and_explicit_null(family: str, it
     response[family] = {"id": item}
     recorder = Recorder(httpx.Response(200, json=response))
     with pytest.raises(dl.DTOValidationError, match="getPermissionsBulk"):
-        client(recorder).permissions.effective.get_bulk()
+        client(recorder).permissions.caller.get_bulk(entry_ids=["id"])
     assert len(recorder.requests) == 1
 
 
-@pytest.mark.parametrize("ids", [[], ["id"] * 1001])
-@pytest.mark.parametrize("family", ["entry_ids", "workbook_ids", "collection_ids"])
-def test_bulk_limits_are_local_validation(family: str, ids: list[str]) -> None:
+def test_bulk_with_no_ids_returns_empty_maps_without_http() -> None:
     recorder = Recorder()
-    api = client(recorder).permissions.effective
-    with pytest.raises(dl.DataLensValidationError):
-        api.get_bulk(**{family: ids})
+    api = client(recorder).permissions.caller
+    empty_result = dl.BulkPermissionsResult(entries={}, workbooks={}, collections={})
+
+    assert api.get_bulk() == empty_result
+    assert api.get_bulk(entry_ids=[], workbook_ids=(), collection_ids=None) == empty_result
     assert recorder.requests == []
 
 
-def test_bulk_empty_query_still_fetches_and_empty_entries_skip_http() -> None:
+def test_bulk_omits_empty_families_when_dispatching() -> None:
     recorder = Recorder(httpx.Response(200, json={"entries": {}, "workbooks": {}, "collections": {}}))
-    api = client(recorder).permissions.effective
-    api.get_bulk()
-    assert api.get_entries(entry_ids=[]) == {}
-    assert [request.url.path for request in recorder.requests] == ["/rpc/getPermissionsBulk"]
-    assert recorder.body() == {}
+
+    result = client(recorder).permissions.caller.get_bulk(entry_ids=[], workbook_ids=["workbook"], collection_ids=())
+
+    assert result == dl.BulkPermissionsResult(entries={}, workbooks={}, collections={})
+    assert recorder.body() == {"workbookIds": ["workbook"]}
 
 
-def test_effective_entries_validate_empty_input_before_skipping_http() -> None:
+def test_bulk_batches_families_together_and_merges_their_maps() -> None:
+    entry_ids = [f"entry-{i}" for i in range(1001)]
+    workbook_ids = ["entry-0"]
+    collection_ids = [f"collection-{i}" for i in range(2001)]
+    recorder = Recorder(
+        httpx.Response(
+            200, json={"entries": {"entry-0": {}}, "workbooks": {"entry-0": {}}, "collections": {"collection-0": {}}}
+        ),
+        httpx.Response(
+            200, json={"entries": {"entry-1000": {"error": "NOT_FOUND"}}, "workbooks": {}, "collections": {}}
+        ),
+        httpx.Response(200, json={"entries": {}, "workbooks": {}, "collections": {"collection-2000": {}}}),
+    )
+
+    result = client(recorder).permissions.caller.get_bulk(
+        entry_ids=entry_ids, workbook_ids=workbook_ids, collection_ids=collection_ids
+    )
+
+    assert [request.url.path for request in recorder.requests] == ["/rpc/getPermissionsBulk"] * 3
+    assert [recorder.body(i) for i in range(3)] == [
+        {"entryIds": entry_ids[:1000], "workbookIds": workbook_ids, "collectionIds": collection_ids[:1000]},
+        {"entryIds": entry_ids[1000:], "collectionIds": collection_ids[1000:2000]},
+        {"collectionIds": collection_ids[2000:]},
+    ]
+    assert result.entries == {
+        "entry-0": dl.BulkEntryEffectivePermissionResult(),
+        "entry-1000": dl.EffectivePermissionError(error="NOT_FOUND"),
+    }
+    assert result.workbooks == {"entry-0": dl.WorkbookEffectivePermissionResult()}
+    assert result.collections == {
+        "collection-0": dl.CollectionEffectivePermissionResult(),
+        "collection-2000": dl.CollectionEffectivePermissionResult(),
+    }
+
+
+@pytest.mark.parametrize("family", ["entry_ids", "workbook_ids", "collection_ids"])
+def test_bulk_validates_later_batches_before_any_http(family: str) -> None:
+    invalid_ids = cast(list[str], [*(f"id-{i}" for i in range(1000)), 42])
     recorder = Recorder()
-    with pytest.raises(dl.DataLensValidationError, match="getEntriesPermissions"):
-        client(recorder).permissions.effective.get_entries(entry_ids="")
+
+    with pytest.raises(dl.DataLensValidationError, match="getPermissionsBulk"):
+        client(recorder).permissions.caller.get_bulk(**{family: invalid_ids})
+
     assert recorder.requests == []
+
+
+def test_bulk_batch_failure_preserves_api_error_and_stops_dispatching() -> None:
+    entry_ids = [f"entry-{i}" for i in range(2001)]
+    recorder = Recorder(
+        httpx.Response(200, json={"entries": {"entry-0": {}}, "workbooks": {}, "collections": {}}),
+        httpx.Response(
+            403, json={"code": "SERVER.ORIGINAL", "message": "denied"}, headers={"x-request-id": "bulk-batch-2"}
+        ),
+    )
+
+    with pytest.raises(dl.ForbiddenError) as error:
+        client(recorder).permissions.caller.get_bulk(entry_ids=entry_ids)
+
+    assert error.value.context.code == "SERVER.ORIGINAL"
+    assert error.value.context.request_id == "bulk-batch-2"
+    assert error.value.context.status_code == 403
+    assert [recorder.body(i) for i in range(len(recorder.requests))] == [
+        {"entryIds": entry_ids[:1000]},
+        {"entryIds": entry_ids[1000:2000]},
+    ]
 
 
 def test_root_and_suggestions_have_distinct_wire_roots() -> None:
@@ -332,7 +384,7 @@ def test_root_and_suggestions_have_distinct_wire_roots() -> None:
         httpx.Response(200, json=[{}, {"title": "Display only"}, {"name": "opaque-id"}]),
     )
     api = client(recorder).permissions
-    assert api.effective.get_root_collection() == dl.RootCollectionPermissions(
+    assert api.caller.get_root() == dl.RootCollectionPermissions(
         create_collection_in_root=False, create_workbook_in_root=True
     )
     suggestions = api.entry_acl.suggest_subjects(search_text="text")
@@ -388,12 +440,10 @@ if TYPE_CHECKING:
             sdk.permissions.entry_acl.suggest_subjects(search_text="name"), tuple[dl.EntryPermissionSubject, ...]
         )
         assert_type(sdk.permissions.workbook.modify(workbook_id="id", deltas=[]), dl.DataLensOperation)
-        assert_type(
-            sdk.permissions.effective.get_entries(entry_ids=[]),
-            Mapping[str, dl.EntryEffectivePermissionResult | dl.EffectivePermissionError],
-        )
-        assert_type(sdk.permissions.effective.get_bulk(), dl.BulkPermissionsResult)
-        assert_type(sdk.permissions.effective.get_root_collection(), dl.RootCollectionPermissions)
+        result = sdk.permissions.caller.get_bulk(entry_ids=["id"], workbook_ids=["id"], collection_ids=["id"])
+        assert_type(result, dl.BulkPermissionsResult)
+        assert_type(result.entries, Mapping[str, dl.BulkEntryEffectivePermissionResult | dl.EffectivePermissionError])
+        assert_type(sdk.permissions.caller.get_root(), dl.RootCollectionPermissions)
 
 
 @pytest.mark.parametrize("invalid_id", [None, 123])
@@ -488,12 +538,12 @@ def test_invalid_delta_container_is_local_validation(invalid: object) -> None:
     assert recorder.requests == []
 
 
-@pytest.mark.parametrize("ids", [None, "singleton-is-not-a-sequence-of-ids", 123])
+@pytest.mark.parametrize("ids", ["", b"", {}, set(), iter(()), "singleton-is-not-a-sequence-of-ids", 123])
 def test_effective_invalid_id_sequence_is_local_validation(ids: object) -> None:
     recorder = Recorder()
-    api = client(recorder).permissions.effective
-    with pytest.raises(dl.DataLensValidationError) as error:
-        api.get_entries(entry_ids=cast(list[str], ids))
+    api = client(recorder).permissions.caller
+    with pytest.raises(dl.DataLensValidationError, match="getPermissionsBulk") as error:
+        api.get_bulk(entry_ids=cast(list[str], ids))
     assert error.value.__cause__ is not None
     assert recorder.requests == []
 

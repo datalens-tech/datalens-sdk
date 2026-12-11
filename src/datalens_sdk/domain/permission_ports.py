@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -10,8 +10,6 @@ if TYPE_CHECKING:
         DataLensOperation,
         DirectorySubject,
         DirectorySubjectType,
-        EffectivePermissionError,
-        EntryEffectivePermissionResult,
         EntryPermissions,
         EntryPermissionsCopyResult,
         EntryPermissionsDiff,
@@ -33,7 +31,6 @@ class PermissionsOperations(Protocol):
         entry_id: str,
         diff: EntryPermissionsDiff,
         nested: bool = False,
-        page: int | None = None,
         page_size: int | None = None,
     ) -> EntryPermissionsModificationResult: ...
 
@@ -67,10 +64,6 @@ class AccessPermissionsOperations(Protocol):
 
     def modify_collection(self, *, collection_id: str, deltas: Sequence[RoleBindingDelta]) -> DataLensOperation: ...
 
-    def get_entries(
-        self, *, entry_ids: Sequence[str]
-    ) -> Mapping[str, EntryEffectivePermissionResult | EffectivePermissionError]: ...
-
     def get_bulk(
         self,
         *,
@@ -79,7 +72,7 @@ class AccessPermissionsOperations(Protocol):
         collection_ids: Sequence[str] | None = None,
     ) -> BulkPermissionsResult: ...
 
-    def get_root_collection(self) -> RootCollectionPermissions: ...
+    def get_root(self) -> RootCollectionPermissions: ...
 
     def list_subjects(
         self,

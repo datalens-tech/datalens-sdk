@@ -46,10 +46,8 @@ metadata. Its raw text can contain sensitive data.
 
 During `page`, an HTTP error, timeout, or malformed response can follow a
 persisted ACL change. During `continuation`, the current receipt is
-acknowledged and the next page was never dispatched. When you supply `page`
-for a single request, retain any earlier receipts outside the SDK and treat
-the failed page's outcome as uncertain. Reconcile affected entry ACLs with
-scoped authorized reads before sending another write. See the
+acknowledged and the next page was never dispatched. Reconcile affected entry
+ACLs with scoped authorized reads before sending another write. See the
 [permission write workflow](permissions.md#reconcile-a-stopped-recursive-write).
 
 ## A local verifier failed after a successful write

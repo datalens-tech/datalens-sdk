@@ -10,7 +10,7 @@ resource's access model before choosing an API:
 | Collection roles | `collection.list/modify` |
 | Roles on a shared original | Read-only through `shared_entry.list` on the original entry ID |
 | Shared-object bindings and delegation | Inspect the source–target binding with [`client.shared_entries`](shared-entries.md) |
-| Authenticated caller's effective actions | `effective.get_entries/get_bulk/get_root_collection` |
+| Authenticated caller's effective actions | `caller.get_bulk/get_root` |
 | Installation identity directory | `list_subjects` |
 
 Check availability and behavior for the selected installation. Use verified
@@ -156,22 +156,22 @@ same diff on the folder and its existing descendants, at every depth.
 Related objects outside that folder require their own authorized grants. For
 Yandex Cloud, compare [folder-only and recursive grants](https://yandex.cloud/ru/docs/datalens/operations/permission/grant#grant-folder).
 
-### Continue a recursive write
+### Run a recursive write
 
-For an authorized whole-tree grant, use `nested=True` and omit `page` and
-`page_size` to use the server's default size. The SDK follows strictly advancing
-ASCII decimal tokens and returns its final receipt when the response omits the
-token (`next_page_token is None`).
+For an authorized whole-tree grant, use `nested=True`. Omit `page_size` to
+use the server's default size. The SDK follows strictly advancing ASCII decimal
+`nextPageToken` values and completes when the response omits the token.
 An empty or unusable token stops traversal with the receipts gathered so far.
-This example reuses the `change` defined above.
+On completion, the returned receipt has `.result == "ok"`. This example
+reuses the `change` defined above.
 
 ```python
 receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True)
 ```
 
 If the installation supports a custom size and the operation calls for it,
-pass a verified positive integer as `page_size`. When the call omits `page`,
-the SDK follows every page at that size.
+pass a verified positive integer as `page_size`. The SDK sends that size on
+every request in the traversal.
 
 ```python
 receipt = client.permissions.entry_acl.modify(
@@ -179,28 +179,10 @@ receipt = client.permissions.entry_acl.modify(
 )
 ```
 
-For an explicitly authorized **one-page** change, pass `page`. The following
-call selects the first page at the server's default size. To choose a custom
-size for that single page, also pass `page_size`.
-
-```python
-receipt = client.permissions.entry_acl.modify(entry_id=folder_id, diff=change, nested=True, page=0)
-```
-
-`page` accepts a non-negative integer.
-The receipt preserves `next_page_token`. `continuation_required` is true
-whenever the token is present, including an empty string. A one-page receipt
-acknowledges that page only. For an authorized manual traversal, start at
-`page=0` and check each receipt. For a strictly advancing ASCII decimal token,
-send `page=int(next_page_token)` with the same folder, diff, and page-size
-setting. An omitted token completes that traversal. An unusable token calls for
-reconciliation. Workbook and collection role lists use a separate string-token
-flow.
-
 ### Reconcile a stopped recursive write
 
 `RecursivePermissionsError` reports the folder `entry_id`, stopped `page`
-(`None` for the initial automatic request), `phase`, earlier
+(`None` for the initial request), `phase`, the
 `acknowledged` receipts, and the original `error`. Use the wrapper's typed
 `request_id` when available. Report the cause type and any safe SDK
 diagnostics. An application-defined exception can contain arbitrary text.
@@ -209,8 +191,6 @@ diagnostics. An application-defined exception can contain arbitrary text.
   error, timeout, or malformed receipt can follow a persisted change.
 - In phase `continuation`, the current page returned a receipt. It is included
   in `acknowledged`. The next page was never dispatched.
-- In manual mode, keep the earlier receipts yourself. The current request
-  raises its ordinary error or returns a receipt whose token you must check.
 
 Report what each receipt acknowledges. Use scoped, authorized ACL reads to
 identify affected entries and reconcile outstanding changes. Reuse an existing
@@ -235,7 +215,7 @@ only the target folder entry, in the same installation and organization.
 With explicit authorization for the entire target folder tree, pass `nested=True`.
 The SDK computes one diff from the two snapshots and sends it once per page
 to the target folder and its descendants using the same
-[pagination](#continue-a-recursive-write) as `modify()`.
+[pagination](#run-a-recursive-write) as `modify()`.
 Descendant-only grants are outside the comparison. A descendant that
 lacks the old grant needed for a level change can cause a partial write.
 `copy()` returns an `EntryPermissionsCopyResult`. Its `.modification`
@@ -396,17 +376,27 @@ leaves access unverified.
 
 ## Effective actions, dependencies, and write outcomes
 
-`effective.get_entries(entry_ids=...)`, `get_bulk(entry_ids=...,
-workbook_ids=..., collection_ids=...)`, and `get_root_collection()` report
-actions for the **authenticated caller**. See the
-[Cloud effective permissions RPC](https://yandex.cloud/ru/docs/datalens/api-ref/Permissions/rpcgetPermissionsBulk-post).
-Bulk results keep
-separate `entries`, `workbooks`, and `collections` maps even for equal
-IDs. Distinguish an `EffectivePermissionError` such as explicit
-`NOT_FOUND`, an omitted ID, a present projection without `permissions`
-(or an entry projection without `full_permissions`), and an actual `False` flag.
-A bulk entry's `full_permissions` retains the returned shape. Inspect
-`FullEntryEffectivePermissions` for shared-entry actions such as `view` and
+Both methods check the **identity authenticated by this client**, such as a
+user or service account. `caller.get_bulk(entry_ids=..., workbook_ids=..., collection_ids=...)`
+selects resources by ID and returns action flags for that identity.
+`caller.get_root()` checks whether that same identity can create
+collections and workbooks at the root.
+[Cloud effective permissions RPC](https://yandex.cloud/ru/docs/datalens/api-ref/Permissions/rpcgetPermissionsBulk-post)
+
+For example, after granting a colleague a workbook role, `get_bulk()` still
+checks the account configured in the client. Use `workbook.list()` to verify
+the colleague's role assignment, `collection.list()` for collection roles,
+or `entry_acl.get()` for assignments on folder-model entries.
+
+Bulk results keep separate `entries`, `workbooks`, and `collections` maps
+even for equal IDs. An omitted ID is absent from its map. An explicit
+`NOT_FOUND` appears as an `EffectivePermissionError` for that ID. A returned
+entry can have optional basic `permissions` flags (`execute`, `read`, `edit`,
+`admin`) and optional `full_permissions`. Workbook and collection projections
+also have optional `permissions`. A missing projection and a present
+`False` flag convey different information. Entry `full_permissions` retains
+the returned shape. Inspect `FullEntryEffectivePermissions` for
+shared-entry actions such as `view` and
 `SharedObjectEffectivePermissions` for shared-object actions such as `get` and
 `use`. The entry, workbook, and collection effective projections that expose
 copy use `copy_`, with the wire field `copy`. For example, when the caller
@@ -420,7 +410,7 @@ from datalens_sdk import (
     WorkbookEffectivePermissionResult,
 )
 
-bulk = client.permissions.effective.get_bulk(
+bulk = client.permissions.caller.get_bulk(
     entry_ids=(entry_id,), workbook_ids=(workbook_id,), collection_ids=(collection_id,)
 )
 entry_result = bulk.entries.get(entry_id)
@@ -436,10 +426,14 @@ if isinstance(collection_result, CollectionEffectivePermissionResult) and collec
     collection_copy = collection_result.permissions.copy_
 ```
 
-The SDK does not derive effective actions from ACLs or bindings. Each supplied
-bulk ID list must have 1–1000 IDs; `None` omits it. Omitting all three sends
-`{}` but promises no useful result. `get_entries` accepts an empty list and
-returns `{}` locally. It has no such bulk limit.
+The SDK omits empty sequences and `None` from the bulk request. With no IDs
+across the three inputs, it returns three empty mappings without sending a
+request. Larger inputs are split into batches of up to 1000 IDs per resource
+kind. The SDK returns the combined maps after all batches succeed. If any
+batch fails, the call raises that error. Results from multiple requests may
+reflect different points in time.
+
+The SDK does not derive effective actions from ACLs or bindings.
 For a collection, `browse` reports whether the caller can traverse it as a
 transit node; `view` separately reports whether the collection itself can be
 viewed. Preserve the distinction when deciding whether to navigate to a
@@ -469,10 +463,12 @@ malformed response, or 500 leaves the read incomplete.
 Invalid arguments raise `DataLensValidationError` before HTTP. DTO validation
 failures in `entry_acl.get()` and `.modify()` raise `InvalidResponseError`.
 DTO validation failures in `entry_acl.suggest_subjects()` and other permission
-operations raise `DTOValidationError`. When `effective.get_entries()` requests
-one or more IDs, an empty body, JSON `null`, or any other non-object body
-raises `InvalidResponseError`. A literal `{}` is a valid result. These
-errors use synthetic 502 status. With SDK transport,
+operations raise `DTOValidationError`. For `caller.get_bulk()`, invalid
+JSON or a non-object JSON body other than `null` raises
+`InvalidResponseError`. A missing body, JSON `null`, or `{}` raises
+`DTOValidationError` because the response lacks the required `entries`,
+`workbooks`, and `collections` maps. Response validation errors use
+synthetic 502 status. With SDK transport,
 `context.response_status_code` preserves the original HTTP status. The
 context includes the request URL and any supplied request ID. With an
 injected client, report only metadata available to the SDK. See

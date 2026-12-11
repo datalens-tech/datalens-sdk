@@ -9,13 +9,12 @@ import httpx
 from pydantic import BaseModel
 import pytest
 
-from datalens_sdk import DataLensClientEnterprise, DataLensClientYC, codegen
+from datalens_sdk import DataLensClientEnterprise, DataLensClientYC, WorkbookPermissions, codegen
 from datalens_sdk._generated import dto
 from datalens_sdk.domain.shared_entries import (
     SharedEntryBindingEntry,
     SharedEntryBindingEntryPermissions,
     SharedEntryBindingWorkbook,
-    SharedEntryBindingWorkbookPermissions,
 )
 from datalens_sdk.errors import DTOValidationError
 
@@ -169,7 +168,7 @@ def test_shared_binding_listing_exposes_typed_permissions(installation: str) -> 
     assert items[0].permissions.copy_ is True
     assert items[0].permissions.create_entry_binding is True
     assert isinstance(items[1], SharedEntryBindingWorkbook)
-    assert isinstance(items[1].permissions, SharedEntryBindingWorkbookPermissions)
+    assert isinstance(items[1].permissions, WorkbookPermissions)
     assert items[1].permissions.copy_ is False
     assert items[1].permissions.publish is True
 
@@ -178,7 +177,7 @@ def test_shared_binding_listing_exposes_typed_permissions(installation: str) -> 
     ("domain_type", "dto_type"),
     [
         (SharedEntryBindingEntryPermissions, dto.SharedEntryBindingEntryPermissionsReadDTO),
-        (SharedEntryBindingWorkbookPermissions, dto.WorkbookPermissionsReadDTO),
+        (WorkbookPermissions, dto.WorkbookPermissionsReadDTO),
     ],
 )
 def test_shared_binding_permission_types_match_generated_contract(domain_type: type, dto_type: type[BaseModel]) -> None:

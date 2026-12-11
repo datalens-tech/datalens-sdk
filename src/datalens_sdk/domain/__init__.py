@@ -161,7 +161,6 @@ from datalens_sdk.domain.permissions import (
     DirectorySubject,
     DirectorySubjectType,
     EffectivePermissionError,
-    EntryEffectivePermissionResult,
     EntryEffectivePermissions,
     EntryPermissionExtras,
     EntryPermissionGrant,
@@ -187,7 +186,7 @@ from datalens_sdk.domain.permissions import (
     SharedObjectEffectivePermissions,
     SubjectRoleAssignments,
     WorkbookEffectivePermissionResult,
-    WorkbookEffectivePermissions,
+    WorkbookPermissions,
 )
 from datalens_sdk.domain.ql_chart import QLChart, QLChartUpdate, QLColumn, QLParam
 from datalens_sdk.domain.raw_dashboard import RawDashboardCreate, RawDashboardReplace
@@ -359,7 +358,6 @@ __all__ = [
     "EffectivePermissionError",
     "EntityScreenshot",
     "EntryBranch",
-    "EntryEffectivePermissionResult",
     "EntryEffectivePermissions",
     "EntryLocation",
     "EntryOrderField",
@@ -548,7 +546,7 @@ __all__ = [
     "Workbook",
     "WorkbookCreate",
     "WorkbookEffectivePermissionResult",
-    "WorkbookEffectivePermissions",
+    "WorkbookPermissions",
     "WorkbookStatus",
     "WorkbookSummary",
     "WorkbookUpdate",

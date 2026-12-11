@@ -154,6 +154,19 @@ def test_permissions_generated_requests_preserve_wire_diff(permissions_dto_modul
     ) == {"entryId": "entry-1"}
 
 
+def test_permissions_codegen_retains_dedicated_entry_wire_dtos(permissions_dto_module: ModuleType) -> None:
+    payload = {"entryIds": ["entry-1", "missing"]}
+    parsed_request = permissions_dto_module.GetEntriesPermissionsArgsDTO.model_validate(payload)
+    assert parsed_request.model_dump(mode="json", by_alias=True, exclude_unset=True) == payload
+
+    response = {
+        "entry-1": {"permissions": {"execute": True, "read": True, "edit": False, "admin": False}},
+        "missing": {"error": "NOT_FOUND"},
+    }
+    parsed_response = permissions_dto_module.GetEntriesPermissionsResultReadDTO.model_validate(response)
+    assert parsed_response.model_dump(mode="json", by_alias=True, exclude_unset=True) == response
+
+
 @pytest.mark.parametrize(
     "payload",
     [

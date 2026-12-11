@@ -388,21 +388,25 @@ installation's overlay if applicable.
    write can reach sibling dashboards and charts. If the available grant
    exceeds the authorized scope, explain its scope and stop before writing.
    Apply the same rule to collection ancestors, recursive folders, and linked
-   dependencies. For an authorized whole-tree write, use `nested=True` and
-   omit `page` and `page_size` to use the server default. Supply `page` for a
-   single page. Follow the
-   [continuation contract](references/permissions.md#continue-a-recursive-write).
+   dependencies. For an authorized whole-tree write, use `nested=True`. The
+   SDK traverses all pages, using the server's default size if `page_size` is
+   omitted. See [recursive writes](references/permissions.md#run-a-recursive-write).
 3. Verify the installation's write IDs, subject types, and roles. Preserve
    opaque values and distinguish ACL IDs from role-binding identities.
 4. Match the user's authorization for mutations and
    [result handling](#hard-rules). A prepare-only request produces a draft with
    zero SDK calls. Copy requires two authorized ACL snapshot reads. Run
    verification only when the user has authorized the readback and its result
-   handling. In-code verification permits the minimal readback in code.
+   handling. In-code verification permits the minimal readback in code. Use
+   `caller.get_bulk()` for actions on specific resources and
+   `caller.get_root()` for creation rights at the root. Both check the
+   identity authenticated by the SDK client. To inspect who has been granted
+   access, read the resource's ACL or list its role assignments.
 5. Attempt each authorized write once. Report the outcome the user requested.
    When reporting ACL receipts, copy diff status, or role operation `done`,
-   distinguish them from observed assignments and effective actions. In a
-   write-only workflow, report the acknowledgement and leave access unverified.
+   distinguish them from observed assignments and the caller's effective
+   actions. In a write-only workflow, report the acknowledgement and leave
+   access unverified.
    For a stopped recursive write or an uncertain response, preserve progress and
    reconcile using scoped authorized reads before any new mutation.
 

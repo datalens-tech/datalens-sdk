@@ -6,28 +6,28 @@
 
 - Add `client.shared_entries` for shared object bindings on Yandex Cloud and
   Enterprise. Binding lists return typed permissions for entries and workbooks
-  when requested.
+  when requested. Binding lists and effective workbook checks use the same
+  `WorkbookPermissions` model.
 - Add typed `client.permissions` APIs for entry ACL reads, changes and copy;
   workbook and collection role reads and changes; shared-entry role reads;
   effective access checks; and identity lookup. Results preserve pagination,
   inherited bindings, operation receipts and API errors. Effective permission
   results expose `copy_` and distinguish collection `browse` from `view`.
-  Effective entry checks return `{}` locally for an empty ID list and raise
-  `InvalidResponseError` for a missing, null, or non-object response when IDs
-  were requested. Response validation retains available HTTP status and request
-  ID and omits response values from diagnostics. The namespace is available
-  when the installation declares the permissions capability.
+  `caller.get_bulk()` checks entries, workbooks, and collections in batches
+  of up to 1000 IDs per resource kind. With no IDs it returns three empty
+  mappings without an HTTP request. Response validation retains available
+  HTTP status and request ID and omits response values from diagnostics.
+  The namespace is available when the installation declares the permissions
+  capability.
 - Validate permission arguments before HTTP. Both ACL copy modes apply a
   best-effort snapshot diff. A copy result with `modification=None` means the
   computed diff was empty. Exact equality and grant-pair preservation require
   readback because service normalization and concurrent edits can affect stored ACLs.
-- Recursive ACL modification and copy send the same diff once per page and
-  follow advancing decimal tokens until the response omits the token. The SDK
-  uses the server's default page size unless `modify()` sets `page_size`.
-  An explicit `page` selects a single `modify()` request. To write only the
-  first page with a custom size, pass `page=0` along with `page_size`.
-  `RecursivePermissionsError` reports the failure phase, acknowledged receipts,
-  original exception and available request ID.
+- With `nested=True`, ACL writes traverse the entire folder tree. The final
+  receipt is available after traversal completes. The SDK uses the server's
+  default page size unless `modify()` sets `page_size`. If traversal stops,
+  `RecursivePermissionsError` reports the stopped page, failure phase,
+  acknowledged receipts, original exception and available request ID.
 
 ### Fixed
 

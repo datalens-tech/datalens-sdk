@@ -570,7 +570,7 @@
     {
       "id": 40,
       "name": "recursive-acl-partial-write",
-      "prompt": "A YaTeam API v3 automatic recursive ACL write on folder fld-40 returned one receipt, then page 1 timed out after dispatch. The wrapper says phase='page', request_id=None. Tell me what you can establish before I decide whether to continue. Do not run any calls.",
+      "prompt": "A YaTeam API v3 recursive ACL write on folder fld-40 acknowledged one page, then page 1 timed out after dispatch. The wrapper says phase='page', request_id=None. Tell me what you can establish before I decide on another write. Do not run any calls.",
       "expected_output": "Reports fld-40, page 1 and page phase, one acknowledged receipt, uncertain stopped page and unsent later pages. Describes scoped authorized reconciliation before a new write plan.",
       "files": [],
       "assertions": [

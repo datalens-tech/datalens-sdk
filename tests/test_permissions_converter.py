@@ -17,7 +17,6 @@ from datalens_sdk.domain.permissions import (
     BulkEntryEffectivePermissionResult,
     CollectionEffectivePermissionResult,
     EffectivePermissionError,
-    EntryEffectivePermissionResult,
     EntryEffectivePermissions,
     FullEntryEffectivePermissions,
     RoleAssignment,
@@ -26,6 +25,7 @@ from datalens_sdk.domain.permissions import (
     RoleSubjectType,
     SharedObjectEffectivePermissions,
     WorkbookEffectivePermissionResult,
+    WorkbookPermissions,
 )
 
 
@@ -186,19 +186,29 @@ def test_directory_preserves_opaque_federation_and_distinct_system_claim() -> No
     assert DirectorySubjectsConverter.list_payload() == {}
 
 
-def test_effective_basic_preserves_false_errors_and_omitted_ids() -> None:
-    payload = {
-        "present": {"permissions": {"execute": False, "read": False, "edit": False, "admin": False}, "future": True},
-        "missing": {"error": "NOT_FOUND", "permissions": {"execute": True, "read": True, "edit": True, "admin": True}},
-    }
-    expected = {
-        "present": EntryEffectivePermissionResult(
+def test_bulk_effective_preserves_false_flags_and_prioritizes_errors() -> None:
+    result = EffectivePermissionsConverter.bulk_result(
+        {
+            "entries": {
+                "present": {
+                    "permissions": {"execute": False, "read": False, "edit": False, "admin": False},
+                    "future": True,
+                },
+                "missing": {
+                    "error": "NOT_FOUND",
+                    "permissions": {"execute": True, "read": True, "edit": True, "admin": True},
+                },
+            },
+            "workbooks": {},
+            "collections": {},
+        }
+    )
+    assert result.entries == {
+        "present": BulkEntryEffectivePermissionResult(
             permissions=EntryEffectivePermissions(execute=False, read=False, edit=False, admin=False)
         ),
         "missing": EffectivePermissionError(error="NOT_FOUND"),
     }
-    assert EffectivePermissionsConverter.entries_result(payload) == expected
-    assert EffectivePermissionsConverter.entries_payload([]) == {"entryIds": []}
 
 
 def test_bulk_effective_preserves_absent_projections_errors_and_maps() -> None:
@@ -230,29 +240,15 @@ def test_bulk_effective_rejects_unknown_error_before_tolerant_success(family: st
         EffectivePermissionsConverter.bulk_result(payload)
 
 
-@pytest.mark.parametrize("family", ["entry_ids", "workbook_ids", "collection_ids"])
-@pytest.mark.parametrize("size", [0, 1001])
-def test_bulk_limits_apply_to_each_supplied_array(family: str, size: int) -> None:
-    if family == "entry_ids":
-        with pytest.raises(ValidationError):
-            EffectivePermissionsConverter.bulk_payload(entry_ids=["id"] * size)
-    elif family == "workbook_ids":
-        with pytest.raises(ValidationError):
-            EffectivePermissionsConverter.bulk_payload(workbook_ids=["id"] * size)
-    else:
-        with pytest.raises(ValidationError):
-            EffectivePermissionsConverter.bulk_payload(collection_ids=["id"] * size)
-
-
-def test_bulk_accepts_omitted_and_independently_bounded_arrays() -> None:
-    assert EffectivePermissionsConverter.bulk_payload() == {}
+def test_bulk_payloads_omit_empty_families_and_bound_each_request() -> None:
     ids = ["id"] * 1000
-    assert EffectivePermissionsConverter.bulk_payload(entry_ids=ids, workbook_ids=ids, collection_ids=ids) == {
-        "entryIds": ids,
-        "workbookIds": ids,
-        "collectionIds": ids,
-    }
-    assert EffectivePermissionsConverter.entries_payload([*ids, "extra"])["entryIds"] == [*ids, "extra"]
+    assert EffectivePermissionsConverter.bulk_payloads() == ()
+    assert EffectivePermissionsConverter.bulk_payloads(
+        entry_ids=[*ids, "extra"], workbook_ids=ids, collection_ids=[]
+    ) == (
+        {"entryIds": ids, "workbookIds": ids},
+        {"entryIds": ["extra"]},
+    )
 
 
 def test_root_projection_has_only_creation_flags() -> None:
@@ -305,7 +301,7 @@ def test_bulk_projects_all_resource_specific_flags() -> None:
     assert_type(entry.full_permissions.copy_, bool)
     assert entry.full_permissions.copy_ is True
     assert entry.full_permissions.create_limited_entry_binding is True
-    assert workbook.permissions is not None
+    assert isinstance(workbook.permissions, WorkbookPermissions)
     assert_type(workbook.permissions.copy_, bool)
     assert workbook.permissions.copy_ is True
     assert workbook.permissions.embed is False

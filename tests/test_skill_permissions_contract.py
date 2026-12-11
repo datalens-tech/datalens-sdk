@@ -83,13 +83,13 @@ def _acl(granted: str | None = None, pending: str | None = None) -> httpx.Respon
     return httpx.Response(200, json={"editable": True, "permissions": grants, "pendingPermissions": pending_grants})
 
 
-def test_permissions_workflow_routes_to_reference_and_continuation_contract() -> None:
+def test_permissions_workflow_routes_to_reference_and_recursive_writes() -> None:
     skill = (SKILL_ROOT / "SKILL.md").read_text()
     _, workflow = skill.split("### Permissions\n", 1)
     workflow = workflow.split("\n## ", 1)[0]
     assert "[permissions reference](references/permissions.md)" in workflow
-    assert "[continuation contract](references/permissions.md#continue-a-recursive-write)" in workflow
-    assert "### Continue a recursive write" in REFERENCE.read_text()
+    assert "[recursive writes](references/permissions.md#run-a-recursive-write)" in workflow
+    assert "### Run a recursive write" in REFERENCE.read_text()
 
 
 @pytest.mark.parametrize("lookup", ["unauthorized", "denied", "no_match", "match"])
@@ -188,7 +188,7 @@ def test_verified_recursive_example_follows_decimal_continuation() -> None:
         folder_id="folder-id",
         change=_view_change(),
     ) as values:
-        _run_example("### Continue a recursive write", values)
+        _run_example("### Run a recursive write", values)
 
     assert values["receipt"] == dl.EntryPermissionsModificationResult(result="ok")
 
@@ -202,10 +202,10 @@ def test_recursive_example_stops_on_empty_token_with_receipt() -> None:
         ) as values,
         pytest.raises(dl.RecursivePermissionsError) as stopped,
     ):
-        _run_example("### Continue a recursive write", values)
+        _run_example("### Run a recursive write", values)
 
     assert stopped.value.phase == "continuation"
-    assert stopped.value.acknowledged == (dl.EntryPermissionsModificationResult(result="ok", next_page_token=""),)
+    assert stopped.value.acknowledged == (dl.EntryPermissionsModificationResult(result="ok"),)
 
 
 def test_custom_size_recursive_example_preserves_the_size_on_continuation() -> None:
@@ -217,20 +217,9 @@ def test_custom_size_recursive_example_preserves_the_size_on_continuation() -> N
         change=_view_change(),
         verified_page_size=40,
     ) as values:
-        _run_example("### Continue a recursive write", values, index=1)
+        _run_example("### Run a recursive write", values, index=1)
 
     assert values["receipt"] == dl.EntryPermissionsModificationResult(result="ok")
-
-
-def test_explicit_recursive_page_example_dispatches_one_request() -> None:
-    with _client(
-        ("modifyPermissions", FOLDER_CHANGE | {"page": 0}, _write_receipt(nextPageToken="1")),
-        folder_id="folder-id",
-        change=_view_change(),
-    ) as values:
-        _run_example("### Continue a recursive write", values, index=2)
-
-    assert values["receipt"] == dl.EntryPermissionsModificationResult(result="ok", next_page_token="1")
 
 
 @pytest.mark.parametrize("matching_grants", [False, True])

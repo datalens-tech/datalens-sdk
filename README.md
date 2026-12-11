@@ -119,16 +119,18 @@ The client groups operations by intent:
 - `EntryLocation` identifies a destination path, workbook, or collection.
 - `client.permissions.entry_acl` reads, modifies and copies folder-model ACLs.
   `entry_acl.modify(..., nested=True)` applies the same change to a folder and
-  its descendants. With `page` omitted, the SDK follows advancing decimal tokens
-  and returns the final receipt when the response omits the token. It uses the
-  server's default size unless `page_size` is set. An explicit `page` selects
-  one request.
+  its descendants. The SDK traverses all pages automatically and returns the
+  final receipt. Omit `page_size` to use the server's default size.
   `entry_acl.copy(..., nested=True)` applies the diff computed for the target
   folder to that folder and its descendants using the same pagination contract.
   Use `permissions.workbook` and `.collection` to list roles and apply explicit
-  deltas. `.shared_entry` lists original-object roles,
-  `.effective` checks server-reported actions, and `.list_subjects()` searches
-  the identity directory. The [permissions guide](skills/datalens-sdk/references/permissions.md)
+  deltas. `.shared_entry` lists original-object roles, and `.list_subjects()`
+  searches the identity directory. Both `.caller` methods check the
+  identity authenticated by the client, such as a user or service account.
+  `.caller.get_bulk()` reports action flags for the specified entries,
+  workbooks, and collections. `.caller.get_root()` reports creation rights
+  at the root.
+  The [permissions guide](skills/datalens-sdk/references/permissions.md)
   covers target selection, verified identity inputs, pagination and operation receipts.
 
 For example, create a workbook and use the returned object directly as a destination:

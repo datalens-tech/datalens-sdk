@@ -40,7 +40,7 @@ def _validation_reason(error: ValidationError) -> str:
     return f"schema validation failed ({error.error_count()} issues{suffix})"
 
 
-def build_permission_payload(operation: str, build: Callable[[], dict[str, object]]) -> dict[str, object]:
+def build_permission_payload(operation: str, build: Callable[[], _T]) -> _T:
     try:
         return build()
     except ValidationError as exc:

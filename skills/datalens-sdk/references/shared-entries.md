@@ -9,7 +9,7 @@ Connections and datasets created in a collection are shared entries. Use their e
 | Which dataset or workbook uses a shared source and whether the binding delegates access | `client.shared_entries.list()` or `.get_delegation()` |
 | Direct and inherited role assignments on the original shared object | `client.permissions.shared_entry.list(entry_id=original_id, include_inherited=True)` |
 | Role assignments on the consuming workbook | `client.permissions.workbook.list(workbook_id=workbook_id, include_inherited=True)` |
-| Actions the authenticated caller can take | [`client.permissions.effective`](permissions.md#effective-actions-dependencies-and-write-outcomes) |
+| Actions the authenticated caller can take | [`client.permissions.caller.get_bulk()`](permissions.md#effective-actions-dependencies-and-write-outcomes) |
 
 A binding identifies the source–target relationship. With delegation enabled,
 the original object's access check is skipped for use through that binding in
@@ -88,7 +88,8 @@ client.shared_entries.unbind(source_id=connection_id, target_id=workbook_id)
 Pass `include_permissions_info=True` to `list` to request the action flags
 returned for each entry or workbook in the listing. An entry has
 `SharedEntryBindingEntryPermissions`, and a workbook has
-`SharedEntryBindingWorkbookPermissions`. Both expose Boolean attributes such
+`WorkbookPermissions`, the same type returned for workbook actions by
+`permissions.caller.get_bulk()`. Both expose Boolean attributes such
 as `copy_` (JSON `copy`) and `view`. Entries also expose
 `create_entry_binding`, and workbooks expose `publish`. `permissions` is
 `None` when the API omits it. Use the role namespaces above to list assignees and

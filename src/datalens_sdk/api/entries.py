@@ -240,18 +240,17 @@ class EntriesService:
         entry_id: str,
         diff: EntryPermissionsDiff,
         nested: bool = False,
-        page: int | None = None,
         page_size: int | None = None,
     ) -> EntryPermissionsModificationResult:
         payload = build_permission_payload(
             "modifyPermissions",
             lambda: EntryAclConverter.modify_payload(
-                entry_id, diff, nested=nested, page=page, page_size=page_size, dto_module=self._dto_module
+                entry_id, diff, nested=nested, page_size=page_size, dto_module=self._dto_module
             ),
         )
-        if nested and page is None:
+        if nested:
             return self._modify_permissions_recursive(entry_id=entry_id, payload=payload)
-        receipt, _ = self._modify_permissions_page(payload)
+        receipt, _, _ = self._modify_permissions_page(payload)
         return receipt
 
     def copy_permissions(
@@ -286,11 +285,10 @@ class EntriesService:
         while True:
             phase: RecursivePermissionsFailurePhase = "page"
             try:
-                receipt, response = self._modify_permissions_page(
+                receipt, token, response = self._modify_permissions_page(
                     payload if page is None else {**payload, "page": page}
                 )
                 acknowledged.append(receipt)
-                token = receipt.next_page_token
                 if token is None:
                     return receipt
                 phase = "continuation"
@@ -306,15 +304,15 @@ class EntriesService:
 
     def _modify_permissions_page(
         self, payload: dict[str, object]
-    ) -> tuple[EntryPermissionsModificationResult, JSONResponse]:
+    ) -> tuple[EntryPermissionsModificationResult, str | None, JSONResponse]:
         response = self._api.modify_permissions(payload)
-        receipt = parse_permission_response(
+        receipt, token = parse_permission_response(
             "modifyPermissions",
             response,
             lambda raw: EntryAclConverter.modify_result(raw, dto_module=self._dto_module),
             invalid_response=True,
         )
-        return receipt, response
+        return receipt, token, response
 
     def suggest_permission_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]:
         payload = build_permission_payload(

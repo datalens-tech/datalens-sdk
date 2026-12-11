@@ -17,7 +17,6 @@ from datalens_sdk.domain.permissions import (
     DirectorySubject,
     DirectorySubjectType,
     EffectivePermissionError,
-    EntryEffectivePermissionResult,
     EntryEffectivePermissions,
     FullEntryEffectivePermissions,
     OperationTimestamp,
@@ -28,11 +27,12 @@ from datalens_sdk.domain.permissions import (
     SharedObjectEffectivePermissions,
     SubjectRoleAssignments,
     WorkbookEffectivePermissionResult,
-    WorkbookEffectivePermissions,
+    WorkbookPermissions,
 )
 from datalens_sdk.serialization.json_types import JsonValue
 
 _ResultT_co = TypeVar("_ResultT_co", covariant=True)
+_BULK_ID_LIMIT = 1000
 
 
 class PermissionsWriteDTOProtocol(Protocol):
@@ -51,11 +51,6 @@ class PermissionsArgsDTOClass(Protocol):
 
 class ReadDTOClass(Protocol[_ResultT_co]):
     def model_validate(self, obj: object) -> _ResultT_co: ...
-
-
-class RootReadDTO(Protocol[_ResultT_co]):
-    @property
-    def root(self) -> _ResultT_co: ...
 
 
 class BindingClaimsReadDTO(Protocol):
@@ -187,10 +182,6 @@ class EffectiveErrorReadDTO(Protocol):
     error: Literal["NOT_FOUND"]
 
 
-class EntryEffectiveResultReadDTO(Protocol):
-    permissions: EntryEffectiveReadDTO
-
-
 class BulkEntryEffectiveResultReadDTO(Protocol):
     permissions: EntryEffectiveReadDTO | None
     full_permissions: FullEntryEffectiveReadDTO | SharedObjectEffectiveReadDTO | None
@@ -220,10 +211,6 @@ class PermissionsDtoModule(Protocol):
     DatalensOperationReadDTO: ReadDTOClass[OperationReadDTO]
     AccessExtBatchListMembersArgsDTO: PermissionsArgsDTOClass
     AccessExtBatchListMembersResultReadDTO: ReadDTOClass[DirectorySubjectsReadDTO]
-    GetEntriesPermissionsArgsDTO: PermissionsArgsDTOClass
-    GetEntriesPermissionsResultReadDTO: ReadDTOClass[
-        RootReadDTO[Mapping[str, EntryEffectiveResultReadDTO | EffectiveErrorReadDTO]]
-    ]
     GetPermissionsBulkArgsDTO: PermissionsArgsDTOClass
     GetPermissionsBulkResultReadDTO: ReadDTOClass[BulkPermissionsReadDTO]
     GetRootCollectionPermissionsResultReadDTO: ReadDTOClass[RootCollectionReadDTO]
@@ -482,8 +469,8 @@ def _full_entry_effective(
     )
 
 
-def _workbook_effective(dto: WorkbookEffectiveReadDTO) -> WorkbookEffectivePermissions:
-    return WorkbookEffectivePermissions(
+def _workbook_effective(dto: WorkbookEffectiveReadDTO) -> WorkbookPermissions:
+    return WorkbookPermissions(
         list_access_bindings=dto.list_access_bindings,
         update_access_bindings=dto.update_access_bindings,
         limited_view=dto.limited_view,
@@ -514,17 +501,6 @@ def _collection_effective(dto: CollectionEffectiveReadDTO) -> CollectionEffectiv
     )
 
 
-def _entries_result(
-    entries: Mapping[str, EntryEffectiveResultReadDTO | EffectiveErrorReadDTO],
-) -> dict[str, EntryEffectivePermissionResult | EffectivePermissionError]:
-    return {
-        key: EffectivePermissionError(error=dto.error)
-        if isinstance(dto, EffectiveErrorReadDTO)
-        else EntryEffectivePermissionResult(permissions=_entry_effective(dto.permissions))
-        for key, dto in entries.items()
-    }
-
-
 def _ids(values: Sequence[str]) -> list[str]:
     if isinstance(values, (str, bytes)) or not isinstance(values, Sequence):
         raise ValueError("Resource IDs must be a sequence of strings")
@@ -533,37 +509,30 @@ def _ids(values: Sequence[str]) -> list[str]:
 
 class EffectivePermissionsConverter:
     @staticmethod
-    def entries_payload(
-        entry_ids: Sequence[str],
-        *,
-        dto_module: PermissionsDtoModule | None = None,
-    ) -> dict[str, object]:
-        return _payload(_dto_module(dto_module).GetEntriesPermissionsArgsDTO, {"entryIds": _ids(entry_ids)})
-
-    @staticmethod
-    def bulk_payload(
+    def bulk_payloads(
         *,
         entry_ids: Sequence[str] | None = None,
         workbook_ids: Sequence[str] | None = None,
         collection_ids: Sequence[str] | None = None,
         dto_module: PermissionsDtoModule | None = None,
-    ) -> dict[str, object]:
-        return _payload(
-            _dto_module(dto_module).GetPermissionsBulkArgsDTO,
-            {
-                "entryIds": _ids(entry_ids) if entry_ids is not None else None,
-                "workbookIds": _ids(workbook_ids) if workbook_ids is not None else None,
-                "collectionIds": _ids(collection_ids) if collection_ids is not None else None,
-            },
+    ) -> tuple[dict[str, object], ...]:
+        groups = {
+            field: _ids(ids)
+            for field, ids in (
+                ("entryIds", entry_ids),
+                ("workbookIds", workbook_ids),
+                ("collectionIds", collection_ids),
+            )
+            if ids is not None
+        }
+        dto = _dto_module(dto_module).GetPermissionsBulkArgsDTO
+        return tuple(
+            _payload(
+                dto,
+                {field: ids[offset : offset + _BULK_ID_LIMIT] for field, ids in groups.items() if offset < len(ids)},
+            )
+            for offset in range(0, max(map(len, groups.values()), default=0), _BULK_ID_LIMIT)
         )
-
-    @staticmethod
-    def entries_result(
-        raw: object,
-        *,
-        dto_module: PermissionsDtoModule | None = None,
-    ) -> dict[str, EntryEffectivePermissionResult | EffectivePermissionError]:
-        return _entries_result(_dto_module(dto_module).GetEntriesPermissionsResultReadDTO.model_validate(raw).root)
 
     @staticmethod
     def bulk_result(raw: object, *, dto_module: PermissionsDtoModule | None = None) -> BulkPermissionsResult:

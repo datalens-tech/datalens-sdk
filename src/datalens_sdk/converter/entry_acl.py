@@ -251,7 +251,6 @@ class EntryAclConverter:
         diff: EntryPermissionsDiff,
         *,
         nested: bool = False,
-        page: int | None = None,
         page_size: int | None = None,
         dto_module: EntryAclDtoModule | None = None,
     ) -> dict[str, object]:
@@ -259,18 +258,14 @@ class EntryAclConverter:
             raise ValueError("diff must be an EntryPermissionsDiff")
         if not isinstance(nested, bool):
             raise ValueError("nested must be a boolean")
-        if not nested and (page is not None or page_size is not None):
-            raise ValueError("page and page_size require nested=True")
+        if not nested and page_size is not None:
+            raise ValueError("page_size requires nested=True")
         changes: dict[str, object] = {}
         for name, group in (("added", diff.added), ("removed", diff.removed), ("modified", diff.modified)):
             converted_group = _changes_payload(group)
             if converted_group:
                 changes[name] = converted_group
         payload: dict[str, object] = {"entryId": entry_id, "body": {"diff": changes}, "nested": nested}
-        if page is not None:
-            if isinstance(page, bool) or not isinstance(page, int) or page < 0:
-                raise ValueError("page must be a non-negative integer")
-            payload["page"] = page
         if page_size is not None:
             if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
                 raise ValueError("page_size must be a positive integer")
@@ -286,9 +281,9 @@ class EntryAclConverter:
         raw: object,
         *,
         dto_module: EntryAclDtoModule | None = None,
-    ) -> EntryPermissionsModificationResult:
+    ) -> tuple[EntryPermissionsModificationResult, str | None]:
         result = _dto_module(dto_module).ModifyPermissionsResultReadDTO.model_validate(raw)
-        return EntryPermissionsModificationResult(result=result.result, next_page_token=result.next_page_token)
+        return EntryPermissionsModificationResult(result=result.result), result.next_page_token
 
 
 class EntryAclSuggestionsConverter:

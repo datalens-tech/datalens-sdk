@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Literal
 
 from datalens_sdk.domain.navigation import Pager
@@ -10,8 +10,6 @@ from datalens_sdk.domain.permissions import (
     DataLensOperation,
     DirectorySubject,
     DirectorySubjectType,
-    EffectivePermissionError,
-    EntryEffectivePermissionResult,
     EntryPermissions,
     EntryPermissionsCopyResult,
     EntryPermissionsDiff,
@@ -36,21 +34,16 @@ class EntryAclPermissionsNamespace:
         entry_id: str,
         diff: EntryPermissionsDiff,
         nested: bool = False,
-        page: int | None = None,
         page_size: int | None = None,
     ) -> EntryPermissionsModificationResult:
         """Apply an ACL diff to one entry or a folder and its descendants.
 
-        With ``nested=True`` and ``page`` omitted, follow strictly advancing
-        ASCII decimal tokens and return the final receipt when the response
-        omits the token. Supplying ``page`` sends just one request. In either
-        mode, ``page_size`` sets the size for every request and defaults to
-        the server's page size. RecursivePermissionsError records the
-        acknowledged pages when automatic traversal fails.
+        With ``nested=True``, traverse all pages and return the final receipt.
+        ``page_size`` sets the size for every recursive request and defaults
+        to the server's page size. RecursivePermissionsError records the
+        acknowledged pages when traversal fails.
         """
-        return self._operations.modify_permissions(
-            entry_id=entry_id, diff=diff, nested=nested, page=page, page_size=page_size
-        )
+        return self._operations.modify_permissions(entry_id=entry_id, diff=diff, nested=nested, page_size=page_size)
 
     def suggest_subjects(self, *, search_text: str) -> tuple[EntryPermissionSubject, ...]:
         return self._operations.suggest_permission_subjects(search_text=search_text)
@@ -128,15 +121,11 @@ class SharedEntryPermissionsNamespace:
         )
 
 
-class EffectivePermissionsNamespace:
+class CallerPermissionsNamespace:
+    """Check effective permissions for the identity authenticated by this client."""
+
     def __init__(self, operations: AccessPermissionsOperations) -> None:
         self._operations = operations
-
-    def get_entries(
-        self, *, entry_ids: Sequence[str]
-    ) -> Mapping[str, EntryEffectivePermissionResult | EffectivePermissionError]:
-        """Look up effective permissions. An empty ID sequence returns an empty mapping locally."""
-        return self._operations.get_entries(entry_ids=entry_ids)
 
     def get_bulk(
         self,
@@ -145,10 +134,18 @@ class EffectivePermissionsNamespace:
         workbook_ids: Sequence[str] | None = None,
         collection_ids: Sequence[str] | None = None,
     ) -> BulkPermissionsResult:
+        """Read the caller's effective permissions for the supplied resource IDs.
+
+        Empty ID lists are skipped. The SDK splits larger inputs into
+        requests of at most 1,000 IDs per resource type and combines the
+        results. If a request fails, the method raises instead of returning
+        a partial result. Entry permission projections may be absent.
+        """
         return self._operations.get_bulk(entry_ids=entry_ids, workbook_ids=workbook_ids, collection_ids=collection_ids)
 
-    def get_root_collection(self) -> RootCollectionPermissions:
-        return self._operations.get_root_collection()
+    def get_root(self) -> RootCollectionPermissions:
+        """Check whether the authenticated identity can create collections and workbooks at the root."""
+        return self._operations.get_root()
 
 
 class PermissionsNamespace:
@@ -159,7 +156,7 @@ class PermissionsNamespace:
         self.workbook = WorkbookPermissionsNamespace(access_operations)
         self.collection = CollectionPermissionsNamespace(access_operations)
         self.shared_entry = SharedEntryPermissionsNamespace(access_operations)
-        self.effective = EffectivePermissionsNamespace(access_operations)
+        self.caller = CallerPermissionsNamespace(access_operations)
         self._access_operations = access_operations
 
     def list_subjects(

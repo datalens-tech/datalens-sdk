@@ -125,15 +125,6 @@ class EntryPermissionsDiff:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EntryPermissionsModificationResult:
     result: Literal["ok"]
-    next_page_token: str | None = None
-
-    @property
-    def continuation_required(self) -> bool:
-        """The server supplied continuation information, including an empty token.
-
-        Interpret the token using the installation's recursive write contract.
-        """
-        return self.next_page_token is not None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -261,18 +252,18 @@ class SharedObjectEffectivePermissions:
     update_access_bindings: bool
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class WorkbookEffectivePermissions:
-    list_access_bindings: bool
-    update_access_bindings: bool
-    limited_view: bool
-    view: bool
-    update: bool
+@dataclass(frozen=True, slots=True)
+class WorkbookPermissions:
     copy_: bool
+    delete: bool
+    embed: bool
+    limited_view: bool
+    list_access_bindings: bool
     move: bool
     publish: bool
-    embed: bool
-    delete: bool
+    update: bool
+    update_access_bindings: bool
+    view: bool
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -303,11 +294,6 @@ class EffectivePermissionError:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class EntryEffectivePermissionResult:
-    permissions: EntryEffectivePermissions
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
 class BulkEntryEffectivePermissionResult:
     permissions: EntryEffectivePermissions | None = None
     full_permissions: FullEntryEffectivePermissions | SharedObjectEffectivePermissions | None = None
@@ -315,7 +301,7 @@ class BulkEntryEffectivePermissionResult:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class WorkbookEffectivePermissionResult:
-    permissions: WorkbookEffectivePermissions | None = None
+    permissions: WorkbookPermissions | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
