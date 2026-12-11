@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Documentation
+
+- Document that in-place Wizard pie and donut transitions are unsupported.
+  Explain how to use a new chart ID when updating a dashboard widget.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added
