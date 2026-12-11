@@ -74,7 +74,7 @@ GradientPaletteId: TypeAlias = Literal[
     "yellow",
 ]
 
-PaletteId: TypeAlias = DiscretePaletteId | GradientPaletteId | str
+PaletteId: TypeAlias = DiscretePaletteId | GradientPaletteId
 
 ShapeStyle: TypeAlias = Literal[
     "Solid",

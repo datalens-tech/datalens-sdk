@@ -45,7 +45,7 @@ Factory: `client.create.wizard_chart.scatter(name=..., location=...)`
 | `axis_scale()` | `slot_name: Literal['x', 'y'], *, scale: Literal['linear', 'logarithmic'] = 'linear', mode: Literal['auto', 'manual'] = 'auto', min: str \| None = None, max: str \| None = None` | CU |
 | `grid()` | `slot_name: Literal['x', 'y'], *, enabled: bool, step: int \| None = None` | CU |
 | `hide_labels()` | `slot_name: Literal['x', 'y'], *, enabled: bool` | CU |
-| `palette()` | `*, id: PaletteId` | CU |
+| `palette()` | `*, id: PaletteId \| str` | CU |
 | `color_by_dimension()` | `field: Field` | CU |
 | `color_by_measure()` | `field: Field, *, mode: Literal['2-point', '3-point'] \| None = None, palette: GradientPaletteId \| None = None, reversed: bool \| None = None` | CU |
 | `shape_by_dimension()` | `field: Field, *, shapes_map: Mapping[str, ShapeStyle] \| None = None` | CU |

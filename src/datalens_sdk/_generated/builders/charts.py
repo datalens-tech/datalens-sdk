@@ -117,7 +117,7 @@ class AreaWizardChartCreate(_BaseWizardChartCreate):
     def nulls_mode(self, slot_name: Literal['y'], *, mode: Literal['as-0', 'connect', 'ignore', 'use-previous']) -> Self:
         return self._set_slot_setting(slot_name, 'nulls', mode)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def segments(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -210,7 +210,7 @@ class Area100pWizardChartCreate(_BaseWizardChartCreate):
     def nulls_mode(self, slot_name: Literal['y'], *, mode: Literal['as-0', 'connect', 'ignore', 'use-previous']) -> Self:
         return self._set_slot_setting(slot_name, 'nulls', mode)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def segments(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -309,7 +309,7 @@ class BarWizardChartCreate(_BaseWizardChartCreate):
     def nulls_mode(self, slot_name: Literal['x'], *, mode: Literal['as-0', 'connect', 'ignore', 'use-previous']) -> Self:
         return self._set_slot_setting(slot_name, 'nulls', mode)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def sort(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -396,7 +396,7 @@ class Bar100pWizardChartCreate(_BaseWizardChartCreate):
     def nulls_mode(self, slot_name: Literal['x'], *, mode: Literal['as-0', 'connect', 'ignore', 'use-previous']) -> Self:
         return self._set_slot_setting(slot_name, 'nulls', mode)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def sort(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -495,7 +495,7 @@ class ColumnWizardChartCreate(_BaseWizardChartCreate):
     def nulls_mode(self, slot_name: Literal['y'], *, mode: Literal['as-0', 'connect', 'ignore', 'use-previous']) -> Self:
         return self._set_slot_setting(slot_name, 'nulls', mode)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def segments(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -588,7 +588,7 @@ class Column100pWizardChartCreate(_BaseWizardChartCreate):
     def nulls_mode(self, slot_name: Literal['y'], *, mode: Literal['as-0', 'connect', 'ignore', 'use-previous']) -> Self:
         return self._set_slot_setting(slot_name, 'nulls', mode)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def segments(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -714,7 +714,7 @@ class DonutWizardChartCreate(_BaseWizardChartCreate):
     def measure_format(self, field: WizardFieldRef, *, format: Literal['number', 'percent'] | None = None, precision: int | None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] | None = None, prefix: str | None = None, postfix: str | None = None, show_rank_delimiter: bool | None = None) -> Self:
         return self._measure_format(field, format=format, precision=precision, unit=unit, prefix=prefix, postfix=postfix, show_rank_delimiter=show_rank_delimiter)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def sort(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -786,7 +786,7 @@ class FlatTableWizardChartCreate(_TableWizardChartCreate):
     def pagination(self, *, enabled: bool, limit: int = 100) -> Self:
         return self._pagination(enabled=enabled, limit=limit)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def sort(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -855,7 +855,7 @@ class FunnelWizardChartCreate(_BaseWizardChartCreate):
     def measure_format(self, field: WizardFieldRef, *, format: Literal['number', 'percent'] | None = None, precision: int | None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] | None = None, prefix: str | None = None, postfix: str | None = None, show_rank_delimiter: bool | None = None) -> Self:
         return self._measure_format(field, format=format, precision=precision, unit=unit, prefix=prefix, postfix=postfix, show_rank_delimiter=show_rank_delimiter)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def shape(self, *, value: FunnelShape) -> Self:
@@ -1002,7 +1002,7 @@ class LineWizardChartCreate(_BaseWizardChartCreate):
     def nulls_mode(self, slot_name: Literal['y', 'y2'], *, mode: Literal['as-0', 'connect', 'ignore', 'use-previous']) -> Self:
         return self._set_slot_setting(slot_name, 'nulls', mode)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def segments(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -1122,7 +1122,7 @@ class PieWizardChartCreate(_BaseWizardChartCreate):
     def measure_format(self, field: WizardFieldRef, *, format: Literal['number', 'percent'] | None = None, precision: int | None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] | None = None, prefix: str | None = None, postfix: str | None = None, show_rank_delimiter: bool | None = None) -> Self:
         return self._measure_format(field, format=format, precision=precision, unit=unit, prefix=prefix, postfix=postfix, show_rank_delimiter=show_rank_delimiter)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def sort(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -1197,7 +1197,7 @@ class PivotTableWizardChartCreate(_PivotWizardChartCreate):
     def pagination(self, *, enabled: bool, limit: int = 100) -> Self:
         return self._pagination(enabled=enabled, limit=limit)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def sort(self, fields: Sequence[WizardFieldRef]) -> Self:
@@ -1284,7 +1284,7 @@ class ScatterWizardChartCreate(_ScatterWizardChartCreate):
     def measure_format(self, field: WizardFieldRef, *, format: Literal['number', 'percent'] | None = None, precision: int | None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] | None = None, prefix: str | None = None, postfix: str | None = None, show_rank_delimiter: bool | None = None) -> Self:
         return self._measure_format(field, format=format, precision=precision, unit=unit, prefix=prefix, postfix=postfix, show_rank_delimiter=show_rank_delimiter)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def point_size_range(self, *, min_radius: float = 4.5, max_radius: float = 9.0) -> Self:
@@ -1344,7 +1344,7 @@ class TreemapWizardChartCreate(_BaseWizardChartCreate):
     def measure_format(self, field: WizardFieldRef, *, format: Literal['number', 'percent'] | None = None, precision: int | None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] | None = None, prefix: str | None = None, postfix: str | None = None, show_rank_delimiter: bool | None = None) -> Self:
         return self._measure_format(field, format=format, precision=precision, unit=unit, prefix=prefix, postfix=postfix, show_rank_delimiter=show_rank_delimiter)
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         return self._palette(id=id)
 
     def tooltip(self, *, mode: Literal['hide', 'show']) -> Self:

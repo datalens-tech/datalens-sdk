@@ -41,7 +41,7 @@ class _ChartMutationsMixin:
         self._label_mode_value: str | None = None
         self._labels_position_value: str | None = None
 
-    def _set_palette(self, *, id: PaletteId) -> None:
+    def _set_palette(self, *, id: PaletteId | str) -> None:
         if not isinstance(id, str) or not id.strip():
             raise DataLensConfigurationError("palette(id=...) requires a non-empty string.")
         self._colors_palette = id
