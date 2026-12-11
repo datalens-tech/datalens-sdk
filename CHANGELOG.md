@@ -55,8 +55,8 @@
 ### Fixed
 
 - Read the current dataset before each raw replacement and include its internal
-  revision in the update when available. This operation now requires read and
-  update access to the target. Revision mismatches surface as API errors without
+  revision when available. If the read returns HTTP 403, attempt the write
+  without a revision token. Revision mismatches surface as API errors without
   a retry.
 - Refresh the Yandex Cloud OpenAPI snapshot and align the shared Enterprise
   contracts with it. Generation accepts `exclusiveMinimum` in tagged RPC

@@ -22,7 +22,9 @@ from datalens_sdk.errors import (
     ForbiddenError,
     InvalidResponseError,
     NotFoundError,
+    UnauthorizedError,
 )
+from datalens_sdk.http import DataLensHTTPClient
 
 
 def _snapshot(*, description: str = "Original", revision: str = "published-a") -> dict[str, object]:
@@ -173,10 +175,89 @@ def test_raw_dataset_replace_without_internal_revision_preserves_legacy_payload(
     ]
 
 
+@pytest.mark.parametrize("installation", ["enterprise", "yacloud"])
+@pytest.mark.parametrize("mode", [None, "publish"])
+def test_raw_dataset_replace_retains_write_only_access(installation: str, mode: EntryUpdateMode | None) -> None:
+    source = _snapshot(description="Replacement")
+    cast(dict[str, object], source["dataset"])["revision_id"] = "source-token"
+    client, requests = _client(
+        installation,
+        {
+            "/rpc/getDataset": [httpx.Response(403, json={"message": "Target read is forbidden"})],
+            "/rpc/updateDataset": [_snapshot(description="Replacement", revision="new")],
+        },
+    )
+    update = client.raw.replace.dataset(
+        target=dl.Dataset(id="dataset-id", location=dl.EntryLocation.workbook("target-workbook")),
+        response_snapshot=cast(Mapping[str, dl.JsonValue], source),
+    )
+    if mode is not None:
+        update.mode(mode)
+
+    assert update.execute().rev_id == "new"
+    assert requests == [
+        {"path": "/rpc/getDataset", "body": {"datasetId": "dataset-id", "workbookId": "target-workbook"}},
+        {
+            "path": "/rpc/updateDataset",
+            "body": {
+                "datasetId": "dataset-id",
+                "data": {"dataset": _snapshot(description="Replacement")["dataset"], "mode": mode or "save"},
+            },
+        },
+    ]
+
+
+def test_raw_dataset_replace_with_untransformed_read_forbidden_error() -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/rpc/getDataset":
+            return httpx.Response(403, json={"message": "Target read is forbidden"})
+        assert request.url.path == "/rpc/updateDataset"
+        assert "revision_id" not in json.loads(request.content)["data"]["dataset"]
+        return httpx.Response(200, json=_snapshot(revision="new"))
+
+    with (
+        DataLensHTTPClient(
+            installation="enterprise",
+            sdk_version=dl.__version__,
+            base_url="http://test",
+            transport=httpx.MockTransport(handler),
+            error_transformer=dl.NULL_ERROR_TRANSFORMER,
+        ) as http_client,
+        dl.DataLensClientEnterprise(http_client=http_client) as client,
+    ):
+        result = client.raw.replace.dataset(
+            target=dl.Dataset(id="dataset-id"),
+            response_snapshot=cast(Mapping[str, dl.JsonValue], _snapshot()),
+        ).execute()
+
+    assert result.rev_id == "new"
+    assert paths == ["/rpc/getDataset", "/rpc/updateDataset"]
+
+
+def test_raw_dataset_replace_reports_update_permission_error_without_retry() -> None:
+    read_forbidden = httpx.Response(403, json={"message": "Forbidden"}, headers={"x-request-id": "read-denied"})
+    write_forbidden = httpx.Response(403, json={"message": "Forbidden"}, headers={"x-request-id": "write-denied"})
+    client, requests = _client(
+        "enterprise", {"/rpc/getDataset": [read_forbidden], "/rpc/updateDataset": [write_forbidden]}
+    )
+
+    with pytest.raises(ForbiddenError) as exc:
+        client.raw.replace.dataset(
+            target=dl.Dataset(id="dataset-id"),
+            response_snapshot=cast(Mapping[str, dl.JsonValue], _snapshot()),
+        ).execute()
+
+    assert exc.value.context.request_id == "write-denied"
+    assert [request["path"] for request in requests] == ["/rpc/getDataset", "/rpc/updateDataset"]
+
+
 @pytest.mark.parametrize(
     ("read_status", "read_payload", "expected_error"),
     [
-        (403, {"message": "Forbidden"}, ForbiddenError),
+        (401, {"message": "Unauthorized"}, UnauthorizedError),
         (404, {"message": "Not found"}, NotFoundError),
         (200, {"dataset": "malformed"}, InvalidResponseError),
         (200, {"dataset": {"revision_id": 42}}, InvalidResponseError),

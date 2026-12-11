@@ -140,12 +140,12 @@ issues = validate_dashboard_refs(client, client.get.dashboard(by_id=new_dash.id)
 supplied snapshot. The target keeps its own ID, name, and location. There is no
 merge. Replacements of connections, charts, and dashboards are last-write-wins.
 
-For datasets, each `.execute()` reads the current target before writing and
-requires read and update permissions. If the read returns an internal dataset
-revision, the write includes it. This does not detect edits made before the
-fresh read, even if the target object was loaded earlier. The SDK surfaces
-revision mismatches reported by the server after that read and does not retry
-the update. See [datasets.md](datasets.md#the-update-dsl) for error handling.
+For datasets, each `.execute()` tries to read the current target before
+writing. If the read returns an internal dataset revision, the write includes
+it. If the read returns HTTP 403, the SDK tries the write without a revision
+token. Other read errors stop the replacement. The revision check only covers
+edits made after the fresh read, and the SDK surfaces revision mismatches
+without retrying the update. See [datasets.md](datasets.md#the-update-dsl) for error handling.
 
 Per the skill's hard rules, before constructing any `raw.replace` builder:
 
