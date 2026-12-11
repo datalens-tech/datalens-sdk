@@ -392,7 +392,7 @@ do not guess which active fields belong to `x`, `y`, `y2`, or another group.
 
 | Signature | Side | Notes |
 |---|---|---|
-| `.palette(*, id: PaletteId)` | C/U | Use a built-in or custom categorical palette for a dimension or Measure Names, or a built-in gradient palette for a measure. |
+| `.palette(*, id: PaletteId \| str)` | C/U | Use a built-in or custom categorical palette for a dimension or Measure Names, or a built-in gradient palette for a measure. |
 | `.color_by_dimension(field)` | C/U | Bind color to a `DIMENSION`. |
 | `.color_by_measure(field, *, mode=None, palette=None, reversed=None)` | C/U | Bind color to a `MEASURE`; use a compatible mode and gradient palette from the table below. |
 | `.color_by_measure_name(*, colors_map=None)` | C/U | Color at least two placed measures; map keys must name placed measures. |
@@ -400,6 +400,9 @@ do not guess which active fields belong to `x`, `y`, `y2`, or another group.
 | `.shape_by_measure_name(*, shapes_map=None)` | C/U | Shape at least two placed measures; map keys must name placed measures. |
 | `.shape(*, value: FunnelShape)` | C/U | Funnel shape: `"auto"`, `"rectangle"`, or `"trapezoid"`. |
 | `.point_size_range(*, min_radius=4.5, max_radius=9.0)` | C/U | Scatter marker radius range. |
+
+`PaletteId` names the built-in IDs. Use a string for a custom categorical
+palette and a built-in ID for a gradient palette.
 
 Calling another explicit color or shape binding in the same chain replaces the
 previous binding of that encoding.

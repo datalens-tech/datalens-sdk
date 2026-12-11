@@ -6334,7 +6334,7 @@ _HELPER_WRAPPERS: dict[str, tuple[str, str]] = {
         "self._measure_format(field, format=format, precision=precision, unit=unit, prefix=prefix, postfix=postfix, show_rank_delimiter=show_rank_delimiter)",
     ),
     "shape": ("*, value: FunnelShape", "self._funnel_shape(value=value)"),
-    "palette": ("*, id: PaletteId", "self._palette(id=id)"),
+    "palette": ("*, id: PaletteId | str", "self._palette(id=id)"),
     "color_by_dimension": (
         "field: WizardFieldRef",
         "self._color_by_dimension(field)",
