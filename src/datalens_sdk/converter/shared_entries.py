@@ -5,13 +5,13 @@ from typing import Protocol, cast
 from pydantic import BaseModel
 
 from datalens_sdk._generated import dto as generated_dto
+from datalens_sdk.domain.permissions import WorkbookPermissions
 from datalens_sdk.domain.shared_entries import (
     SharedEntryBinding,
     SharedEntryBindingEntry,
     SharedEntryBindingEntryPermissions,
     SharedEntryBindingItem,
     SharedEntryBindingWorkbook,
-    SharedEntryBindingWorkbookPermissions,
 )
 
 
@@ -101,9 +101,7 @@ class SharedEntryConverter:
                         item.is_delegated,
                         item.collection_title,
                         item.collection_id,
-                        SharedEntryBindingWorkbookPermissions(**item.permissions.model_dump())
-                        if item.permissions is not None
-                        else None,
+                        WorkbookPermissions(**item.permissions.model_dump()) if item.permissions is not None else None,
                     )
                 )
         return tuple(items), result.next_page_token

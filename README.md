@@ -117,6 +117,21 @@ The client groups operations by intent:
 - `client.create` exposes typed builders. Configure a builder fluently and call `.build()` to send it.
 - Returned resources provide operations such as `.move()`, `.rename()`, `.update`, and `.delete()`.
 - `EntryLocation` identifies a destination path, workbook, or collection.
+- `client.permissions.entry_acl` reads, modifies and copies folder-model ACLs.
+  `entry_acl.modify(..., nested=True)` applies the same change to a folder and
+  its descendants. The SDK traverses all pages automatically and returns the
+  final receipt. Omit `page_size` to use the server's default size.
+  `entry_acl.copy(..., nested=True)` applies the diff computed for the target
+  folder to that folder and its descendants using the same pagination contract.
+  Use `permissions.workbook` and `.collection` to list roles and apply explicit
+  deltas. `.shared_entry` lists original-object roles, and `.list_subjects()`
+  searches the identity directory. Both `.caller` methods check the
+  identity authenticated by the client, such as a user or service account.
+  `.caller.get_bulk()` reports action flags for the specified entries,
+  workbooks, and collections. `.caller.get_root()` reports creation rights
+  at the root.
+  The [permissions guide](skills/datalens-sdk/references/permissions.md)
+  covers target selection, verified identity inputs, pagination and operation receipts.
 
 For example, create a workbook and use the returned object directly as a destination:
 
@@ -359,6 +374,11 @@ The `charts/` and `datasets/` directories are export-only:
 do not import or remap dependencies.
 
 ## Development
+
+The [permissions namespace](src/datalens_sdk/permissions.py) delegates through
+[domain ports](src/datalens_sdk/domain/permission_ports.py) to the entries and
+permissions services. The services own workflows such as ACL copy and paging.
+Converters own wire payloads, and the domain computes ACL diffs from grant snapshots.
 
 The project uses [Nox](https://nox.thea.codes/) for every development check:
 

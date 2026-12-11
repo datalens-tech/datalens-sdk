@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 import logging
 import math
 import time
-from typing import Protocol, cast
+from typing import Protocol, cast, runtime_checkable
 
 import httpx
 
@@ -89,7 +89,17 @@ def retry_after_seconds(value: str | None) -> float | None:
 
 @dataclass(frozen=True, slots=True)
 class RetryPolicy:
-    """Retry settings selected explicitly by an API operation."""
+    """Retry and HTTP timeout settings selected by an API operation.
+
+    All timeouts are in seconds. `connect_timeout` limits connection
+    establishment, and `request_timeout` limits each read, write, and wait
+    for a connection from the pool.
+
+    `total_timeout` caps those phase limits to the remaining retry budget
+    at the start of each attempt and governs retry admission, including
+    backoff. An attempt in progress can finish after the budget expires.
+    HTTPX applies read and write limits per chunk.
+    """
 
     total_timeout: float = 100.0
     request_timeout: float = 30.0
@@ -129,7 +139,23 @@ DEFAULT_RETRY_POLICY = RetryPolicy()
 TRANSIENT_RETRY_POLICY = RetryPolicy(max_attempts=3)
 
 
+@dataclass(frozen=True, slots=True)
+class JSONResponse:
+    payload: object
+    request_url: str | None = None
+    request_id: str | None = None
+    attempts: int = 1
+    response_status_code: int | None = None
+
+
 class HTTPClientProtocol(Protocol):
+    """JSON methods required by injected transports.
+
+    An injected transport can also implement
+    `DataLensHTTPClient.post_json_with_metadata` to supply optional HTTP
+    response details for permission diagnostics.
+    """
+
     def post_json(
         self,
         path: str,
@@ -147,6 +173,30 @@ class HTTPClientProtocol(Protocol):
         retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> dict[str, object]: ...
+
+
+@runtime_checkable
+class _JSONResponseClient(Protocol):
+    def post_json_with_metadata(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy,
+        prefer_object: bool,
+    ) -> JSONResponse: ...
+
+
+def _legacy_json_response(
+    client: HTTPClientProtocol,
+    path: str,
+    body: Mapping[str, object],
+    *,
+    retry_policy: RetryPolicy,
+    prefer_object: bool,
+) -> JSONResponse:
+    post = client.post_json_object if prefer_object else client.post_json
+    return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
 class DataLensHTTPClient:
@@ -192,7 +242,7 @@ class DataLensHTTPClient:
         self.close()
 
     def _url(self, path: str) -> str:
-        return str(self._client.base_url.join(path))
+        return str(self._client.build_request("POST", path).url)
 
     @staticmethod
     def _operation(path: str) -> str:
@@ -201,9 +251,8 @@ class DataLensHTTPClient:
     @staticmethod
     def _timeout_for_remaining_budget(*, policy: RetryPolicy, remaining: float) -> httpx.Timeout:
         return httpx.Timeout(
-            None,
+            min(policy.request_timeout, remaining),
             connect=min(policy.connect_timeout, remaining),
-            read=min(policy.request_timeout, remaining),
         )
 
     def _timeout_before_attempt(
@@ -291,6 +340,36 @@ class DataLensHTTPClient:
         retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> object | None:
+        return self._post_json_response(path, body, retry_policy=retry_policy, accept_response=accept_response).payload
+
+    def post_json_with_metadata(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
+        prefer_object: bool = False,
+    ) -> JSONResponse:
+        """Return JSON and available HTTP metadata, honoring legacy method overrides.
+
+        When `prefer_object` is set, preserve overrides of the object method
+        as well as overrides of the raw method.
+        """
+        if getattr(self.post_json, "__func__", None) is not DataLensHTTPClient.post_json or (
+            prefer_object
+            and getattr(self.post_json_object, "__func__", None) is not DataLensHTTPClient.post_json_object
+        ):
+            return _legacy_json_response(self, path, body, retry_policy=retry_policy, prefer_object=prefer_object)
+        return self._post_json_response(path, body, retry_policy=retry_policy)
+
+    def _post_json_response(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy,
+        accept_response: ResponseAcceptancePredicate | None = None,
+    ) -> JSONResponse:
         operation = self._operation(path)
         url = self._url(path)
         deadline = time.perf_counter() + retry_policy.total_timeout
@@ -408,7 +487,7 @@ class DataLensHTTPClient:
                         attempt,
                     )
                     response.close()
-                    return candidate_payload
+                    return self._json_response(response, candidate_payload, attempts=attempt)
 
             try:
                 response.raise_for_status()
@@ -420,7 +499,7 @@ class DataLensHTTPClient:
 
             if not response.content:
                 response.close()
-                return None
+                return self._json_response(response, None, attempts=attempt)
             try:
                 payload: object = response.json()
             except ValueError as exc:
@@ -430,6 +509,7 @@ class DataLensHTTPClient:
                     request_url=str(response.request.url),
                     request_id=request_id,
                     attempts=attempt,
+                    response_status_code=response.status_code,
                 )
                 self._log_api_error(invalid_error, operation=operation)
                 response.close()
@@ -442,9 +522,19 @@ class DataLensHTTPClient:
                     response.close()
                     raise self._transform_api_error(api_error)
             response.close()
-            return payload
+            return self._json_response(response, payload, attempts=attempt)
 
         raise AssertionError("retry loop must return or raise")
+
+    @staticmethod
+    def _json_response(response: httpx.Response, payload: object, *, attempts: int) -> JSONResponse:
+        return JSONResponse(
+            payload=payload,
+            request_url=str(response.request.url),
+            request_id=response.headers.get("x-request-id"),
+            attempts=attempts,
+            response_status_code=response.status_code,
+        )
 
     def post_json_object(
         self,
@@ -470,3 +560,41 @@ class DataLensHTTPClient:
             self._log_api_error(invalid_error, operation=self._operation(path))
             raise invalid_error
         return cast(dict[str, object], dict(payload))
+
+
+def post_json_response(
+    client: HTTPClientProtocol,
+    path: str,
+    body: Mapping[str, object],
+    *,
+    retry_policy: RetryPolicy,
+    expect_object: bool = True,
+) -> JSONResponse:
+    """Use optional response metadata or fall back to the existing transport protocol."""
+    if isinstance(client, _JSONResponseClient):
+        response = client.post_json_with_metadata(path, body, retry_policy=retry_policy, prefer_object=expect_object)
+    else:
+        response = _legacy_json_response(client, path, body, retry_policy=retry_policy, prefer_object=expect_object)
+
+    if not expect_object:
+        return response
+    if response.payload is None:
+        return replace(response, payload={})
+    if not isinstance(response.payload, Mapping):
+        operation = path.removeprefix("/rpc/")
+        error = translate_invalid_response_error(
+            operation=operation,
+            reason="response root is not an object",
+            request_url=response.request_url,
+            request_id=response.request_id,
+            attempts=response.attempts,
+            response_status_code=response.response_status_code,
+        )
+        LOGGER.error(
+            "Invalid DataLens response: operation=%s response_status=%s error=%s",
+            operation,
+            response.response_status_code,
+            error,
+        )
+        raise error
+    return response

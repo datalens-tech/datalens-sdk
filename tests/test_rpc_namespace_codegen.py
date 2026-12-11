@@ -1,11 +1,24 @@
 from __future__ import annotations
 
+import ast
+from collections.abc import Mapping
 from copy import deepcopy
+from functools import partial
 import json
 from pathlib import Path
-from typing import Annotated, Literal, cast
+import re
+from typing import Annotated, Literal, Protocol, cast
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    RootModel,
+    TypeAdapter,
+    ValidationError,
+)
 import pytest
 from typing_extensions import TypeForm
 
@@ -85,12 +98,19 @@ def _load_models(source: str, *, real_json: bool = False) -> dict[str, object]:
         return tuple(value) if isinstance(value, list) else value
 
     scope: dict[str, object] = {
+        "AfterValidator": AfterValidator,
         "Annotated": Annotated,
         "BaseModel": BaseModel,
         "BeforeValidator": BeforeValidator,
         "ConfigDict": ConfigDict,
         "Field": Field,
         "Literal": Literal,
+        "Mapping": Mapping,
+        "Protocol": Protocol,
+        "RootModel": RootModel,
+        "TypeAdapter": TypeAdapter,
+        "partial": partial,
+        "re": re,
         "JsonValue": JsonValue if real_json else object,
         "_UNVALIDATED_NONE_DEFAULT": None,
         "_json_array_to_tuple": json_array_to_tuple,
@@ -1156,6 +1176,31 @@ def test_tagged_rpc_contracts_omit_absent_tags_and_preserve_shared_schemas() -> 
     assert contracts["gadgets"]["operations"]["read_gadget"]["route"] == "/rpc/readGadget"
     assert contracts["widgets"]["schemas"] == contracts["gadgets"]["schemas"]
     assert "missing" not in contracts
+
+
+def test_tagged_rpc_dto_emits_shared_imports_once_in_module_header() -> None:
+    contracts = codegen.build_rpc_namespace_contracts(
+        _spec(
+            {
+                "/rpc/createWidget": {"post": _operation()},
+                "/rpc/readGadget": {"post": _operation(tag="Gadgets")},
+            }
+        ),
+        configs=(
+            {"tag": "Widgets", "namespace": "widgets"},
+            {"tag": "Gadgets", "namespace": "gadgets"},
+        ),
+    )
+    assert set(contracts) == {"widgets", "gadgets"}
+    metadata: codegen.Metadata = {"installations": {}, "rpc_namespaces": contracts}
+
+    module = ast.parse(codegen.emit_dto(metadata))
+    imports = [node for node in module.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+    imported_names = [alias.asname or alias.name for node in imports for alias in node.names]
+
+    assert module.body[: len(imports)] == imports
+    assert len(imported_names) == len(set(imported_names))
+    assert {"Mapping", "RootModel", "AfterValidator", "TypeAdapter", "Protocol", "partial", "re"} <= set(imported_names)
 
 
 def test_tagged_rpc_contracts_reject_duplicate_namespace_configuration() -> None:

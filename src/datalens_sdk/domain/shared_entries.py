@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, TypeAlias
 
+from datalens_sdk.domain.permissions import WorkbookPermissions
+
 SharedEntryRole: TypeAlias = Literal["source", "target"]
 SharedEntryMode: TypeAlias = Literal["all", "workbooks", "entries"]
 
@@ -30,20 +32,6 @@ class SharedEntryBindingEntryPermissions:
 
 
 @dataclass(frozen=True, slots=True)
-class SharedEntryBindingWorkbookPermissions:
-    copy_: bool
-    delete: bool
-    embed: bool
-    limited_view: bool
-    list_access_bindings: bool
-    move: bool
-    publish: bool
-    update: bool
-    update_access_bindings: bool
-    view: bool
-
-
-@dataclass(frozen=True, slots=True)
 class SharedEntryBindingEntry:
     entry_id: str
     scope: str
@@ -64,7 +52,7 @@ class SharedEntryBindingWorkbook:
     is_delegated: bool
     collection_title: str | None
     collection_id: str | None
-    permissions: SharedEntryBindingWorkbookPermissions | None = None
+    permissions: WorkbookPermissions | None = None
 
 
 SharedEntryBindingItem: TypeAlias = SharedEntryBindingEntry | SharedEntryBindingWorkbook

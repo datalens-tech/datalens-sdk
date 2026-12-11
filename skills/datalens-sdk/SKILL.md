@@ -4,7 +4,7 @@ description: >-
   Use for DataLens automation with Python `datalens-sdk`. Trigger on:
   DataLens, datalens, даталенс, chart,
   чарт, график, dashboard, дашборд, dataset, датасет, connection, подключение,
-  workbook, воркбук, collection, коллекция, HTML page, HTML-страница,
+  workbook, воркбук, collection, коллекция, permissions, ACL, доступ, права, HTML page, HTML-страница,
   saved SQL query, managing or executing a saved DataLens SQL query,
   сохранённый SQL-запрос, DataLens REST catalog, REST-каталог DataLens,
   REST-каталоги DataLens, Trino catalog membership, managed DataLens Trino
@@ -180,15 +180,16 @@ One client, action and utility namespaces:
 | `client.data`                     | read dataset rows or chart tables | typed data result     |
 | `client.shared_entries`           | manage shared-entry bindings      | binding or lazy `Pager` |
 | `client.navigation` / `client.raw` | listing / snapshot import-export  | —                     |
+| `client.permissions` | explicit ACL, roles, identity and effective access | resource namespaces; see permissions reference |
 
 Forgetting the terminal call is the #1 mistake: a builder chain without
 `.build()` or `.execute()` runs "successfully" and persists nothing.
-Two more rules of the object model:
+Content lifecycle rules:
 
 - A successful `.build()`/`.execute()` confirms **persistence, not
   correctness** — the entity may still render empty or wrong. Verify the
   result (re-`get` it, check fields/placeholders) before reporting done.
-- Once a terminal write call returns successfully, treat that write as
+- Once a content builder write call returns successfully, treat that write as
   persisted. If later local verification code raises or asserts, re-fetch and
   rerun only the verifier; do not blindly execute the mutation again.
 - After `client.create.dataset(...).build()`, re-fetch with
@@ -215,14 +216,18 @@ behavior: [references/core-concepts.md](references/core-concepts.md).
    never ask the user to paste one into chat. Secrets live in `.env`, which
    the user edits themselves. The only permitted checks are existence
    checks (`[ -n "$DATALENS_OAUTH_TOKEN" ]`, quiet grep for the key name).
-4. **Validate, don't just create.** "It built without an error" is not
-   done. Re-fetch the entity and check the parts that matter for the task
-   before telling the user it works. If the write succeeded but a later local
-   verifier failed, re-fetch and repair the verifier without repeating the
-   write.
-5. **Edit incrementally.** To change an existing entity: `get` → `update`
-   builder → `.execute()`. Never delete-and-recreate to apply a change —
-   that destroys ids, links, and permissions.
+4. **Validate, don't just create.** Report that a created or modified
+   entity works only after re-fetching it and checking the parts that matter
+   for the task. Re-fetch only when the read and its result handling are
+   authorized. This applies to builder writes and direct operations such as
+   rename, move, and publish.
+   If the write succeeded but the local verifier failed, repair the verifier
+   and repeat only the authorized readback. For ACL, role, binding, or
+   delegation changes, follow the [permissions workflow](#permissions).
+5. **Edit incrementally.** For a builder update, use `get` → `update`
+   builder → `.execute()`. Use documented in-place operations for other
+   edits. Never delete and recreate an entity to apply a change. Deletion
+   destroys its ID, links, and permissions.
 6. **Destructive operations need explicit approval.** Before `.delete()` on
    anything you did not create in this session, or before even constructing
    any `client.raw.replace` builder (last-write-wins, no conflict check), list
@@ -316,11 +321,12 @@ Read this file, then follow only the references routed for the task. Chart
 families may require an index, one renderer reference, and a shared lifecycle
 reference; do not read unrelated files.
 
-The packaged [`../env-specific.yaml`](../env-specific.yaml) manifest marks the
-public skill files that an installation-specific skill may replace. If the
-active agent installation loads such a replacement, use its route instead of
-opening the corresponding public reference. In particular, an overlay-provided
-Editor index replaces the public Editor subtree for that installation.
+The packaged [`../env-specific.yaml`](../env-specific.yaml) manifest marks
+files with installation-specific variants. This base `SKILL.md` is the shared
+starting point even though it appears in the manifest: read it first, then the
+active overlay's `SKILL.md`. For other listed paths, use the overlay's route
+when it provides a replacement. In particular, an overlay-provided Editor
+index replaces the public Editor subtree for that installation.
 
 | Task involves                                                              | Read                                                                     |
 |----------------------------------------------------------------------------|--------------------------------------------------------------------------|
@@ -338,11 +344,12 @@ Editor index replaces the public Editor subtree for that installation.
 | A QL chart or a chart that requires direct SQL with no requested chart family | [references/ql-charts/_index.md](references/ql-charts/_index.md)         |
 | Parameters across Dataset/Wizard, QL, Editor, widgets, dashboards, selectors, or chart clicks | [references/parameters.md](references/parameters.md) |
 | Dashboards: tabs, widgets, selectors, layout, read model                   | [references/dashboards.md](references/dashboards.md)                     |
+| DataLens access: entry ACLs, workbook/collection/shared-object roles, identity, effective checks, or ACL 404 | [references/permissions.md](references/permissions.md) |
 | A picture of a saved chart or dashboard; a visual check of a result         | [references/screenshots.md](references/screenshots.md)                   |
 | A dashboard link with `state=`: reading, creating, or editing saved selector values; which widgets they reach | [references/dashboard-state.md](references/dashboard-state.md) |
 | Finding, listing, linking, moving, or renaming entities; revision history; containers | [references/navigation.md](references/navigation.md)                     |
 | Finding what an entry depends on (`"from"`) or what uses it (`"to"`), directly or through multiple links | [Entry relations](references/navigation.md#entry-relations) |
-| Shared connections and datasets; bindings to workbooks | [references/shared-entries.md](references/shared-entries.md) |
+| Shared connections and datasets, source-to-target bindings, or delegated access | [references/shared-entries.md](references/shared-entries.md#access-and-delegation) |
 | Listing DataLens REST catalogs or selecting one for a Trino cluster (Yandex Cloud only) | [references/rest-catalogs.md](references/rest-catalogs.md)                |
 | Creating, getting, listing, updating, or deleting a Yandex Cloud environment | [references/cloud-environments.md](references/cloud-environments.md) |
 | Creating bucket upload/download URLs, reading object metadata, or listing bucket keys (Yandex Cloud only) | [references/cloud-environment-storage.md](references/cloud-environment-storage.md) |
@@ -369,6 +376,39 @@ skill-specific workflow narrow:
    stored formula.
 5. Treat semantic validation/rendering as separate from successful
    `.execute()`.
+
+### Permissions
+
+Read the [permissions reference](references/permissions.md) and the selected
+installation's overlay if applicable.
+
+1. Resolve the exact entry and installation. Reuse verified target metadata
+   or require one exact ID match from an authorized lookup.
+2. Select the access model and verify the full scope of the grant. A workbook
+   write can reach sibling dashboards and charts. If the available grant
+   exceeds the authorized scope, explain its scope and stop before writing.
+   Apply the same rule to collection ancestors, recursive folders, and linked
+   dependencies. For an authorized whole-tree write, use `nested=True`. The
+   SDK traverses all pages, using the server's default size if `page_size` is
+   omitted. See [recursive writes](references/permissions.md#run-a-recursive-write).
+3. Verify the installation's write IDs, subject types, and roles. Preserve
+   opaque values and distinguish ACL IDs from role-binding identities.
+4. Match the user's authorization for mutations and
+   [result handling](#hard-rules). A prepare-only request produces a draft with
+   zero SDK calls. Copy requires two authorized ACL snapshot reads. Run
+   verification only when the user has authorized the readback and its result
+   handling. In-code verification permits the minimal readback in code. Use
+   `caller.get_bulk()` for actions on specific resources and
+   `caller.get_root()` for creation rights at the root. Both check the
+   identity authenticated by the SDK client. To inspect who has been granted
+   access, read the resource's ACL or list its role assignments.
+5. Attempt each authorized write once. Report the outcome the user requested.
+   When reporting ACL receipts, copy diff status, or role operation `done`,
+   distinguish them from observed assignments and the caller's effective
+   actions. In a write-only workflow, report the acknowledgement and leave
+   access unverified.
+   For a stopped recursive write or an uncertain response, preserve progress and
+   reconcile using scoped authorized reads before any new mutation.
 
 ## Capability stops
 
@@ -410,13 +450,16 @@ existing chart.
 
 ## Errors in brief
 
-All SDK exceptions derive from `DataLensError`. Two families:
+All SDK exceptions derive from `DataLensError`.
 
 - **Client-side** (`DataLensValidationError`, `DataLensConfigurationError`,
   `NotSupportedError`): your code or setup is wrong — fix it, never retry.
 - **Empty dashboard create**: add at least one `DashboardTab` with
   `.add_tab(...)` before `.build()`; otherwise `DataLensValidationError` is
   raised before HTTP.
+- **Partial recursive ACL write** (`RecursivePermissionsError`): report the
+  folder, stopped page, phase, acknowledged receipts and any request ID.
+  [Reconcile the affected ACLs](references/permissions.md#reconcile-a-stopped-recursive-write).
 - **Server-side** (`DataLensAPIError` and typed subclasses:
   `UnauthorizedError` 401, `ForbiddenError` 403, `NotFoundError` 404,
   `ConflictError` (usually 409; unique-name conflicts may retain legacy 400),
@@ -469,6 +512,7 @@ Use the non-executing allowlisted reader from [references/setup.md](references/s
 | `references/editor-charts/<renderer>.md`        | one minimal working payload, the renderer's SDK contract, and exact runtime-documentation sections  |
 | `references/parameters.md`                      | parameter definitions, override precedence, selectors, global/widget/action params                 |
 | `references/dashboards.md`                      | building or editing dashboards; discovering existing item, selector, and chart-tab ids             |
+| `references/permissions.md` | ACL edits/copy, workbook/collection roles, shared originals, identity, inheritance, effective checks and write receipts |
 | `references/chart-data.md`                      | chart tables, typed results, runtime params, execution by ID, limits, and result-handling permission |
 | `references/screenshots.md`                     | server-rendered PNG of a chart or dashboard, result-handling rule, tab and params, temporary link  |
 | `references/dashboard-state.md`                 | saved dashboard states: format, prefixes, orphans, builder rules, `params_for`/`effects`, `url()` |

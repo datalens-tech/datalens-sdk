@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterable, Mapping
+from copy import deepcopy
 from enum import Enum
 import hashlib
 import json
@@ -53,6 +54,7 @@ NAMESPACES = {
         "datasets",
         "folders",
         "html_pages",
+        "permissions",
         "shared_entries",
         "workbooks",
     ],
@@ -65,6 +67,7 @@ NAMESPACES = {
         "folders",
         "html_pages",
         "licenses",
+        "permissions",
         "shared_entries",
         "workbooks",
     ],
@@ -138,6 +141,30 @@ _DASHBOARD_STATE_META_KEY = "__meta__"
 _DASHBOARD_STATE_META_SCHEMA = "DashboardStateMeta"
 _DASHBOARD_STATE_WIDGET_SCHEMA = "DashboardStateWidget"
 _DASHBOARD_STATE_ROOTS = (_DASHBOARD_STATE_META_SCHEMA, _DASHBOARD_STATE_WIDGET_SCHEMA)
+_PERMISSIONS_ROUTES: dict[str, tuple[str | None, str]] = {
+    "/rpc/getPermissions": ("GetPermissionsArgs", "GetPermissionsResult"),
+    "/rpc/modifyPermissions": ("ModifyPermissionsArgs", "ModifyPermissionsResult"),
+    "/rpc/dlsSuggest": ("DlsSuggestArgs", "DlsSuggestResult"),
+    "/rpc/listCollectionAccessBindings": ("ListCollectionAccessBindingsArgs", "ListIamAccessBindingsResult"),
+    "/rpc/listWorkbookAccessBindings": ("ListWorkbookAccessBindingsArgs", "ListIamAccessBindingsResult"),
+    "/rpc/listSharedEntryAccessBindings": ("ListSharedEntryAccessBindingsArgs", "ListIamAccessBindingsResult"),
+    "/rpc/updateCollectionAccessBindings": ("UpdateCollectionAccessBindingsArgs", "DatalensOperation"),
+    "/rpc/updateWorkbookAccessBindings": ("UpdateWorkbookAccessBindingsArgs", "DatalensOperation"),
+    "/rpc/getEntriesPermissions": ("GetEntriesPermissionsArgs", "GetEntriesPermissionsResult"),
+    "/rpc/getPermissionsBulk": ("GetPermissionsBulkArgs", "GetPermissionsBulkResult"),
+    "/rpc/getRootCollectionPermissions": (None, "GetRootCollectionPermissionsResult"),
+    "/rpc/batchListMembers": ("AccessExtBatchListMembersArgs", "AccessExtBatchListMembersResult"),
+}
+# Cloud and YaTeam use the unprefixed components for the binding results.
+_PERMISSION_BINDING_SCHEMA_ALIASES = {
+    "ListAccessBindingsResult": "ListIamAccessBindingsResult",
+    "SubjectWithBindings": "IamSubjectWithBindings",
+    "AccessBinding": "IamAccessBinding",
+}
+_PERMISSION_PARTICIPANT_OPTIONAL_FIELDS = {"approver", "description", "extras", "requester"}
+_PERMISSIONS_ROOTS = tuple(
+    dict.fromkeys(root for roots in _PERMISSIONS_ROUTES.values() for root in roots if root is not None)
+)
 _ENTRY_MOVE_ROUTE = "/rpc/moveFolderEntry"
 _ENTRY_MOVE_ROOTS = ("MoveEntryArgs", "MoveEntryResult", "MoveEntryResultEntry")
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
@@ -162,6 +189,7 @@ _SCHEMA_SUPPORTED_KEYS = frozenset(
 )
 _WIZARD_SCHEMA_SUPPORTED_KEYS = frozenset({"default", "maximum", "minimum"})
 _DASHBOARD_SCHEMA_SUPPORTED_KEYS = frozenset({"discriminator", "maxItems", "minItems", "minLength", "minimum"})
+_PERMISSIONS_SCHEMA_SUPPORTED_KEYS = frozenset({"minItems", "maxItems"})
 _DATASET_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"maximum", "minItems", "minLength", "minimum"})
 _CHART_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"discriminator", "minLength", "minimum", "minItems"})
 _ENTRY_REVISIONS_SCHEMA_SUPPORTED_KEYS = frozenset({"default", "maximum", "maxItems", "minItems", "minimum"})
@@ -305,6 +333,11 @@ class EntryStateContractMeta(TypedDict):
     schemas: dict[str, JsonValue]
 
 
+class PermissionsContractMeta(TypedDict):
+    roots: list[str]
+    schemas: dict[str, JsonValue]
+
+
 class EntryMoveContractMeta(TypedDict):
     roots: list[str]
     schemas: dict[str, JsonValue]
@@ -410,6 +443,7 @@ class Metadata(TypedDict):
     dashboard: NotRequired[DashboardContractMeta]
     dataset_data: NotRequired[DatasetDataContractMeta]
     chart_data: NotRequired[ChartDataContractMeta]
+    permissions: NotRequired[PermissionsContractMeta]
     entry_move: NotRequired[EntryMoveContractMeta]
     entry_revisions: NotRequired[EntryRevisionsContractMeta]
     entry_state: NotRequired[EntryStateContractMeta]
@@ -810,6 +844,7 @@ def _audit_pydantic_schema_features(
             or (contract == "HtmlPages" and key in _HTML_PAGE_SCHEMA_SUPPORTED_KEYS)
             or (contract == "Screenshots" and key in _SCREENSHOT_SCHEMA_SUPPORTED_KEYS)
             or (contract.startswith("tagged RPC ") and key in _TAGGED_RPC_SCHEMA_SUPPORTED_KEYS)
+            or (contract == "Permissions" and key in _PERMISSIONS_SCHEMA_SUPPORTED_KEYS)
         )
         if state is _WizardSchemaFeatureState.SEMANTIC_UNSUPPORTED and not contract_extension:
             raise ValueError(
@@ -1168,6 +1203,7 @@ def _audit_pydantic_schema_features(
                         or (contract == "getRevisions" and key in _ENTRY_REVISIONS_SCHEMA_SUPPORTED_KEYS)
                         or (contract == "entryState" and key in _ENTRY_STATE_SCHEMA_SUPPORTED_KEYS)
                         or (contract == "HtmlPages" and key in _HTML_PAGE_SCHEMA_SUPPORTED_KEYS)
+                        or (contract == "Permissions" and key in _PERMISSIONS_SCHEMA_SUPPORTED_KEYS)
                     )
                     and key not in {"$ref", "properties", "required", "type"}
                     and not (contract.startswith("tagged RPC ") and key in {"anyOf", "oneOf"})
@@ -2527,6 +2563,120 @@ def _prepare_wizard_chart_data_read(schemas: dict[str, JsonValue], *, aggregatio
     schemas[name] = cast(JsonValue, response)
 
 
+def _canonicalize_permission_binding_refs(schema: JsonValue) -> JsonValue:
+    if isinstance(schema, list):
+        return [_canonicalize_permission_binding_refs(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and (name := _ref_name(ref)) in _PERMISSION_BINDING_SCHEMA_ALIASES:
+        schema = {**schema, "$ref": f"{_SCHEMA_REF_PREFIX}{_PERMISSION_BINDING_SCHEMA_ALIASES[name]}"}
+    return {key: _canonicalize_permission_binding_refs(value) for key, value in schema.items()}
+
+
+def build_permissions_contract_meta(spec: Mapping[str, object]) -> PermissionsContractMeta:
+    """Extract the selected permissions RPC contracts from each installation."""
+
+    paths = _string_object_dict(spec.get("paths"), context="paths")
+    missing = sorted(set(_PERMISSIONS_ROUTES) - paths.keys())
+    if missing:
+        raise ValueError(f"Permissions contract is missing routes: {missing}")
+    schema_roots: set[str] = set()
+    for route, expected_roots in _PERMISSIONS_ROUTES.items():
+        path_item = _string_object_dict(paths[route], context=route)
+        operation = _string_object_dict(path_item.get("post"), context=f"{route}.post")
+        request_schema = None
+        if "requestBody" in operation:
+            request_schema, _ = _route_schema(operation, route=route, request=True)
+        result_schema, _ = _route_schema(operation, route=route, request=False)
+        result_name = _PERMISSION_BINDING_SCHEMA_ALIASES.get(result_schema, result_schema) if result_schema else None
+        if result_schema is None or (request_schema, result_name) != expected_roots:
+            raise ValueError(
+                f"Permissions route {route!r} must reference {expected_roots!r}, "
+                f"got {(request_schema, result_schema)!r}"
+            )
+        if request_schema is not None:
+            schema_roots.add(request_schema)
+        schema_roots.add(result_schema)
+
+    schemas = _schemas(spec)
+    reached: set[str] = set()
+    queue = sorted(schema_roots)
+    normalized_schemas: dict[str, JsonValue] = {}
+    while queue:
+        name = queue.pop(0)
+        if name in reached:
+            continue
+        schema = schemas.get(name)
+        if schema is None:
+            raise ValueError(f"Permissions schema graph references missing component {name!r}")
+        upstream_schema = _normalize_wizard_schema(schema)
+        normalized = _canonicalize_permission_binding_refs(upstream_schema)
+        _audit_pydantic_schema_features(
+            normalized,
+            pointer=f"/schemas/{_json_pointer_token(name)}",
+            contract="Permissions",
+            require_provably_disjoint_one_of=True,
+        )
+        canonical_name = _PERMISSION_BINDING_SCHEMA_ALIASES.get(name, name)
+        if canonical_name in normalized_schemas and normalized != normalized_schemas[canonical_name]:
+            raise ValueError(f"Permissions schema aliases for {canonical_name!r} differ")
+        reached.add(name)
+        normalized_schemas[canonical_name] = normalized
+        queue.extend(sorted(_schema_refs(upstream_schema) - reached - set(queue)))
+    return {
+        "roots": list(_PERMISSIONS_ROOTS),
+        "schemas": dict(sorted(normalized_schemas.items())),
+    }
+
+
+def _permission_properties(schema: JsonValue) -> dict[str, JsonValue]:
+    return cast(dict[str, JsonValue], cast(dict[str, JsonValue], schema)["properties"])
+
+
+def _comparable_permissions_schemas(contract: PermissionsContractMeta) -> dict[str, JsonValue]:
+    """Normalize the read-side differences between Enterprise and the cloud installations."""
+
+    schemas = deepcopy(contract["schemas"])
+    participant = cast(dict[str, JsonValue], schemas["DlsPermissionParticipant"])
+    required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
+    participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
+
+    list_result = cast(dict[str, JsonValue], schemas["ListIamAccessBindingsResult"])
+    access_binding = cast(dict[str, JsonValue], schemas["IamAccessBinding"])
+    subject = cast(dict[str, JsonValue], schemas["IamSubjectWithBindings"])
+    inherited_from = cast(dict[str, JsonValue], _permission_properties(access_binding)["inheritedFrom"])
+    claims = cast(dict[str, JsonValue], _permission_properties(subject)["subjectClaims"])
+    for node in (list_result, access_binding, subject, inherited_from, claims):
+        if node.get("additionalProperties") is False:
+            del node["additionalProperties"]
+    subject_type = cast(dict[str, JsonValue], _permission_properties(claims)["subType"])
+    subject_type["enum"] = [value for value in cast(list[JsonValue], subject_type["enum"]) if value != "_system"]
+
+    # Enterprise spells out the shared-entry permissions. Cloud also returns a
+    # narrower resource permission variant, which remains in the emitted DTO.
+    if "SharedEntryPermissions" in schemas:
+        resource_flags = ("delete", "get", "listAccessBindings", "update", "updateAccessBindings", "use")
+        full_permissions = {
+            "anyOf": [
+                {"$ref": f"{_SCHEMA_REF_PREFIX}SharedEntryPermissions"},
+                {
+                    "properties": {name: {"type": "boolean"} for name in resource_flags},
+                    "required": list(resource_flags),
+                    "type": "object",
+                },
+            ]
+        }
+        entries = cast(dict[str, JsonValue], _permission_properties(schemas["GetPermissionsBulkResult"])["entries"])
+        entry = cast(dict[str, JsonValue], entries["additionalProperties"])
+        for branch in cast(list[JsonValue], entry["anyOf"]):
+            properties = _permission_properties(branch)
+            if properties.get("fullPermissions") == full_permissions:
+                properties["fullPermissions"] = schemas.pop("SharedEntryPermissions")
+                break
+    return schemas
+
+
 def wizard_schema_fingerprint(meta: WizardSchemaMeta) -> str:
     canonical = normalize_json_object(meta, context="Wizard schema metadata")
     return hashlib.sha256(_canonical_json(canonical).encode("utf-8")).hexdigest()
@@ -3281,6 +3431,7 @@ def build_metadata(
     dataset_data_missing: list[str] = []
     chart_data_contracts: list[tuple[str, ChartDataContractMeta]] = []
     chart_data_missing: list[str] = []
+    permissions_contracts: list[tuple[str, PermissionsContractMeta]] = []
     entry_move_contracts: list[tuple[str, EntryMoveContractMeta]] = []
     entry_move_missing: list[str] = []
     entry_revisions_contracts: list[tuple[str, EntryRevisionsContractMeta]] = []
@@ -3334,6 +3485,7 @@ def build_metadata(
             chart_data_missing.append(installation)
         else:
             chart_data_contracts.append((installation, chart_data_contract))
+        permissions_contracts.append((installation, build_permissions_contract_meta(spec)))
         connection_discriminator = _string_object_dict(
             schemas["ConnectionCreate"].get("discriminator"),
             context="ConnectionCreate.discriminator",
@@ -3441,6 +3593,21 @@ def build_metadata(
         if aggregation is not None:
             canonical_chart_data["wizard_aggregation"] = aggregation
         out["chart_data"] = canonical_chart_data
+    if permissions_contracts:
+        canonical_installation, canonical_permissions = max(
+            permissions_contracts, key=lambda item: "SharedEntryPermissions" in item[1]["schemas"]
+        )
+        canonical_comparable_schemas = _comparable_permissions_schemas(canonical_permissions)
+        for installation, candidate in permissions_contracts:
+            if candidate["roots"] != canonical_permissions["roots"] or (
+                candidate != canonical_permissions
+                and (
+                    "SharedEntryPermissions" in candidate["schemas"]
+                    or _comparable_permissions_schemas(candidate) != canonical_comparable_schemas
+                )
+            ):
+                raise ValueError(f"Permissions schemas differ between {canonical_installation!r} and {installation!r}")
+        out["permissions"] = canonical_permissions
     if entry_move_missing:
         raise ValueError(f"moveFolderEntry is missing from installations: {entry_move_missing!r}")
     if entry_move_contracts:
@@ -3543,6 +3710,8 @@ class _PydanticSchemaEmitter:
         strict_write_extra: bool = False,
         empty_object_models: bool = False,
         alias_only_read_schemas: frozenset[str] = frozenset(),
+        wire_name_overrides: Mapping[str, str] | None = None,
+        root_models: frozenset[str] = frozenset(),
     ) -> None:
         self._schemas = schemas
         self._read = read
@@ -3563,6 +3732,8 @@ class _PydanticSchemaEmitter:
         self._payload_paths: set[tuple[str, ...]] = set()
         self._root_level_paths: set[tuple[str, ...]] = set()
         self._payload_root_names: set[str] = set()
+        self._wire_name_overrides = dict(wire_name_overrides or {})
+        self._root_models = root_models
         self._lines: list[str] = []
         self._emitted: set[str] = set()
         self._emitted_components: dict[str, str] = {}
@@ -3688,7 +3859,10 @@ class _PydanticSchemaEmitter:
         self._emitting.add(name)
         annotation = self._annotation(schema, path=path, preferred_name=name)
         if annotation != name:
-            if (
+            if schema_name in self._root_models:
+                self._lines.append(f"class {name}(RootModel[{annotation}]):")
+                self._lines.append("    model_config = ConfigDict(strict=True)")
+            elif (
                 not self._read
                 and not nested_reference
                 and self._contract == "tagged RPC"
@@ -3852,6 +4026,18 @@ class _PydanticSchemaEmitter:
                 if isinstance(discriminator_property, str) and self._contract != "Dashboard":
                     property_name = _wizard_python_field_name(discriminator_property)
                     return f"Annotated[{annotation}, Field(discriminator={property_name!r})]"
+                if self._read and self._contract == "Permissions":
+                    # The success projection can be empty. Discriminate explicit errors
+                    # before tolerant success parsing, including unknown error codes.
+                    for index, branch in enumerate(branch_schemas):
+                        properties = branch.get("properties")
+                        if isinstance(properties, dict) and "error" in properties:
+                            error_model = annotations[index]
+                            return (
+                                f"Annotated[{annotation}, BeforeValidator("
+                                f"lambda value: {error_model}.model_validate(value) "
+                                "if isinstance(value, dict) and 'error' in value else value)]"
+                            )
                 return annotation
 
         if isinstance(schema.get("allOf"), list):
@@ -3885,7 +4071,7 @@ class _PydanticSchemaEmitter:
         if raw_type == "integer":
             return self._with_constraints("int", schema, minimum=True)
         if raw_type == "number":
-            annotation = "int | float" if self._contract == "tagged RPC" else "float"
+            annotation = "int | float" if self._contract in {"Permissions", "tagged RPC"} else "float"
             return self._with_constraints(annotation, schema, minimum=True)
         if raw_type == "boolean":
             return "bool"
@@ -4084,7 +4270,7 @@ class _PydanticSchemaEmitter:
                 raise TypeError(f"{self._contract} schema {'.'.join(path)}.{wire_name} must be an object")
             python_name = self._field_name_overrides.get(
                 (*path, wire_name),
-                _wizard_python_field_name(wire_name),
+                self._wire_name_overrides.get(wire_name, _wizard_python_field_name(wire_name)),
             )
             if self._contract == "tagged RPC" and payload_eligible and python_name == "to_payload":
                 pointer = f"/schemas/{_json_pointer_token(path[0])}/properties/{_json_pointer_token(wire_name)}"
@@ -5335,13 +5521,7 @@ def _emit_rpc_namespace_dto(
             f"tagged RPC generated model name {name!r} collides with existing DTO class {name!r} "
             f"from #/components/schemas/{_json_pointer_token(component)}"
         )
-    prefix_items_helper = """from collections.abc import Mapping
-import re
-from functools import partial
-from pydantic import AfterValidator, RootModel, TypeAdapter
-from typing import Protocol
-
-
+    tagged_rpc_helpers = """
 class _TaggedRpcTypeAdapter(Protocol):
     def validate_python(self, object: object, *, strict: bool) -> object: ...
 
@@ -5380,7 +5560,7 @@ def _validate_tagged_rpc_prefix_items(
         result.append(adapter.validate_python(item, strict=True))
     return result
 """
-    return f"\n{prefix_items_helper}\n{request_models}\n{response_models}".rstrip() + "\n"
+    return f"\n{tagged_rpc_helpers}\n{request_models}\n{response_models}".rstrip() + "\n"
 
 
 def _emit_dataset_data_dto(metadata: Metadata) -> str:
@@ -5493,6 +5673,43 @@ def _emit_entry_state_dto(metadata: Metadata) -> str:
     return f"\n{request_models}\n{response_models}"
 
 
+def _emit_permissions_dto(metadata: Metadata) -> str:
+    contract = metadata.get("permissions")
+    if contract is None:
+        return ""
+    schemas = contract["schemas"]
+    request_models = _PydanticSchemaEmitter(
+        schemas,
+        read=False,
+        contract="Permissions",
+    ).emit(root for root, _ in _PERMISSIONS_ROUTES.values() if root is not None)
+    # Live responses can omit granted metadata required by the published schema.
+    # Keep the upstream contract intact and relax only these read DTO fields.
+    read_schemas = dict(schemas)
+    participant = _string_object_dict(schemas["DlsPermissionParticipant"], context="DlsPermissionParticipant")
+    required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
+    participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
+    read_schemas["DlsPermissionParticipant"] = cast(JsonValue, participant)
+    response_models = _PydanticSchemaEmitter(
+        read_schemas,
+        read=True,
+        contract="Permissions",
+        wire_name_overrides={"__rlsid": "rls_id", "__source": "source", "copy": "can_copy"},
+        model_name_overrides={
+            (
+                "GetPermissionsBulkResult",
+                "entries",
+                "value",
+                "anyOf1",
+                "fullPermissions",
+                "anyOf1",
+            ): "SharedObjectPermissionsReadDTO",
+        },
+        root_models=frozenset({"DlsSuggestResult", "GetEntriesPermissionsResult"}),
+    ).emit(dict.fromkeys(root for _, root in _PERMISSIONS_ROUTES.values()))
+    return f"\n{request_models}\n{response_models}\n"
+
+
 def _emit_entry_move_result_dto(metadata: Metadata) -> str:
     contract = metadata.get("entry_move")
     if contract is None:
@@ -5519,19 +5736,36 @@ def emit_dto(metadata: Metadata) -> str:
     dashboard_dto_block = _emit_dashboard_dto(metadata)
     dataset_data_dto_block = _emit_dataset_data_dto(metadata)
     chart_data_dto_block = _emit_chart_data_dto(metadata)
+    permissions_dto_block = _emit_permissions_dto(metadata)
     entry_move_result_dto_block = _emit_entry_move_result_dto(metadata)
     entry_revisions_dto_block = _emit_entry_revisions_dto(metadata)
     entry_state_dto_block = _emit_entry_state_dto(metadata)
     html_page_dto_block = _emit_html_page_dto(metadata)
     screenshot_dto_block = _emit_screenshot_dto(metadata)
     navigation_dto_block = _emit_navigation_dto()
+    has_tagged_rpcs = bool(metadata.get("rpc_namespaces"))
+    stdlib_imports = ["from collections.abc import Mapping"]
+    typing_imports = {"Annotated", "Any", "Literal"}
+    pydantic_imports = {
+        "AliasChoices",
+        "BaseModel",
+        "BeforeValidator",
+        "ConfigDict",
+        "Field",
+        "RootModel",
+        "model_validator",
+    }
+    if has_tagged_rpcs:
+        stdlib_imports = ["import re", *stdlib_imports, "from functools import partial"]
+        typing_imports.add("Protocol")
+        pydantic_imports.update(("AfterValidator", "TypeAdapter"))
     base_dto_module = f"""# AUTOGENERATED by scripts/generate_sdk.py. Do not edit by hand.
 # ruff: noqa
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Annotated, Any, Literal
-from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+{chr(10).join(stdlib_imports)}
+from typing import {", ".join(sorted(typing_imports))}
+from pydantic import {", ".join(sorted(pydantic_imports))}
 
 from datalens_sdk._runtime.wizard_structure import WizardFieldStructure, WizardVisualizationRegistry
 from datalens_sdk.domain.dataset_types import RawSchemaColumnPayload
@@ -5717,6 +5951,7 @@ class DatasetReadDTO(BaseModel):
         return value
 
 
+{permissions_dto_block}
 {dataset_data_dto_block}
 {chart_data_dto_block}
 class DatasetValidateDTO(BaseModel):
@@ -6061,7 +6296,7 @@ class LicenseSetLimitArgsDTO(BaseModel):
         return {{"value": self.value}}
 {chart_dto_block}{dashboard_dto_block}{entry_revisions_dto_block}{entry_state_dto_block}
 {html_page_dto_block}{screenshot_dto_block}"""
-    if not metadata.get("rpc_namespaces"):
+    if not has_tagged_rpcs:
         return base_dto_module
     reserved_model_names = {
         symbol.get_name()

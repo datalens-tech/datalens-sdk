@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypeAlias
+
+from httpx import HTTPStatusError
 
 if TYPE_CHECKING:
     from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
+    from datalens_sdk.domain.permissions import EntryPermissionsModificationResult
 
 
 @dataclass(slots=True)
@@ -18,6 +21,7 @@ class APIErrorContext:
     request_method: str | None = None
     attempts: int = 1
     retry_after: float | None = None
+    response_status_code: int | None = None  # Actual HTTP status when status_code is synthetic.
 
 
 class DataLensError(Exception):
@@ -79,6 +83,46 @@ class DataLensTransportError(DataLensError):
         super().__init__(f"DataLens transport error (request={method} {url} attempts={attempts}): {reason}")
 
 
+RecursivePermissionsFailurePhase: TypeAlias = Literal["page", "continuation"]
+
+
+class RecursivePermissionsError(DataLensError):
+    """A recursive ACL write stopped during page handling or continuation decoding."""
+
+    def __init__(
+        self,
+        *,
+        entry_id: str,
+        page: int | None,
+        acknowledged: tuple[EntryPermissionsModificationResult, ...],
+        error: Exception,
+        phase: RecursivePermissionsFailurePhase = "page",
+    ) -> None:
+        self.entry_id = entry_id
+        self.page = page
+        self.acknowledged = acknowledged
+        self.error = error
+        self.phase: RecursivePermissionsFailurePhase = phase
+        self.request_id = self._request_id(error)
+        position = "the initial page" if page is None else f"page {page}"
+        request_id = f" x-request-id={self.request_id}" if self.request_id else ""
+        super().__init__(
+            f"Recursive ACL write for {entry_id!r} stopped at {position} during {phase} handling "
+            f"with {len(acknowledged)} acknowledged writes ({type(error).__name__}){request_id}"
+        )
+
+    @staticmethod
+    def _request_id(error: Exception) -> str | None:
+        if isinstance(error, DataLensAPIError):
+            return error.context.request_id
+        # The HTTP transport chains the original status error when a transformer maps it.
+        underlying = error.__cause__ if error.__cause__ is not None else error.__context__
+        if isinstance(underlying, HTTPStatusError):
+            request_id = underlying.response.headers.get("x-request-id")
+            return request_id if isinstance(request_id, str) else None
+        return None
+
+
 class BadRequestError(DataLensAPIError):
     pass
 
@@ -130,6 +174,7 @@ def translate_invalid_response_error(
     request_url: str | None = None,
     request_id: str | None = None,
     attempts: int = 1,
+    response_status_code: int | None = None,
 ) -> InvalidResponseError:
     return InvalidResponseError(
         APIErrorContext(
@@ -140,15 +185,29 @@ def translate_invalid_response_error(
             request_id=request_id,
             request_method="POST" if request_url is not None else None,
             attempts=attempts,
+            response_status_code=response_status_code,
         )
     )
 
 
-def translate_dto_validation_error(*, operation: str, reason: str) -> DTOValidationError:
+def translate_dto_validation_error(
+    *,
+    operation: str,
+    reason: str,
+    request_url: str | None = None,
+    request_id: str | None = None,
+    attempts: int = 1,
+    response_status_code: int | None = None,
+) -> DTOValidationError:
     return DTOValidationError(
         APIErrorContext(
             status_code=502,
             code="ERR.DATALENS_SDK.DTO_VALIDATION",
             message=f"Failed to parse response for {operation}: {reason}",
+            request_url=request_url,
+            request_id=request_id,
+            request_method="POST" if request_url is not None else None,
+            attempts=attempts,
+            response_status_code=response_status_code,
         )
     )
