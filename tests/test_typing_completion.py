@@ -125,8 +125,10 @@ from datalens_sdk import (
     WorkbookUpdate,
 )
 from datalens_sdk._generated.builders.charts import (
+    DonutWizardChartCreate,
     EnterpriseEditorChartCreateFactory,
     LineWizardChartCreate,
+    PieWizardChartCreate,
     WizardChartCreateFactory,
     YacloudAdvancedChartNodeNodeCreate,
     YacloudEditorChartCreateFactory,
@@ -177,6 +179,7 @@ from datalens_sdk.domain import (
     RawDatasetReplace,
     SourceCreate,
 )
+from datalens_sdk.domain.chart_types import DiscretePaletteId, GradientPaletteId, PaletteId
 from datalens_sdk.domain.dataset import SourceBuilder
 from datalens_sdk.domain.fields import FieldRef
 from datalens_sdk.domain.rest_catalog import (
@@ -1538,3 +1541,26 @@ if TYPE_CHECKING:
         assert_type(builder.create(), sdk.DashboardState)
         assert_type(dashboard.create_state("Overview", [{"id": "item", "params": {}}]), sdk.DashboardState)
         assert_type(dashboard.screenshot(state=state), sdk.EntityScreenshot)
+
+
+def _wizard_palette_accepts_string_variables(
+    client: DataLensClientEnterprise,
+    chart: WizardChart,
+    palette_id: str,
+) -> None:
+    location = EntryLocation.path("/Reports")
+    assert_type(
+        client.create.wizard_chart.pie(name="Pie", location=location).palette(id=palette_id), PieWizardChartCreate
+    )
+    assert_type(
+        client.create.wizard_chart.donut(name="Donut", location=location).palette(id=palette_id), DonutWizardChartCreate
+    )
+    assert_type(chart.update.palette(id=palette_id), WizardChartUpdate)
+
+
+def _accept_builtin_wizard_palette(palette_id: DiscretePaletteId | GradientPaletteId) -> None:
+    assert_type(palette_id, DiscretePaletteId | GradientPaletteId)
+
+
+def _wizard_palette_alias_remains_a_builtin_id(palette_id: PaletteId) -> None:
+    _accept_builtin_wizard_palette(palette_id)

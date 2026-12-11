@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- Accept custom categorical palette IDs on Wizard charts. Dimension color
+  updates keep compatible palettes and preserve manual value colors for the
+  same field. The SDK warns when a change clears saved color assignments.
+
 ## 3.3.1 - 2026-12-03
 
 ### Added

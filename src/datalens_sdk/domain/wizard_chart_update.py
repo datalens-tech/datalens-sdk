@@ -341,7 +341,7 @@ class WizardChartUpdate(_ChartMutationsMixin):
         self._description = text
         return self
 
-    def palette(self, *, id: PaletteId) -> Self:
+    def palette(self, *, id: PaletteId | str) -> Self:
         self._check_viz_applicability("palette")
         self._set_palette(id=id)
         return self

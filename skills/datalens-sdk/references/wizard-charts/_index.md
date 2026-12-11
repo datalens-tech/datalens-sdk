@@ -103,7 +103,7 @@ Every cell describes only the installed package's typed public API.
 | `hide_labels()` | `slot_name: Literal['x', 'y']` (`'y2'` also on line), `*, enabled: bool` | CU | CU | CU | CU | CU | CU | — | — | — | — | — | CU | — | — | — | CU | — |
 | `nulls_mode()` | `slot_name` is `'y'` on area/column, `'x'` on bar, and `'y'`/`'y2'` on line; `*, mode: Literal['ignore', 'connect', 'as-0', 'use-previous']` | CU | CU | CU | CU | CU | CU | — | — | — | — | — | CU | — | — | — | — | — |
 | `segments()` | `fields: Sequence[Field]` | CU | CU | — | — | CU | CU | — | — | — | — | — | CU | — | — | — | — | — |
-| `palette()` | `*, id: PaletteId` | CU | CU | CU | CU | CU | CU | — | CU | CU | CU | — | CU | — | CU | CU | CU | CU |
+| `palette()` | `*, id: PaletteId \| str` | CU | CU | CU | CU | CU | CU | — | CU | CU | CU | — | CU | — | CU | CU | CU | CU |
 | `color_by_dimension()` | `field: Field` | CU | CU | CU | CU | CU | CU | — | CU | — | CU | — | CU | — | CU | — | CU | CU |
 | `color_by_measure()` | `field: Field, *, mode: Literal['2-point', '3-point'] \| None = None, palette: GradientPaletteId \| None = None, reversed: bool \| None = None` | — | — | CU | — | CU | — | — | — | CU | — | — | — | — | — | CU | CU | CU |
 | `color_by_measure_name()` | `*, colors_map: Mapping[Field, str] \| None = None` | — | — | CU | — | CU | — | — | — | — | — | — | CU | — | — | — | — | — |

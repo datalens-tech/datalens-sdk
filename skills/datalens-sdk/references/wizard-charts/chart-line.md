@@ -48,7 +48,7 @@ Factory: `client.create.wizard_chart.line(name=..., location=...)`
 | `hide_labels()` | `slot_name: Literal['x', 'y', 'y2'], *, enabled: bool` | CU |
 | `nulls_mode()` | `slot_name: Literal['y', 'y2'], *, mode: Literal['ignore', 'connect', 'as-0', 'use-previous']` | CU |
 | `segments()` | `fields: Sequence[Field]` | CU |
-| `palette()` | `*, id: PaletteId` | CU |
+| `palette()` | `*, id: PaletteId \| str` | CU |
 | `color_by_dimension()` | `field: Field` | CU |
 | `color_by_measure_name()` | `*, colors_map: Mapping[Field, str] \| None = None` | CU |
 | `shape_by_dimension()` | `field: Field, *, shapes_map: Mapping[str, ShapeStyle] \| None = None` | CU |
