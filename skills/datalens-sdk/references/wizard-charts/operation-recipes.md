@@ -382,10 +382,8 @@ chart = chart.update.replace_dataset(old=old_dataset_id, new=new_dataset_id).mod
 
 ### Switching between pie and donut
 
-The SDK rejects `pie → donut` and `donut → pie` locally with
-`DataLensConfigurationError`. An in-place server update that preserves the chart
-ID, compatible settings, and dashboard references is unverified. Raw snapshot
-replacement is also unverified for this change of visualization.
+`change_visualization_to()` rejects `pie → donut` and `donut → pie` with
+`DataLensConfigurationError` before sending an update.
 
 If a new chart ID is acceptable, create the target type with the
 [pie](chart-pie.md) or [donut](chart-donut.md) builder. Reapply the fields and
