@@ -341,12 +341,11 @@ to publish that content. Publishing an existing saved draft or historical
 revision is the separate `publish_revision(rev_id=existing_revision_id)`
 operation on Wizard, Editor, Dashboard, and HTML pages.
 Replace overwrites the supported mutable content without merging it.
-For a dataset replacement, each `execute()` first reads the current target by
-ID, then sends its internal dataset revision if present in the read response.
-The caller needs permission to read and update the target. This read does not
-detect changes made between loading the target object and executing the
-replacement. If the server rejects the write because the revision no longer
-matches, the SDK surfaces that error without retrying. Other replacements are
+For a dataset replacement, each `execute()` first tries to read the current
+target by ID, then sends its internal dataset revision if available. If the
+read returns HTTP 403, the SDK still tries the write without a revision token.
+The write requires update access. The revision check only covers edits made
+after that read, and the SDK surfaces revision mismatches without retrying. Other replacements are
 last-write-wins. Each `build()` or `execute()` performs a new mutation and has
 no idempotency guarantee.
 

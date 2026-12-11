@@ -477,7 +477,7 @@ class DatasetConverter:
 
     @staticmethod
     def from_raw_replace(
-        spec: RawReplaceSpec, *, target_revision_id: str | None, mode: EntryUpdateMode = "save"
+        spec: RawReplaceSpec, *, target_revision_id: str | None = None, mode: EntryUpdateMode = "save"
     ) -> RawDatasetReplaceEnvelope:
         source = DatasetSnapshotView.from_raw(spec.response_snapshot)
         dataset = dataset_content_from_snapshot(source)
