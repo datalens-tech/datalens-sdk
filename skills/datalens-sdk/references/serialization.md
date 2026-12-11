@@ -136,7 +136,16 @@ issues = validate_dashboard_refs(client, client.get.dashboard(by_id=new_dash.id)
 
 ## `raw.replace` is destructive — hard rule 6
 
-`raw.replace` sends the snapshot's content to the target id. It does **not** fetch the target's current state, does **not** merge, and does **not** check for conflicts — pure last-write-wins. Everything on the target that is not in the snapshot is gone after `.execute()`; concurrent edits are silently overwritten. The target keeps its own id, name, and location — only the content is replaced.
+`raw.replace` overwrites the target's supported mutable content with the
+supplied snapshot. The target keeps its own ID, name, and location. There is no
+merge. Replacements of connections, charts, and dashboards are last-write-wins.
+
+For datasets, each `.execute()` tries to read the current target before
+writing. If the read returns an internal dataset revision, the write includes
+it. If the read returns HTTP 403, the SDK tries the write without a revision
+token. Other read errors stop the replacement. The revision check only covers
+edits made after the fresh read, and the SDK surfaces revision mismatches
+without retrying the update. See [datasets.md](datasets.md#the-update-dsl) for error handling.
 
 Per the skill's hard rules, before constructing any `raw.replace` builder:
 
