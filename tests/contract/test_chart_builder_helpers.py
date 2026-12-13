@@ -41,6 +41,17 @@ def _dataset(*guids: str) -> Dataset:
     )
 
 
+def chart_field(guid: str, *, dataset_id: str = "ds1") -> DatasetField:
+    "Return a field read from a loaded chart; such snapshots carry no type."
+    chart = WizardChart(
+        id="pie-1",
+        data={"visualization": {"type": "pie", "dimensions": {"items": [{"guid": guid, "datasetId": dataset_id}]}}},
+    )
+    field = chart.fields.by_guid(guid)
+    assert field.type is None
+    return field
+
+
 def _build(builder: Any) -> dict[str, Any]:
     return cast(dict[str, Any], WizardChartConverter.from_domain_create(builder.to_spec()).to_payload()["data"])
 
@@ -1117,19 +1128,46 @@ class TestIndicatorMetricComparison:
 
         assert _items_in_ph(data, "metricComparison") == [{"guid": cities.guid, "datasetId": "ds1"}]
 
-    @pytest.mark.parametrize("by_guid", [False, True])
-    def test_dimension_without_aggregation_is_rejected(self, by_guid: bool) -> None:
+    @pytest.mark.parametrize("reference", ["dataset_field", "guid", "chart_field", "mapping"])
+    def test_dimension_without_aggregation_is_rejected(self, reference: str) -> None:
         dataset = _dataset("city", "revenue")
-        city = dataset.fields.by_guid("city")
+        references: dict[str, Any] = {
+            "dataset_field": dataset.fields.by_guid("city"),
+            "guid": "city",
+            "chart_field": chart_field("city"),
+            "mapping": {"guid": "city"},
+        }
         builder = (
             _factory.indicator(name="Chart", location=_loc())
             .dataset(dataset)
             .y([dataset.fields.by_guid("revenue")])
-            .metric_comparison(["city" if by_guid else city])
+            .metric_comparison([references[reference]])
         )
 
         with pytest.raises(DataLensConfigurationError, match="'metricComparison' accepts measures only"):
             _build(builder)
+
+    def test_typeless_measure_reference_is_accepted(self) -> None:
+        dataset = _dataset("city", "revenue", "channel", "plan")
+        builder = (
+            _factory.indicator(name="Chart", location=_loc())
+            .dataset(dataset)
+            .y([dataset.fields.by_guid("revenue")])
+            .metric_comparison([chart_field("plan")])
+        )
+
+        assert _items_in_ph(_build(builder), "metricComparison") == [{"guid": "plan", "datasetId": "ds1"}]
+
+    def test_typeless_reference_to_another_dataset_is_not_checked(self) -> None:
+        dataset = _dataset("city", "revenue")
+        builder = (
+            _factory.indicator(name="Chart", location=_loc())
+            .dataset(dataset)
+            .y([dataset.fields.by_guid("revenue")])
+            .metric_comparison([chart_field("city", dataset_id="ds2")])
+        )
+
+        assert _items_in_ph(_build(builder), "metricComparison") == [{"guid": "city", "datasetId": "ds2"}]
 
 
 class TestAddLocalFieldHelper:

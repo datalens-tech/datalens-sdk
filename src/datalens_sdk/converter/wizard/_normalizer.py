@@ -109,6 +109,26 @@ class _Normalizer:
         clone._nullable_update_field_properties = self._nullable_update_field_properties
         return clone
 
+    def field_type(self, snapshot: Mapping[str, object]) -> str | None:
+        "Return the snapshot's field type, looking a missing one up by GUID in local fields and the bound dataset."
+        if snapshot.get("data_type") == "hierarchy":
+            return "HIERARCHY"
+        declared = snapshot.get("type")
+        if isinstance(declared, str):
+            return declared
+        guid = snapshot.get("guid")
+        if not isinstance(guid, str):
+            return None
+        local_type = self._local_fields.get(guid, {}).get("type")
+        if isinstance(local_type, str):
+            return local_type
+        if snapshot.get("datasetId") != self._dataset_id:
+            return None
+        for field in self._fields:
+            if field.guid == guid:
+                return field.type
+        return None
+
     def normalize(self, items: Sequence[WizardFieldRef]) -> list[dict[str, object]]:
         out: list[dict[str, object]] = []
         for item in items:
