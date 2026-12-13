@@ -41,14 +41,35 @@ There is no preliminary metadata fetch for the namespace call.
 
 Both entrypoints execute **by ID**. A loaded chart's `rev_id`, branch pointers,
 and local content are not sent. Loading a historical revision does not pin the
-subsequent data query to that revision. The API does not specify which
-saved/published revision is selected. There is no `rev_id` or `branch`
-argument. The SDK rejects `revId` and `branch` in `params` before HTTP because
-revision selection is unsupported. The SDK cannot select a draft or historical
-revision for export. Do not claim that returned rows belong to the loaded or
-requested revision. This differs from [screenshots](screenshots.md), whose SDK
-request includes the loaded revision for rendering. `dataset.get_dataset_data()`
-also executes by ID; see [dataset data](dataset-data.md).
+subsequent data query to that revision. This differs from
+[screenshots](screenshots.md), whose SDK request includes the loaded revision
+for rendering. `dataset.get_dataset_data()` also executes by ID; see
+[dataset data](dataset-data.md).
+
+## Selecting a revision
+
+```python
+result = client.data.get_chart_data(chart_id="<saved-chart-id>", rev_id="<revision-id>")
+
+result = chart.get_chart_data(branch="saved")
+```
+
+Both entrypoints accept one revision selector as a keyword argument.
+`rev_id` runs one revision; take the ID from `chart.get_revisions()` or from
+`chart.rev_id` to run the revision loaded into the object. `branch="saved"`
+runs the latest saved revision and `branch="published"` the latest published
+one. `rev_id` and `branch` are mutually exclusive: passing both, an empty
+`rev_id`, or an unknown `branch` raises `DataLensValidationError` before HTTP.
+
+Without a selector the API does not specify which
+saved/published revision is selected. Do not claim that returned rows belong to the loaded or
+requested revision unless the call passed that selector. The SDK rejects `revId` and
+`branch` in `params`; use the arguments instead.
+
+The server can require more access for draft and historical revisions.
+Historical Editor revisions need Developer Mode access where the installation
+enforces it. With strict QL enforcement, draft and historical QL revisions
+need additional permissions on the connection.
 
 `chart.to_file(...)` serializes the chart definition, not its returned data.
 This operation returns tables in memory. It does not provide CSV/XLSX, pandas,
@@ -69,7 +90,7 @@ and sequences containing non-string items fail locally.
 
 Only caller parameters are sent under `params`. The SDK does not add page,
 theme, dashboard state, or revision parameters. It rejects `revId` and `branch`
-for unsupported revision selection, and rejects `tab` and `state` because
+because the `rev_id` and `branch` arguments select the revision, and rejects `tab` and `state` because
 dashboard tabs and saved selector states are not chart-data parameters. All
 four names fail with `DataLensValidationError` before HTTP; remove them from
 `params`. Empty names and names beginning with `_` remain accepted, unlike

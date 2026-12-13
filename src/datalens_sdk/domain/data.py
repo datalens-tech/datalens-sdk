@@ -7,6 +7,7 @@ from typing_extensions import Self
 
 from datalens_sdk.domain.common_types import SortDirection
 from datalens_sdk.domain.dataset_types import WhereOperation
+from datalens_sdk.domain.entry_types import EntryBranch, validate_revision_selector
 from datalens_sdk.domain.fields import DatasetField, FieldRef
 from datalens_sdk.errors import DataLensValidationError
 from datalens_sdk.serialization.json_types import JsonValue
@@ -91,10 +92,13 @@ class DatasetDataQuery:
     sort: tuple[DatasetDataSort, ...] = ()
     limit: int = 500
     offset: int | None = None
+    rev_id: str | None = None
+    branch: EntryBranch | None = None
 
     def __post_init__(self) -> None:
         if not self.dataset_id:
             raise DataLensValidationError("dataset_id must not be empty")
+        validate_revision_selector(rev_id=self.rev_id, branch=self.branch)
         if not self.columns:
             raise DataLensValidationError("columns must contain at least one field")
         if not 1 <= self.limit <= 100000:
@@ -125,6 +129,8 @@ class DatasetDataQuery:
         sort: Sequence[DatasetDataSort] = (),
         limit: int = 500,
         offset: int | None = None,
+        rev_id: str | None = None,
+        branch: EntryBranch | None = None,
     ) -> Self:
         if isinstance(columns, str):
             raise DataLensValidationError("columns must be a sequence of field references, not a string")
@@ -136,6 +142,8 @@ class DatasetDataQuery:
             sort=tuple(sort),
             limit=limit,
             offset=offset,
+            rev_id=rev_id,
+            branch=branch,
         )
 
     def column_guids(self) -> tuple[str, ...]:

@@ -211,8 +211,10 @@ result = chart.get_chart_data(params={"region": ["East", "West"], "year": "2026"
 `ChartData` is a union of `WizardChartData`, `QLChartData`, and `EditorChartData`.
 Narrow on `result.chart_type` to get the corresponding column type. Each item
 in `result.results` is a `ChartDataTable` with an ordered `schema` and positional
-`rows`. The SDK preserves multiple tables, duplicate column names, JSON cells,
-and numeric strings without coercion.
+`rows`. An Editor chart without a tabular result returns `EditorChartRawData`
+items instead, so check the item type before reading `schema`. The SDK
+preserves multiple tables, duplicate column names, JSON cells, and numeric
+strings without coercion.
 
 Yandex Cloud Wizard pivot reads return a flat table per aggregation level.
 `table.aggregation` exposes the level (`detail`, `subtotal`, or `total`) and the
@@ -221,13 +223,14 @@ export. To keep subtotals and totals, export the tables with their aggregation
 metadata. `aggregation` is `None` when the response omits it.
 
 Both methods execute by ID: the loaded revision and local edits are not sent,
-and saved/published selection is unspecified. Revision selection is unsupported:
-`revId` and `branch` in `params` raise `DataLensValidationError` before HTTP.
-`tab` and `state` are also rejected because dashboard controls are not chart-data
-parameters. Remove these names from `params`; a loaded draft or historical
-revision does not pin the returned data. `dataset.get_dataset_data()` also
-executes by ID. `chart.to_file(...)` exports the definition rather than these
-tables. Runtime params are strings or sequences of strings; `None`
+so a loaded draft or historical revision does not pin the returned data. Pass
+`rev_id="..."` to run one revision, or `branch="saved"` or `branch="published"`
+to run the latest one on that branch. The two arguments are mutually exclusive,
+and without them saved/published selection is unspecified.
+`dataset.get_dataset_data()` takes the same arguments. `revId` and `branch` in
+`params` raise `DataLensValidationError` before HTTP, as do `tab` and `state`,
+because dashboard controls are not chart-data parameters.
+`chart.to_file(...)` exports the definition rather than these tables. Runtime params are strings or sequences of strings; `None`
 omits params and `{}` sends an empty object. There is no dataset default limit,
 automatic pagination, or CSV/XLSX export. The example names `region` and
 `year` assume that the chart reads those keys; see the [runtime parameter guidance](skills/datalens-sdk/references/parameters.md#runtime-chart-parameters)

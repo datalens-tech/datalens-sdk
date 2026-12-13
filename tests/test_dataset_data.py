@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from functools import partial
 import json
 from typing import cast
 
@@ -306,6 +308,63 @@ def test_dataset_bound_data_ignores_loaded_revision_and_local_state() -> None:
     assert dataset.get_dataset_data(columns=["sales"]).rows == ((1,), (2, 3))
     assert [request.url.path for request in recorder.requests] == ["/rpc/getDatasetData"]
     assert recorder.request_json() == {"datasetId": "dataset-1", "columns": ["sales"], "limit": 500}
+
+
+@pytest.mark.parametrize("client_cls", [dl.DataLensClientYC, dl.DataLensClientEnterprise])
+@pytest.mark.parametrize(
+    ("selector", "wire"),
+    [
+        ({"rev_id": "rev-7"}, {"revId": "rev-7"}),
+        ({"branch": "saved"}, {"branch": "saved"}),
+        ({"branch": "published"}, {"branch": "published"}),
+        ({"rev_id": None, "branch": None}, {}),
+    ],
+)
+def test_dataset_data_sends_the_revision_selector(
+    client_cls: type[dl.DataLensClientYC] | type[dl.DataLensClientEnterprise],
+    selector: dict[str, str | None],
+    wire: dict[str, str],
+) -> None:
+    empty: dict[str, object] = {"schema": [], "rows": []}
+    recorder = RecordedTransport([httpx.Response(200, json=empty), httpx.Response(200, json=empty)])
+    client = client_cls(auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler))
+    dataset = dl.Dataset(id="dataset-1", raw={"revId": "loaded"}, _operations=client.dataset_ops)
+
+    cast(Callable[..., object], client.data.get_dataset_data)(dataset_id="dataset-1", columns=["sales"], **selector)
+    cast(Callable[..., object], dataset.get_dataset_data)(columns=["sales"], **selector)
+
+    expected = {"datasetId": "dataset-1", "columns": ["sales"], "limit": 500, **wire}
+    assert [json.loads(request.content) for request in recorder.requests] == [expected, expected]
+
+
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize(
+    ("selector", "message"),
+    [
+        ({"rev_id": "rev-7", "branch": "saved"}, "mutually exclusive"),
+        ({"rev_id": ""}, "rev_id must be a non-empty string"),
+        ({"rev_id": 7}, "rev_id must be a non-empty string"),
+        ({"branch": "draft"}, "branch must be one of"),
+    ],
+)
+def test_dataset_data_rejects_invalid_revision_selectors_before_http(
+    bound: bool,
+    selector: dict[str, object],
+    message: str,
+) -> None:
+    recorder = RecordedTransport([])
+    client = dl.DataLensClientYC(auth=None, transport=httpx.MockTransport(recorder.handler))
+    dataset = dl.Dataset(id="dataset-1", _operations=client.dataset_ops)
+
+    get_dataset_data = (
+        partial(cast(Callable[..., object], dataset.get_dataset_data))
+        if bound
+        else partial(cast(Callable[..., object], client.data.get_dataset_data), dataset_id="dataset-1")
+    )
+    with pytest.raises(dl.DataLensValidationError, match=message):
+        get_dataset_data(columns=["sales"], **selector)
+
+    assert recorder.requests == []
 
 
 def test_dataset_request_dto_error_retains_existing_exception() -> None:
