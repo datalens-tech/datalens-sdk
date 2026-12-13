@@ -302,9 +302,12 @@ def test_dataset_bound_data_ignores_loaded_revision_and_local_state() -> None:
     client = dl.DataLensClientYC(auth=None, transport=httpx.MockTransport(recorder.handler))
     dataset = dl.Dataset(
         id="dataset-1",
-        raw={"revId": "historical", "savedId": "saved", "publishedId": "published"},
+        rev_id="historical",
+        saved_id="saved",
+        published_id="published",
         _operations=client.dataset_ops,
     )
+    assert (dataset.rev_id, dataset.saved_id, dataset.published_id) == ("historical", "saved", "published")
     assert dataset.get_dataset_data(columns=["sales"]).rows == ((1,), (2, 3))
     assert [request.url.path for request in recorder.requests] == ["/rpc/getDatasetData"]
     assert recorder.request_json() == {"datasetId": "dataset-1", "columns": ["sales"], "limit": 500}
@@ -328,7 +331,8 @@ def test_dataset_data_sends_the_revision_selector(
     empty: dict[str, object] = {"schema": [], "rows": []}
     recorder = RecordedTransport([httpx.Response(200, json=empty), httpx.Response(200, json=empty)])
     client = client_cls(auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler))
-    dataset = dl.Dataset(id="dataset-1", raw={"revId": "loaded"}, _operations=client.dataset_ops)
+    dataset = dl.Dataset(id="dataset-1", rev_id="loaded", _operations=client.dataset_ops)
+    assert dataset.rev_id == "loaded"
 
     cast(Callable[..., object], client.data.get_dataset_data)(dataset_id="dataset-1", columns=["sales"], **selector)
     cast(Callable[..., object], dataset.get_dataset_data)(columns=["sales"], **selector)
