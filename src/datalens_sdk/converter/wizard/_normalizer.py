@@ -119,9 +119,12 @@ class _Normalizer:
         guid = snapshot.get("guid")
         if not isinstance(guid, str):
             return None
-        local_type = self._local_fields.get(guid, {}).get("type")
-        if isinstance(local_type, str):
-            return local_type
+        local = self._local_fields.get(guid)
+        # The local-field map is also keyed by title, so a hit may belong to another field.
+        if local is not None and local.get("guid") == guid:
+            local_type = local.get("type")
+            if isinstance(local_type, str):
+                return local_type
         if snapshot.get("datasetId") != self._dataset_id:
             return None
         for field in self._fields:

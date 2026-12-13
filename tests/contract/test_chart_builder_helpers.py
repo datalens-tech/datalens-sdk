@@ -1169,6 +1169,33 @@ class TestIndicatorMetricComparison:
 
         assert _items_in_ph(_build(builder), "metricComparison") == [{"guid": "city", "datasetId": "ds2"}]
 
+    def test_local_measure_titled_like_a_dimension_guid_does_not_hide_the_dimension(self) -> None:
+        dataset = _dataset("city", "revenue")
+        local = WizardLocalField.measure(title="city", formula="SUM([field_revenue])", guid="local-measure")
+        builder = (
+            _factory.indicator(name="Chart", location=_loc())
+            .dataset(dataset)
+            .add_local_field(local)
+            .y([dataset.fields.by_guid("revenue")])
+            .metric_comparison([chart_field("city")])
+        )
+
+        with pytest.raises(DataLensConfigurationError, match="'metricComparison' accepts measures only"):
+            _build(builder)
+
+    def test_local_dimension_titled_like_a_measure_guid_does_not_hide_the_measure(self) -> None:
+        dataset = _dataset("city", "revenue", "channel", "plan")
+        local = WizardLocalField.dimension(title="plan", formula="[field_city]", guid="local-dimension")
+        builder = (
+            _factory.indicator(name="Chart", location=_loc())
+            .dataset(dataset)
+            .add_local_field(local)
+            .y([dataset.fields.by_guid("revenue")])
+            .metric_comparison([chart_field("plan")])
+        )
+
+        assert _items_in_ph(_build(builder), "metricComparison") == [{"guid": "plan", "datasetId": "ds1"}]
+
 
 class TestAddLocalFieldHelper:
     def test_local_field_factories_create_stable_hashable_handles(self) -> None:
