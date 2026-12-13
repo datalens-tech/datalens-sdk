@@ -1529,8 +1529,12 @@ if TYPE_CHECKING:
             assert_type(result.results[0].schema[0].type, str)
         else:
             assert_type(result, sdk.EditorChartData)
-            assert_type(result.results[0], sdk.ChartDataTable[sdk.EditorChartDataColumn])
-            assert_type(result.results[0].schema[0].name, str)
+            editor_result = result.results[0]
+            assert_type(editor_result, sdk.ChartDataTable[sdk.EditorChartDataColumn] | sdk.EditorChartRawData)
+            if isinstance(editor_result, sdk.EditorChartRawData):
+                assert_type(editor_result.data, sdk.JsonValue)
+            else:
+                assert_type(editor_result.schema[0].name, str)
 
     def _check_dashboard_state_types(dashboard: sdk.Dashboard, field: sdk.DatasetField) -> None:
         state = dashboard.get_state("hash", tab="Overview", strict=True)

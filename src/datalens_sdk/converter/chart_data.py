@@ -14,11 +14,13 @@ from datalens_sdk.domain.chart_data import (
     ChartDataTable,
     EditorChartData,
     EditorChartDataColumn,
+    EditorChartRawData,
     QLChartData,
     QLChartDataColumn,
     WizardChartData,
     WizardChartDataColumn,
 )
+from datalens_sdk.serialization.json_types import normalize_json_value
 
 
 class ChartDataWriteDTOProtocol(Protocol):
@@ -78,9 +80,19 @@ class QLReadDTOProtocol(Protocol):
     results: Sequence[TableReadDTOProtocol[QLColumnReadDTOProtocol]]
 
 
+class EditorRawDataPayloadReadDTOProtocol(Protocol):
+    @property
+    def data(self) -> object: ...
+
+
+class EditorRawDataReadDTOProtocol(Protocol):
+    @property
+    def raw_data(self) -> EditorRawDataPayloadReadDTOProtocol: ...
+
+
 class EditorReadDTOProtocol(Protocol):
     chart_type: Literal["editor"]
-    results: Sequence[TableReadDTOProtocol[EditorColumnReadDTOProtocol]]
+    results: Sequence[TableReadDTOProtocol[EditorColumnReadDTOProtocol] | EditorRawDataReadDTOProtocol]
 
 
 def _wizard_table_aggregation(table: TableReadDTOProtocol[WizardColumnReadDTOProtocol]) -> ChartDataAggregation | None:
@@ -89,6 +101,24 @@ def _wizard_table_aggregation(table: TableReadDTOProtocol[WizardColumnReadDTOPro
     if aggregation is None:
         return None
     return ChartDataAggregation(type=aggregation.type, group_by=tuple(aggregation.group_by))
+
+
+def editor_chart_result(
+    result: TableReadDTOProtocol[EditorColumnReadDTOProtocol] | EditorRawDataReadDTOProtocol,
+    *,
+    index: int,
+) -> ChartDataTable[EditorChartDataColumn] | EditorChartRawData:
+    # Generated DTO modules that predate rawData results contain tables only.
+    raw_data = cast(EditorRawDataPayloadReadDTOProtocol | None, getattr(result, "raw_data", None))
+    if raw_data is not None:
+        return EditorChartRawData(
+            data=normalize_json_value(raw_data.data, context=f"Chart data result {index} rawData")
+        )
+    table = cast(TableReadDTOProtocol[EditorColumnReadDTOProtocol], result)
+    return ChartDataTable(
+        schema=tuple(EditorChartDataColumn(name=column.name) for column in table.columns),
+        rows=normalize_data_rows(table.rows, context=f"Chart data table {index}"),
+    )
 
 
 class ChartDataConverter:
@@ -142,10 +172,6 @@ class ChartDataConverter:
             )
         return EditorChartData(
             results=tuple(
-                ChartDataTable(
-                    schema=tuple(EditorChartDataColumn(name=column.name) for column in table.columns),
-                    rows=normalize_data_rows(table.rows, context=f"Chart data table {table_index}"),
-                )
-                for table_index, table in enumerate(result.results)
+                editor_chart_result(item, index=result_index) for result_index, item in enumerate(result.results)
             )
         )

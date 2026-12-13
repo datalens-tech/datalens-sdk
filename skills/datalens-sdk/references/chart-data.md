@@ -108,6 +108,15 @@ tables are valid.
 | `QLChartData` | `QLChartDataColumn` | `name`, string `type` |
 | `EditorChartData` | `EditorChartDataColumn` | `name` |
 
+An `EditorChartData` result is either a `ChartDataTable` or an
+`EditorChartRawData`. The server returns a table for `Editor.setRawData()`
+output, for Table charts (without footers), and for Gravity Charts, which use
+series-specific columns. Other Editor charts return `EditorChartRawData`, whose
+`data` holds the chart-specific JSON or `None`. Check
+`isinstance(item, EditorChartRawData)` before reading `schema` or `rows`.
+The shape of `data` depends on the chart, so do not assume keys. Converted
+HTML cells in a table arrive as `{"type": "html", "content": ...}`.
+
 Narrow on `chart_type` before using family-specific column fields. The type
 of the loaded chart is not a guarantee of the server's response variant.
 Column names can repeat, so do not convert rows to dictionaries keyed by name.
@@ -149,8 +158,10 @@ server when the export includes them.
 
 ## Server limits and failures
 
-Editor sources must provide raw data through `Editor.setRawData()`. A visible
-chart alone does not establish that raw data is available. Do not infer an Editor failure from an empty result alone.
+Call `Editor.setRawData()` in the Editor source when the export needs a
+stable table. Without it the result depends on the visualization and can be an
+`EditorChartRawData`. The server limits each raw payload to 262,144 bytes of
+UTF-8 JSON. Do not infer an Editor failure from an empty result alone.
 Editor `module` resources contain reusable JavaScript and never have chart
 data. Where an installation exposes Modules, exclude them from data export;
 adding `Editor.setRawData()` does not turn a Module into a visual chart.

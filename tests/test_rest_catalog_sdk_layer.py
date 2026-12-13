@@ -31,7 +31,7 @@ from datalens_sdk.http import DataLensHTTPClient
 
 
 def test_rest_catalog_list_options_normalize_filters_and_preserve_explicit_values() -> None:
-    filters = ["name='analytics'", "createdById='user-1'"]
+    filters = ['name="analytics"', 'created_by_id="user-1"']
 
     options = RestCatalogListOptions.create(
         cloud_environment_id="environment-1",
@@ -42,11 +42,11 @@ def test_rest_catalog_list_options_normalize_filters_and_preserve_explicit_value
         page_size=0,
         page_token="",
     )
-    filters.append("name='later'")
+    filters.append('name="later"')
 
     assert options == RestCatalogListOptions(
         cloud_environment_id="environment-1",
-        filters=("name='analytics'", "createdById='user-1'"),
+        filters=('name="analytics"', 'created_by_id="user-1"'),
         include_permissions=False,
         sort_by="created_at",
         order="desc",
@@ -55,7 +55,7 @@ def test_rest_catalog_list_options_normalize_filters_and_preserve_explicit_value
     )
 
 
-@pytest.mark.parametrize("filters", ["name='analytics'", b"name='analytics'"])
+@pytest.mark.parametrize("filters", ['name="analytics"', b'name="analytics"'])
 def test_rest_catalog_list_options_reject_invalid_semantic_arguments_for_scalar_filters(filters: object) -> None:
     with pytest.raises(DataLensValidationError) as raised:
         RestCatalogListOptions.create(filters=cast(list[str], filters))
@@ -219,7 +219,7 @@ def test_rest_catalog_list_serializes_environment_filters_permissions_and_sortin
     service, http_client = _catalog_service(recorder)
     options = RestCatalogListOptions.create(
         cloud_environment_id="environment-1",
-        filters=["name='analytics'"],
+        filters=['name="analytics"'],
         include_permissions=include_permissions,
         sort_by=sort_by,
         order=order,
@@ -232,7 +232,7 @@ def test_rest_catalog_list_serializes_environment_filters_permissions_and_sortin
     assert recorder.bodies() == [
         {
             "cloudEnvironmentId": "environment-1",
-            "filter": ["name='analytics'"],
+            "filter": ['name="analytics"'],
             "includePermissions": include_permissions,
             "sortBy": wire_sort,
             "reverseOrder": reverse,
@@ -645,7 +645,7 @@ def test_yc_list_rest_catalogs_dispatches_read_with_public_options(
     with client:
         pager = client.list.rest_catalogs(
             cloud_environment_id="environment-1",
-            filters=["name='analytics'"],
+            filters=['name="analytics"'],
             include_permissions=False,
         )
         assert recorder.requests == []
@@ -656,7 +656,7 @@ def test_yc_list_rest_catalogs_dispatches_read_with_public_options(
     assert recorder.bodies() == [
         {
             "cloudEnvironmentId": "environment-1",
-            "filter": ["name='analytics'"],
+            "filter": ['name="analytics"'],
             "includePermissions": False,
             "pageSize": 100,
             "reverseOrder": False,
@@ -666,7 +666,7 @@ def test_yc_list_rest_catalogs_dispatches_read_with_public_options(
 
 @pytest.mark.parametrize(
     ("argument", "value"),
-    [("filters", "name='analytics'"), ("cloud_environment_id", ""), ("sort_by", "invalid"), ("order", "invalid")],
+    [("filters", 'name="analytics"'), ("cloud_environment_id", ""), ("sort_by", "invalid"), ("order", "invalid")],
 )
 def test_yc_rest_catalog_invalid_options_fail_before_http(argument: str, value: str) -> None:
     recorder = RecordedCatalogTransport()
@@ -676,6 +676,20 @@ def test_yc_rest_catalog_invalid_options_fail_before_http(argument: str, value: 
         cast(Callable[..., object], client.list.rest_catalogs)(**{argument: value})
 
     assert type(raised.value) is DataLensValidationError
+    assert recorder.requests == []
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["name='analytics'", 'createdById="user-1"', 'name="a"b"', f'name="{"a" * 200}"'],
+)
+def test_yc_rest_catalog_list_rejects_filters_outside_the_documented_form_before_http(expression: str) -> None:
+    recorder = RecordedCatalogTransport()
+    client = DataLensClientYC(auth=None, transport=httpx.MockTransport(recorder.handle))
+
+    with client, pytest.raises(DTOValidationError):
+        list(client.list.rest_catalogs(filters=[expression]))
+
     assert recorder.requests == []
 
 

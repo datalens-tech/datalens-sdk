@@ -28,9 +28,25 @@
   default page size unless `modify()` sets `page_size`. If traversal stops,
   `RecursivePermissionsError` reports the stopped page, failure phase,
   acknowledged receipts, original exception and available request ID.
+- Return Editor chart results that have no table as `EditorChartRawData`.
+  `EditorChartData.results` items are now `ChartDataTable` or
+  `EditorChartRawData`, so check the item type before reading `schema` or
+  `rows`. Charts that call `Editor.setRawData()` still return tables.
+- Add `metric_comparison()` to the typed Wizard indicator create builder. It
+  sets the secondary value compared with the KPI.
+
+### Changed
+
+- Validate REST catalog list filters against the API form before HTTP. A
+  filter is `name="…"` or `created_by_id="…"`, at most 200 characters, with at
+  most 100 filters per request. Other forms raise `DTOValidationError`.
 
 ### Fixed
 
+- Refresh the Yandex Cloud OpenAPI snapshot and align the shared Enterprise
+  contracts with it. Generation accepts `exclusiveMinimum` in tagged RPC
+  schemas, mutually exclusive request properties, and `minLength`, `pattern`,
+  and `writeOnly` in Wizard schemas.
 - Apply the request timeout to HTTP writes and connection-pool acquisition.
   All four HTTP phase limits use the remaining retry budget.
 - Preserve the configured base URL path prefix in transport error URLs and

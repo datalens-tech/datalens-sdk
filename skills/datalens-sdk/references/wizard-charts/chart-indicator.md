@@ -10,6 +10,7 @@ Factory: `client.create.wizard_chart.indicator(name=..., location=...)`
 | Public setter | Field group | Role | Required | Capacity |
 | --- | --- | --- | --- | --- |
 | `y()` | `measures` | single KPI measure | yes | 1 |
+| `metric_comparison()` | `metricComparison` | secondary value compared with the KPI, measures only | no | not specified |
 
 ## Fluent operations
 
@@ -20,6 +21,7 @@ Factory: `client.create.wizard_chart.indicator(name=..., location=...)`
 | `client.create.wizard_chart.indicator()` | `name: str`, `location: EntryLocation` | C |
 | `dataset()` | `dataset: Dataset` | C |
 | `y()` | `fields: Sequence[Field]` | CU |
+| `metric_comparison()` | `fields: Sequence[Field]` | C |
 | `measures()` | `fields: Sequence[Field]` | U |
 | `add_aggregated_measure()` | `field: WizardAggregatedMeasure` | CU |
 | `add_local_field()` | `field: WizardLocalField` | CU |
@@ -90,6 +92,10 @@ chart = (
   `chart.visualization_id == "metric"`; do not use that value as a factory
   method name.
 - `y` sets the required measure field, which has capacity 1.
+- `metric_comparison` sets the optional secondary value shown next to the KPI.
+  It accepts measures only and is available on create. The comparison period,
+  calculation mode, and appearance have no typed setter, and there is no
+  update setter.
 - A generic `labels()` slot operation, sorting, palettes, color
   encodings, and axes are not supported. `labels_position()` is supported for
   positioning the indicator value. `font_color()` requires `#RRGGBB`.

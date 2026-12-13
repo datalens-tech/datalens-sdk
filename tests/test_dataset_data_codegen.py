@@ -64,6 +64,30 @@ def test_dataset_data_dto_fields_and_types_follow_openapi(tmp_path: Path) -> Non
     assert "alias='schema'" in block
 
 
+def test_dataset_data_dto_rejects_properties_excluded_by_not_required(tmp_path: Path) -> None:
+    spec = _load_spec()
+    request_schema, _ = _dataset_data_schemas(spec)
+    request_properties = cast(dict[str, dict[str, object]], request_schema["properties"])
+    request_properties["revId"] = {"type": "string", "minLength": 1}
+    request_properties["branch"] = {"type": "string", "enum": ["saved", "published"]}
+    request_schema["not"] = {"required": ["branch", "revId"]}
+
+    block = _dataset_data_block(_write_spec(tmp_path, spec))
+
+    assert '@model_validator(mode="after")' in block
+    assert "if {'branch', 'rev_id'} <= self.model_fields_set:" in block
+    assert 'raise ValueError("branch and revId are mutually exclusive")' in block
+
+
+def test_dataset_data_codegen_rejects_unrepresentable_not_constraint(tmp_path: Path) -> None:
+    spec = _load_spec()
+    request_schema, _ = _dataset_data_schemas(spec)
+    request_schema["not"] = {"required": ["datasetId", "columns"]}
+
+    with pytest.raises(ValueError, match=r"getDatasetData schema feature at /schemas/DatasetDataArgs/not"):
+        codegen.build_metadata({"yacloud": _write_spec(tmp_path, spec)})
+
+
 def test_dataset_data_codegen_resolves_local_schema_refs(tmp_path: Path) -> None:
     spec = _load_spec()
     _, response_schema = _dataset_data_schemas(spec)

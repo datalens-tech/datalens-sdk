@@ -41,7 +41,7 @@ class WizardVisualizationTransition(TypedDict):
 # referenced carrier is validated against the generated structure before use.
 WIZARD_VISUALIZATION_SEMANTICS: dict[str, WizardVisualizationSemantics] = {
     "metric": {
-        "slot_aliases": {"y": "measures"},
+        "slot_aliases": {"y": "measures", "metric_comparison": "metricComparison"},
     },
     "line": {
         "slot_aliases": {},

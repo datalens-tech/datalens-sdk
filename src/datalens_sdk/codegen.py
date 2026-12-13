@@ -123,6 +123,12 @@ _DATASET_DATA_ROUTE = "/rpc/getDatasetData"
 _DATASET_DATA_ROOTS = ("DatasetDataArgs", "DatasetData")
 _CHART_DATA_ROUTE = "/rpc/getChartData"
 _CHART_DATA_ROOTS = ("GetChartDataArgs", "GetChartDataResult")
+_EDITOR_CHART_DATA_TABLE = "GetEditorChartDataTable"
+_EDITOR_CHART_DATA_RAW = "GetEditorChartDataRaw"
+_EDITOR_CHART_DATA_BRANCHES = {
+    frozenset({"rows", "schema"}): _EDITOR_CHART_DATA_TABLE,
+    frozenset({"rawData"}): _EDITOR_CHART_DATA_RAW,
+}
 _CHART_DATA_VARIANTS = {
     "wizard": "GetWizardChartDataResult",
     "ql": "GetQLChartDataResult",
@@ -187,17 +193,27 @@ _SCHEMA_SUPPORTED_KEYS = frozenset(
         "type",
     }
 )
-_WIZARD_SCHEMA_SUPPORTED_KEYS = frozenset({"default", "maximum", "minimum"})
+_WIZARD_SCHEMA_SUPPORTED_KEYS = frozenset({"default", "maximum", "minLength", "minimum", "pattern", "writeOnly"})
 _DASHBOARD_SCHEMA_SUPPORTED_KEYS = frozenset({"discriminator", "maxItems", "minItems", "minLength", "minimum"})
 _PERMISSIONS_SCHEMA_SUPPORTED_KEYS = frozenset({"minItems", "maxItems"})
-_DATASET_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"maximum", "minItems", "minLength", "minimum"})
-_CHART_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"discriminator", "minLength", "minimum", "minItems"})
+_DATASET_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"maximum", "minItems", "minLength", "minimum", "not"})
+_CHART_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"discriminator", "minLength", "minimum", "minItems", "not"})
 _ENTRY_REVISIONS_SCHEMA_SUPPORTED_KEYS = frozenset({"default", "maximum", "maxItems", "minItems", "minimum"})
 _ENTRY_STATE_SCHEMA_SUPPORTED_KEYS = frozenset({"minLength"})
 _HTML_PAGE_SCHEMA_SUPPORTED_KEYS = frozenset({"maxLength"})
 _SCREENSHOT_SCHEMA_SUPPORTED_KEYS = frozenset({"exclusiveMinimum", "maximum"})
 _TAGGED_RPC_SCHEMA_SUPPORTED_KEYS = frozenset(
-    {"discriminator", "minLength", "maxLength", "pattern", "minimum", "maximum", "minItems", "maxItems"}
+    {
+        "discriminator",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "minItems",
+        "maxItems",
+    }
 )
 
 
@@ -573,6 +589,29 @@ def _schema_pointer(pointer: str, key: str | int) -> str:
     return f"{pointer}/{_json_pointer_token(str(key))}"
 
 
+def mutually_exclusive_properties(schema: Mapping[str, object], *, pointer: str, contract: str) -> tuple[str, ...]:
+    """Return the optional properties that ``not: {required: [...]}`` forbids from appearing together."""
+    if "not" not in schema:
+        return ()
+    negated = schema["not"]
+    names = negated.get("required") if isinstance(negated, Mapping) and set(negated) == {"required"} else None
+    properties = schema.get("properties")
+    required = schema.get("required")
+    if (
+        not isinstance(names, list)
+        or len(names) < 2
+        or len(set(names)) != len(names)
+        or not isinstance(properties, Mapping)
+        or any(name not in properties for name in names)
+        or (isinstance(required, list) and any(name in required for name in names))
+    ):
+        raise ValueError(
+            f"Unsupported behavior-bearing {contract} schema feature at {_schema_pointer(pointer, 'not')}: "
+            "only not.required over two or more declared optional properties is supported"
+        )
+    return tuple(names)
+
+
 def _wizard_schema_feature_state(key: str) -> _WizardSchemaFeatureState:
     if key.startswith("x-datalens-"):
         return _WizardSchemaFeatureState.SEMANTIC_UNSUPPORTED
@@ -788,6 +827,13 @@ def _audit_tagged_rpc_pattern(pattern: str, *, pointer: str, contract: str) -> N
             raise ValueError(f"Unsupported tagged RPC pattern at {pointer}: Python-only possessive quantifier")
 
 
+def python_wizard_pattern(pattern: str) -> str:
+    """Move an ECMAScript ``/i`` flag that the published spec leaves inside the pattern text into an inline flag."""
+    if pattern.endswith("$/i"):
+        return f"(?i){pattern.removesuffix('/i')}"
+    return pattern
+
+
 def _python_tagged_rpc_pattern(pattern: str) -> str:
     """Translate supported ECMAScript regex escapes to Python equivalents."""
     result: list[str] = []
@@ -871,10 +917,16 @@ def _audit_pydantic_schema_features(
             f"{contract} schema feature at {_schema_pointer(pointer, 'type')} must contain supported JSON Schema types"
         )
     if contract == "Wizard":
-        for constraint in ("minimum", "maximum"):
+        wizard_constraint_types = {
+            "minimum": {"integer", "number", "null"},
+            "maximum": {"integer", "number", "null"},
+            "minLength": {"string", "null"},
+            "pattern": {"string", "null"},
+        }
+        for constraint, allowed_types in wizard_constraint_types.items():
             if constraint in value and (
                 "type" not in value
-                or not set(schema_types) <= {"integer", "number", "null"}
+                or not set(schema_types) <= allowed_types
                 or set(schema_types) == {"null"}
                 or any(key in value for key in ("$ref", "allOf", "anyOf", "oneOf"))
             ):
@@ -882,6 +934,17 @@ def _audit_pydantic_schema_features(
                     f"Unsupported behavior-bearing {contract} schema feature at "
                     f"{_schema_pointer(pointer, constraint)}: incompatible schema type or composition"
                 )
+        wizard_pattern = value.get("pattern")
+        if "pattern" in value:
+            if not isinstance(wizard_pattern, str):
+                raise ValueError(f"{contract} schema feature at {_schema_pointer(pointer, 'pattern')} must be a string")
+            try:
+                re.compile(python_wizard_pattern(wizard_pattern))
+            except re.error as exc:
+                raise ValueError(
+                    f"Unsupported behavior-bearing {contract} schema feature at "
+                    f"{_schema_pointer(pointer, 'pattern')}: invalid regular expression"
+                ) from exc
     if contract == "getChartData" or contract.startswith("tagged RPC "):
         for composition_key in ("$ref", "anyOf", "oneOf"):
             if composition_key not in value:
@@ -929,6 +992,19 @@ def _audit_pydantic_schema_features(
     required = value.get("required")
     if "required" in value and (not isinstance(required, list) or any(not isinstance(name, str) for name in required)):
         raise ValueError(f"{contract} schema feature at {_schema_pointer(pointer, 'required')} must be a string list")
+    mutually_exclusive_properties(value, pointer=pointer, contract=contract)
+    if "writeOnly" in value and not isinstance(value["writeOnly"], bool):
+        raise ValueError(f"{contract} schema feature at {_schema_pointer(pointer, 'writeOnly')} must be a boolean")
+    declared_properties = value.get("properties")
+    if isinstance(required, list) and isinstance(declared_properties, Mapping):
+        for name in required:
+            property_schema = declared_properties.get(name)
+            if isinstance(property_schema, Mapping) and property_schema.get("writeOnly") is True:
+                raise ValueError(
+                    f"Unsupported behavior-bearing {contract} schema feature at "
+                    f"{_schema_pointer(_schema_pointer(_schema_pointer(pointer, 'properties'), name), 'writeOnly')}: "
+                    "a required write-only property cannot be absent from read models"
+                )
 
     enum = value.get("enum")
     if "enum" in value and (
@@ -2563,6 +2639,40 @@ def _prepare_wizard_chart_data_read(schemas: dict[str, JsonValue], *, aggregatio
     schemas[name] = cast(JsonValue, response)
 
 
+def prepare_editor_chart_data_read(schemas: dict[str, JsonValue]) -> None:
+    """Give the Editor table and raw-data result branches stable component names."""
+
+    name = _CHART_DATA_VARIANTS["editor"]
+    response = _string_object_dict(schemas[name], context=name)
+    properties = _string_object_dict(response.get("properties"), context=f"{name}.properties")
+    results = _string_object_dict(properties.get("results"), context=f"{name}.results")
+    items = _string_object_dict(results.get("items"), context=f"{name}.results.items")
+    branches = items.get("anyOf")
+    if "anyOf" not in items:
+        return
+    named: dict[str, JsonValue] = {}
+    for branch in branches if isinstance(branches, list) else []:
+        branch_schema = _string_object_dict(branch, context=f"{name}.results.items.anyOf")
+        required = frozenset(_string_list(branch_schema.get("required"), context=f"{name}.results.items.required"))
+        branch_name = _EDITOR_CHART_DATA_BRANCHES.get(required)
+        if branch_name is not None:
+            named[branch_name] = cast(JsonValue, branch_schema)
+    if (
+        not isinstance(branches, list)
+        or len(branches) != len(named)
+        or set(named) != set(_EDITOR_CHART_DATA_BRANCHES.values())
+    ):
+        raise ValueError("getChartData Editor results must be exactly a table branch and a rawData branch")
+    collisions = sorted(set(named) & set(schemas))
+    if collisions:
+        raise ValueError(f"getChartData Editor result branch names collide with components: {collisions!r}")
+    schemas.update(named)
+    results["items"] = {"anyOf": [{"$ref": f"{_SCHEMA_REF_PREFIX}{branch_name}"} for branch_name in sorted(named)]}
+    properties["results"] = results
+    response["properties"] = properties
+    schemas[name] = cast(JsonValue, response)
+
+
 def _canonicalize_permission_binding_refs(schema: JsonValue) -> JsonValue:
     if isinstance(schema, list):
         return [_canonicalize_permission_binding_refs(item) for item in schema]
@@ -4168,6 +4278,8 @@ class _PydanticSchemaEmitter:
                     "AfterValidator(partial(_validate_tagged_rpc_pattern, "
                     f"pattern={_python_tagged_rpc_pattern(pattern_value)!r}))"
                 )
+            elif self._contract == "Wizard":
+                constraints.append(f"pattern={python_wizard_pattern(pattern_value)!r}")
             else:
                 constraints.append(f"pattern={pattern_value!r}")
         metadata: list[str] = []
@@ -4322,6 +4434,25 @@ class _PydanticSchemaEmitter:
                     )
             else:
                 self._lines.append(f"    {python_name}: {annotation} = _UNVALIDATED_NONE_DEFAULT")
+        exclusive_wire_names = mutually_exclusive_properties(
+            schema,
+            pointer=f"/schemas/{_json_pointer_token(path[0])}",
+            contract=self._contract,
+        )
+        if exclusive_wire_names:
+            python_names_by_wire_name = {wire_name: python_name for python_name, wire_name, *_ in fields}
+            exclusive_python_names = sorted(python_names_by_wire_name[wire_name] for wire_name in exclusive_wire_names)
+            exclusive_set = ", ".join(repr(python_name) for python_name in exclusive_python_names)
+            self._lines.extend(
+                (
+                    "",
+                    '    @model_validator(mode="after")',
+                    f"    def reject_mutually_exclusive_fields(self) -> {name}:",
+                    f"        if {{{exclusive_set}}} <= self.model_fields_set:",
+                    f'            raise ValueError("{" and ".join(exclusive_wire_names)} are mutually exclusive")',
+                    "        return self",
+                )
+            )
         if payload_eligible:
             self._lines.extend(
                 (
@@ -5563,6 +5694,15 @@ def _validate_tagged_rpc_prefix_items(
     return f"\n{tagged_rpc_helpers}\n{request_models}\n{response_models}".rstrip() + "\n"
 
 
+def inline_entry_branch_refs(schemas: Mapping[str, JsonValue]) -> dict[str, str]:
+    """Inline the shared EntryBranch enum so data request DTOs do not redefine ``EntryBranchDTO``."""
+    branch = schemas.get("EntryBranch")
+    values = branch.get("enum") if isinstance(branch, dict) else None
+    if not isinstance(values, list) or not values or not all(isinstance(value, str) for value in values):
+        return {}
+    return {"EntryBranch": f"Literal[{', '.join(repr(value) for value in sorted(cast(list[str], values)))}]"}
+
+
 def _emit_dataset_data_dto(metadata: Metadata) -> str:
     contract = metadata.get("dataset_data")
     if contract is None:
@@ -5572,6 +5712,7 @@ def _emit_dataset_data_dto(metadata: Metadata) -> str:
         schemas,
         read=False,
         contract="getDatasetData",
+        open_schema_refs=inline_entry_branch_refs(schemas),
     ).emit(("DatasetDataArgs",))
     response_models = _PydanticSchemaEmitter(
         schemas,
@@ -5592,14 +5733,17 @@ def _emit_chart_data_dto(metadata: Metadata) -> str:
         read=False,
         contract="getChartData",
         payload_methods="roots",
+        open_schema_refs=inline_entry_branch_refs(schemas),
     ).emit(("GetChartDataArgs",))
     _prepare_wizard_chart_data_read(schemas, aggregation=contract.get("wizard_aggregation"))
+    prepare_editor_chart_data_read(schemas)
     response_models = _PydanticSchemaEmitter(
         schemas,
         read=True,
         contract="getChartData",
         field_name_overrides={
-            (variant, "results", "item", "schema"): "columns" for variant in _CHART_DATA_VARIANTS.values()
+            **{(variant, "results", "item", "schema"): "columns" for variant in _CHART_DATA_VARIANTS.values()},
+            (_EDITOR_CHART_DATA_TABLE, "schema"): "columns",
         },
         model_name_overrides={(name,): f"{name}DTO" for name in ("GetChartDataResult", *_CHART_DATA_VARIANTS.values())},
     ).emit(("GetChartDataResult",))

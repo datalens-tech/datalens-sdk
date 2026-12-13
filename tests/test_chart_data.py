@@ -153,6 +153,23 @@ def test_wizard_pivot_preserves_grouping_and_tables() -> None:
                 results=(dl.ChartDataTable(schema=(dl.EditorChartDataColumn(name="Value"),), rows=((7,),)),)
             ),
         ),
+        (
+            {
+                "chartType": "editor",
+                "results": [
+                    {"rawData": {"data": {"series": [{"name": "Sales", "data": [1, 2.5, None]}]}}},
+                    {"schema": [{"name": "Value"}], "rows": [[7]]},
+                    {"rawData": {"data": None}},
+                ],
+            },
+            dl.EditorChartData(
+                results=(
+                    dl.EditorChartRawData(data={"series": [{"name": "Sales", "data": [1, 2.5, None]}]}),
+                    dl.ChartDataTable(schema=(dl.EditorChartDataColumn(name="Value"),), rows=((7,),)),
+                    dl.EditorChartRawData(data=None),
+                )
+            ),
+        ),
     ],
 )
 def test_chart_data_parses_all_variants(response: dict[str, object], expected: dl.ChartData) -> None:
@@ -355,7 +372,23 @@ def test_chart_data_owns_nested_json_cells() -> None:
     raw = {"chartType": "editor", "results": [{"schema": [], "rows": [[nested]]}]}
     result = ChartDataConverter.result(raw)
     nested["items"] = ["changed"]
-    assert result.results[0].rows == (({"items": [1, {"x": "original"}]},),)
+    table = result.results[0]
+    assert isinstance(table, dl.ChartDataTable)
+    assert table.rows == (({"items": [1, {"x": "original"}]},),)
+
+
+def test_chart_data_owns_editor_raw_data() -> None:
+    nested: dict[str, object] = {"items": [1, {"x": "original"}]}
+    result = ChartDataConverter.result({"chartType": "editor", "results": [{"rawData": {"data": nested}}]})
+    nested["items"] = ["changed"]
+    assert result.results == (dl.EditorChartRawData(data={"items": [1, {"x": "original"}]}),)
+
+
+@pytest.mark.parametrize("item", [{"rawData": {}}, {"rawData": None}, {"rows": [[1]]}, {}])
+def test_chart_data_malformed_editor_result_is_a_response_error(item: dict[str, object]) -> None:
+    recorder = RecordedTransport(httpx.Response(200, json={"chartType": "editor", "results": [item]}))
+    with pytest.raises(dl.DTOValidationError, match="getChartData"):
+        make_client(recorder).data.get_chart_data(chart_id="chart-1")
 
 
 def test_chart_data_retries_transient_failure() -> None:

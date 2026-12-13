@@ -70,6 +70,7 @@ Every cell describes only the installed package's typed public API.
 | `x()` | `fields: Sequence[Field]` | CU | CU | CU | CU | CU | CU | CU | CU | — | CU | — | CU | — | CU | — | CU | CU |
 | `y()` | `fields: Sequence[Field]` | CU | CU | CU | CU | CU | CU | — | CU | — | CU | — | CU | CU | CU | — | CU | CU |
 | `y2()` | `fields: Sequence[Field]` | — | — | — | — | — | — | — | — | — | — | — | CU | — | — | — | — | — |
+| `metric_comparison()` | `fields: Sequence[Field]` | — | — | — | — | — | — | — | — | — | — | — | — | C | — | — | — | — |
 | `columns()` | `fields: Sequence[Field]` | — | — | — | — | — | — | — | — | CU | — | — | — | — | — | CU | — | — |
 | `rows()` | `fields: Sequence[Field]` | — | — | — | — | — | — | — | — | — | — | — | — | — | — | CU | — | — |
 | `measures()` | `fields: Sequence[Field]` | — | — | — | — | — | — | — | U | — | U | — | — | U | U | CU | — | U |

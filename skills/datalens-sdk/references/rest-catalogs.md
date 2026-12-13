@@ -42,9 +42,10 @@ no HTTP request.
 
 ## Filters, permissions, and order
 
-`filters` accepts a sequence of backend-supported filter strings, not one
-scalar string. The SDK forwards filter expressions without interpreting their
-syntax. `include_permissions=None` omits the option, while `False` and `True`
+`filters` accepts a sequence of filter strings, not one scalar string. Each
+filter has the form `name="…"` or `created_by_id="…"` with double quotes, is at
+most 200 characters long, and a request takes at most 100 filters. Any other
+form fails with `DTOValidationError` before HTTP. `include_permissions=None` omits the option, while `False` and `True`
 are sent explicitly. Sort using the public snake-case fields `"name"`,
 `"created_at"`, or `"updated_at"`; `order` is `"asc"` (default) or `"desc"`.
 The default `page_size` is 100.
