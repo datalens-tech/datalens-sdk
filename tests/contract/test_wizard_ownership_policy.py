@@ -140,9 +140,15 @@ def test_absent_encoding_carrier_has_no_ownership_contract() -> None:
 
 def test_semantic_descriptors_contain_only_executable_policy_fields() -> None:
     assert all(
-        set(semantics) <= {"slot_aliases", "encodings", "label_modes", "autofix", "slot_capacities"}
+        set(semantics)
+        <= {"slot_aliases", "encodings", "label_modes", "autofix", "slot_capacities", "measure_only_slots"}
         for semantics in WIZARD_VISUALIZATION_SEMANTICS.values()
     )
+    assert {
+        visualization_type: semantics["measure_only_slots"]
+        for visualization_type, semantics in WIZARD_VISUALIZATION_SEMANTICS.items()
+        if "measure_only_slots" in semantics
+    } == {"metric": ("metricComparison",)}
     assert {
         visualization_type
         for visualization_type, semantics in WIZARD_VISUALIZATION_SEMANTICS.items()

@@ -1089,6 +1089,49 @@ class TestIndicatorHelpers:
         assert extra.get("titleMode") == "hide"
 
 
+class TestIndicatorMetricComparison:
+    def test_measures_are_written_to_the_comparison_slot(self) -> None:
+        dataset = _dataset("city", "revenue", "channel", "plan")
+        revenue, plan = dataset.fields.by_guid("revenue"), dataset.fields.by_guid("plan")
+        builder = _factory.indicator(name="Chart", location=_loc()).dataset(dataset).y([revenue])
+
+        data = _build(builder.metric_comparison([plan]))
+
+        assert _items_in_ph(data, "metricComparison") == [{"guid": "plan", "datasetId": "ds1"}]
+
+    def test_aggregated_dimension_is_accepted(self) -> None:
+        dataset = _dataset("city", "revenue")
+        cities = WizardAggregatedMeasure(
+            field=dataset.fields.by_guid("city"),
+            aggregation="countunique",
+            title="Cities",
+        )
+        builder = (
+            _factory.indicator(name="Chart", location=_loc())
+            .dataset(dataset)
+            .y([dataset.fields.by_guid("revenue")])
+            .add_aggregated_measure(cities)
+        )
+
+        data = _build(builder.metric_comparison([cities]))
+
+        assert _items_in_ph(data, "metricComparison") == [{"guid": cities.guid, "datasetId": "ds1"}]
+
+    @pytest.mark.parametrize("by_guid", [False, True])
+    def test_dimension_without_aggregation_is_rejected(self, by_guid: bool) -> None:
+        dataset = _dataset("city", "revenue")
+        city = dataset.fields.by_guid("city")
+        builder = (
+            _factory.indicator(name="Chart", location=_loc())
+            .dataset(dataset)
+            .y([dataset.fields.by_guid("revenue")])
+            .metric_comparison(["city" if by_guid else city])
+        )
+
+        with pytest.raises(DataLensConfigurationError, match="'metricComparison' accepts measures only"):
+            _build(builder)
+
+
 class TestAddLocalFieldHelper:
     def test_local_field_factories_create_stable_hashable_handles(self) -> None:
         dimension = WizardLocalField.dimension(title="Bucket", formula="[Value] > 0", guid="dim-guid", cast="boolean")

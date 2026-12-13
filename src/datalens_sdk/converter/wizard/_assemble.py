@@ -540,6 +540,25 @@ def _encoding_settings(
     return settings
 
 
+def reject_non_measures(
+    snapshots: Sequence[Mapping[str, object]],
+    *,
+    visualization_type: str,
+    slot_name: str,
+) -> None:
+    semantics = get_wizard_visualization_semantics(visualization_type)
+    if semantics is None or slot_name not in semantics.get("measure_only_slots", ()):
+        return
+    for snapshot in snapshots:
+        field_type = "HIERARCHY" if snapshot.get("data_type") == "hierarchy" else snapshot.get("type")
+        if isinstance(field_type, str) and field_type != "MEASURE":
+            name = snapshot.get("title") or snapshot.get("guid")
+            raise DataLensConfigurationError(
+                f"Wizard V1 visualization {visualization_type!r} slot {slot_name!r} accepts measures only; "
+                f"field {name!r} is a {field_type}. Wrap a dimension in WizardAggregatedMeasure."
+            )
+
+
 def _placed_measure_guids(visualization: WizardJsonObject) -> list[str]:
     guids: list[str] = []
     visualization_type = _visualization_type(visualization)
@@ -1451,6 +1470,7 @@ def _assemble_wizard_data(
                 f"Wizard V1 visualization {visualization_type!r} has no {slot_name!r} slot."
             )
         slot_snapshots = normalizer.normalize(list(slot_refs))
+        reject_non_measures(slot_snapshots, visualization_type=visualization_type, slot_name=slot_name)
         slot = _visualization_slot(visualization, slot_name)
         slot["items"] = _json_array(
             [_project_field(item, dataset_id=dataset_id, normalizer=normalizer) for item in slot_snapshots],

@@ -11,9 +11,10 @@ import keyword
 from pathlib import Path
 import re
 import symtable
-from typing import Literal, TypedDict, TypeVar, cast
+from typing import Annotated, Literal, TypedDict, TypeVar, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, TypeAdapter
+from pydantic_core import SchemaError
 from typing_extensions import NotRequired
 
 from datalens_sdk._runtime.method_specs import (
@@ -834,6 +835,15 @@ def python_wizard_pattern(pattern: str) -> str:
     return pattern
 
 
+def pydantic_rejects_pattern(pattern: str) -> bool:
+    """Compile with the engine behind ``Field(pattern=...)``; it lacks look-around and backreferences."""
+    try:
+        TypeAdapter(Annotated[str, Field(pattern=pattern)])
+    except SchemaError:
+        return True
+    return False
+
+
 def _python_tagged_rpc_pattern(pattern: str) -> str:
     """Translate supported ECMAScript regex escapes to Python equivalents."""
     result: list[str] = []
@@ -938,13 +948,11 @@ def _audit_pydantic_schema_features(
         if "pattern" in value:
             if not isinstance(wizard_pattern, str):
                 raise ValueError(f"{contract} schema feature at {_schema_pointer(pointer, 'pattern')} must be a string")
-            try:
-                re.compile(python_wizard_pattern(wizard_pattern))
-            except re.error as exc:
+            if pydantic_rejects_pattern(python_wizard_pattern(wizard_pattern)):
                 raise ValueError(
                     f"Unsupported behavior-bearing {contract} schema feature at "
-                    f"{_schema_pointer(pointer, 'pattern')}: invalid regular expression"
-                ) from exc
+                    f"{_schema_pointer(pointer, 'pattern')}: Pydantic cannot compile the regular expression"
+                )
     if contract == "getChartData" or contract.startswith("tagged RPC "):
         for composition_key in ("$ref", "anyOf", "oneOf"):
             if composition_key not in value:

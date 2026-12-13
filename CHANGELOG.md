@@ -33,7 +33,9 @@
   `EditorChartRawData`, so check the item type before reading `schema` or
   `rows`. Charts that call `Editor.setRawData()` still return tables.
 - Add `metric_comparison()` to the typed Wizard indicator create builder. It
-  sets the secondary value compared with the KPI.
+  sets the secondary value compared with the KPI and accepts measures only. A
+  dimension needs a `WizardAggregatedMeasure`.
+- Add the `DELETING` status to `TrinoClusterStatus`.
 
 ### Changed
 

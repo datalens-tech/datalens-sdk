@@ -93,7 +93,9 @@ chart = (
   method name.
 - `y` sets the required measure field, which has capacity 1.
 - `metric_comparison` sets the optional secondary value shown next to the KPI.
-  It accepts measures only and is available on create. The comparison period,
+  It accepts measures only and is available on create. A dimension raises
+  `DataLensConfigurationError` at build time unless it is wrapped in a
+  `WizardAggregatedMeasure`. The comparison period,
   calculation mode, and appearance have no typed setter, and there is no
   update setter.
 - A generic `labels()` slot operation, sorting, palettes, color

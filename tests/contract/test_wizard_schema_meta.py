@@ -1196,6 +1196,8 @@ def test_generated_wizard_string_constraints_and_write_only_properties(tmp_path:
         ({"type": "integer", "minLength": 1}, "minLength"),
         ({"type": "integer", "pattern": "^[0-9]+$"}, "pattern"),
         ({"type": "string", "pattern": "("}, "pattern"),
+        ({"type": "string", "pattern": "^(?=.*[a-z])[a-z0-9]+$"}, "pattern"),
+        ({"type": "string", "pattern": "^(a)\\1$"}, "pattern"),
         ({"type": "string", "pattern": 1}, "pattern"),
         ({"anyOf": [{"type": "string"}, {"type": "null"}], "minLength": 1}, "minLength"),
     ],
