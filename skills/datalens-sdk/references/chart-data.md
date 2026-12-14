@@ -97,10 +97,12 @@ makes no guarantee that one response contains every row.
 ## Ordered tables and typed columns
 
 `ChartData.chart_type` distinguishes `"wizard"`, `"ql"`, and `"editor"`.
-Each result contains an ordered tuple of `ChartDataTable` objects in `results`.
-Every table has its own `schema` and positional `rows`; multiple tables are
-kept separate, including those with different schemas. Empty results and empty
-tables are valid.
+`WizardChartData.results` and `QLChartData.results` are ordered tuples of
+`ChartDataTable` objects. Each item of `EditorChartData.results` is either a
+`ChartDataTable` or an `EditorChartRawData`, so narrow every Editor item
+before reading `rows`. Every table has its own `schema` and positional `rows`;
+multiple tables are kept separate, including those with different schemas.
+Empty results and empty tables are valid.
 
 | Result | Table column type | Column fields |
 |---|---|---|

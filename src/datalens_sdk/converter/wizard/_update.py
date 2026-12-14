@@ -34,6 +34,7 @@ from datalens_sdk.converter.wizard._assemble import (
     _sync_axis_modes,
     _validate_structural_settings,
     _without_field_decorations,
+    reject_non_measures,
 )
 from datalens_sdk.converter.wizard._normalizer import _hierarchies_map, _local_fields_map, _Normalizer
 from datalens_sdk.converter.wizard._semantic_guids import _SemanticGuidRegistry
@@ -421,6 +422,37 @@ def _validate_link_mutations(
             )
     if update.dataset_replacement is not None:
         references.validate_dataset_replacement(*update.dataset_replacement)
+
+
+def validate_measure_only_replacements(
+    data: WizardJsonObject,
+    update: WizardChartUpdate,
+    *,
+    field_structure: WizardFieldStructure,
+) -> None:
+    visualization = _known_visualization(data, mutation_requested=True)
+    visualization_type = visualization.get("type")
+    if not isinstance(visualization_type, str):
+        return
+    semantics = get_wizard_visualization_semantics(visualization_type)
+    if semantics is None:
+        return
+    normalizer = _normalizer(data, update, field_structure=field_structure)
+    for slot_name in semantics.get("measure_only_slots", ()):
+        slot = visualization.get(slot_name)
+        items = slot.get("items") if isinstance(slot, Mapping) else None
+        if not isinstance(items, list):
+            continue
+        placed_guids = {item.get("guid") for item in items if isinstance(item, Mapping)}
+        for old_guid, field in update.field_replacements.items():
+            if old_guid not in placed_guids or old_guid in update.deleted_field_guids:
+                continue
+            reject_non_measures(
+                [_resolve_replacement_snapshot(data, update, field, field_structure=field_structure)],
+                visualization_type=visualization_type,
+                slot_name=slot_name,
+                normalizer=normalizer,
+            )
 
 
 def _apply_structural_field_mutations(
@@ -929,6 +961,7 @@ def _apply_update_operations(
     _validate_update_structure(data, update, visualization_structure)
     _validate_update_semantic_guids(data, update)
     _validate_link_mutations(data, update, field_structure=field_structure)
+    validate_measure_only_replacements(data, update, field_structure=field_structure)
     _apply_local_field_additions(data, update, field_structure=field_structure)
     _apply_structural_field_mutations(data, update, field_structure=field_structure)
     _apply_slot_edits(data, update, field_structure=field_structure)

@@ -49,6 +49,13 @@
   contracts with it. Generation accepts `exclusiveMinimum` in tagged RPC
   schemas, mutually exclusive request properties, and `minLength`, `pattern`,
   and `writeOnly` in Wizard schemas.
+- Keep a Wizard indicator comparison consistent in chart updates.
+  `replace_dataset()` and `replace_field()` now move the comparison date
+  field, and `delete_field()` rejects deleting it. `replace_field()` rejects a
+  dimension for a field placed in the comparison slot. `chart.fields` lists
+  the date field.
+- Reject an Editor chart result item that mixes table fields with `rawData`
+  as `DTOValidationError`. The SDK used to return one part and drop the other.
 - Apply the request timeout to HTTP writes and connection-pool acquisition.
   All four HTTP phase limits use the remaining retry budget.
 - Preserve the configured base URL path prefix in transport error URLs and

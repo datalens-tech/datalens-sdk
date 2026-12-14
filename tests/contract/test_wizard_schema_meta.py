@@ -1178,12 +1178,22 @@ def test_generated_wizard_string_constraints_and_write_only_properties(tmp_path:
     for scalars in (
         {"code": "ab", "color": "#abc"},
         {"color": "#ABCDEF"},
+        {"color": "#aB3"},
+        {"color": "#0aF19c"},
         {"legacy": {"width": 2.0}},
     ):
         valid = _strict_config()
         cast(dict[str, object], valid["scalars"]).update(scalars)
         assert module.WizardChartCreateDTO(data=valid).to_payload()["data"] == valid
-    for field, value in (("code", "a"), ("color", "red"), ("color", "#abcd"), ("color", "#abc/i")):
+    for field, value in (
+        ("code", "a"),
+        ("color", "red"),
+        ("color", "#abcd"),
+        ("color", "#abc/i"),
+        ("color", "#\uff11\uff12\uff13"),
+        ("color", "#\u0661\u0662\u0663abc"),
+        ("color", "#abc\n"),
+    ):
         invalid = _strict_config()
         cast(dict[str, object], invalid["scalars"])[field] = value
         with pytest.raises(ValidationError):
@@ -1198,6 +1208,9 @@ def test_generated_wizard_string_constraints_and_write_only_properties(tmp_path:
         ({"type": "string", "pattern": "("}, "pattern"),
         ({"type": "string", "pattern": "^(?=.*[a-z])[a-z0-9]+$"}, "pattern"),
         ({"type": "string", "pattern": "^(a)\\1$"}, "pattern"),
+        ({"type": "string", "pattern": "^\\w+$"}, "pattern"),
+        ({"type": "string", "pattern": "^[^\\W]+$"}, "pattern"),
+        ({"type": "string", "pattern": "^a\\b$"}, "pattern"),
         ({"type": "string", "pattern": 1}, "pattern"),
         ({"anyOf": [{"type": "string"}, {"type": "null"}], "minLength": 1}, "minLength"),
     ],

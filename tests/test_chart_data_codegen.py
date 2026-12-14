@@ -323,6 +323,20 @@ def test_chart_data_request_rejects_properties_excluded_by_not_required(tmp_path
         request(chart_id="chart-1", rev_id="r1", branch="published")
 
 
+def test_chart_data_mutual_exclusion_survives_a_quoted_property_name(tmp_path: Path) -> None:
+    spec = _spec_with_revision_selectors({"required": ["branch", 'new"key']})
+    _node(_schemas(spec)["GetChartDataArgs"], "properties")['new"key'] = {"type": "string"}
+
+    request = _models(spec, tmp_path).GetChartDataArgsDTO
+
+    assert request.model_validate({"chartId": "chart-1", 'new"key': "x"}).to_payload() == {
+        "chartId": "chart-1",
+        'new"key': "x",
+    }
+    with pytest.raises(ValidationError, match='branch and new"key are mutually exclusive'):
+        request.model_validate({"chartId": "chart-1", "branch": "saved", 'new"key': "x"})
+
+
 @pytest.mark.parametrize(
     "exclusion",
     [
@@ -353,6 +367,8 @@ def test_chart_data_editor_result_branches_have_stable_generated_names(tmp_path:
                     {"schema": [{"name": "value"}], "rows": [[1]]},
                     {"rawData": {"data": {"series": [1, 2]}, "future": True}},
                     {"rawData": {"data": None}},
+                    {"schema": [], "rows": [], "future": True},
+                    {"rawData": {"data": 1}, "future": True},
                 ],
             }
         ),
@@ -362,12 +378,17 @@ def test_chart_data_editor_result_branches_have_stable_generated_names(tmp_path:
         "GetEditorChartDataTableReadDTO",
         "GetEditorChartDataRawReadDTO",
         "GetEditorChartDataRawReadDTO",
+        "GetEditorChartDataTableReadDTO",
+        "GetEditorChartDataRawReadDTO",
     ]
     invalid_results: tuple[dict[str, object], ...] = (
         {"rawData": {}},
         {"rawData": None},
         {"schema": [{"name": "value"}]},
         {},
+        {"schema": [{"name": "value"}], "rows": [[1]], "rawData": {"data": 1}},
+        {"schema": [{"name": "value"}], "rawData": {"data": 1}},
+        {"rows": [[1]], "rawData": {"data": 1}},
     )
     for invalid in invalid_results:
         with pytest.raises(ValidationError):

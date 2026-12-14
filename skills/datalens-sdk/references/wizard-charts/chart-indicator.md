@@ -98,6 +98,11 @@ chart = (
   `WizardAggregatedMeasure`. The comparison period,
   calculation mode, and appearance have no typed setter, and there is no
   update setter.
+- Updates keep a comparison that already exists in the chart consistent.
+  `replace_field()` rejects a dimension for a field placed in the comparison
+  slot. `replace_dataset()` and `replace_field()` also move the comparison
+  date field. `delete_field()` raises `DataLensValidationError` for that date
+  field, so replace it instead. `chart.fields` lists it without a type.
 - A generic `labels()` slot operation, sorting, palettes, color
   encodings, and axes are not supported. `labels_position()` is supported for
   positioning the indicator value. `font_color()` requires `#RRGGBB`.

@@ -7,7 +7,7 @@ from typing import Literal, TypeAlias
 
 from datalens_sdk.errors import DataLensValidationError
 
-FieldCarrier = Literal["slot", "filter", "sort", "hierarchy", "field_definition"]
+FieldCarrier = Literal["slot", "filter", "sort", "hierarchy", "field_definition", "slot_setting"]
 PathPart: TypeAlias = str | int
 ReplacementContainer: TypeAlias = dict[str, object] | list[object]
 
@@ -43,6 +43,9 @@ _MOUNTED_FIELD_OWNED_KEYS = frozenset(
 _FILTER_FIELD_OWNED_KEYS = frozenset({"guid", "datasetId", "fakeTitle"})
 _SORT_FIELD_OWNED_KEYS = frozenset({"guid", "datasetId", "fakeTitle", "format"})
 _HIERARCHY_FIELD_OWNED_KEYS = frozenset({"guid", "datasetId"})
+_SLOT_SETTING_FIELD_OWNED_KEYS = frozenset({"guid", "datasetId"})
+# Slot settings that hold a required {guid, datasetId} field reference.
+_SLOT_SETTING_FIELD_KEYS = frozenset({"dateField"})
 
 # Replacement ownership is an SDK mutation policy, not a projection of every
 # property exposed by generated field schemas. New open-snapshot properties
@@ -53,6 +56,7 @@ _FIELD_SNAPSHOT_OWNED_KEYS_BY_CARRIER: Mapping[FieldCarrier, frozenset[str]] = {
     "sort": _SORT_FIELD_OWNED_KEYS,
     "hierarchy": _HIERARCHY_FIELD_OWNED_KEYS,
     "field_definition": _MOUNTED_FIELD_OWNED_KEYS,
+    "slot_setting": _SLOT_SETTING_FIELD_OWNED_KEYS,
 }
 
 # A GUID identifies one field within its dataset. Presentation properties can
@@ -88,7 +92,7 @@ class FieldSnapshotLocation:
     snapshot: dict[str, object]
     _replacement_container: ReplacementContainer
     _replacement_key: str | int
-    _removal_container: list[object]
+    _removal_container: list[object] | None
     _removal_index: int
 
     @property
@@ -245,6 +249,16 @@ class WizardFieldReferences:
             )
 
     def validate_field_deletion(self, guid: str) -> None:
+        settings = [
+            location.path
+            for location in self.snapshot_locations()
+            if location.guid == guid and location.carrier == "slot_setting"
+        ]
+        if settings:
+            raise DataLensValidationError(
+                f"Deleting field {guid!r} would leave slot settings without their field at {settings!r}; "
+                "replace the field instead."
+            )
         links = [location.path for location in self.link_field_locations() if location.guid == guid]
         if links:
             raise DataLensValidationError(
@@ -306,9 +320,12 @@ class WizardFieldReferences:
             raise DataLensValidationError(f"Field guid {guid!r} is not referenced by this Wizard chart.")
         removals: dict[int, tuple[list[object], set[int]]] = {}
         for location in snapshots:
-            container_id = id(location._removal_container)
+            removal_container = location._removal_container
+            if removal_container is None:
+                raise AssertionError("Wizard field deletion was not preflighted")
+            container_id = id(removal_container)
             if container_id not in removals:
-                removals[container_id] = (location._removal_container, set())
+                removals[container_id] = (removal_container, set())
             removals[container_id][1].add(location._removal_index)
         for container, indices in removals.values():
             for index in sorted(indices, reverse=True):
@@ -359,6 +376,7 @@ class WizardFieldReferences:
                     continue
                 carrier: FieldCarrier = "sort" if slot_name == "sort" else "slot"
                 yield from self._iter_list(items, carrier=carrier, path=("visualization", slot_name, "items"))
+                yield from self.iter_slot_settings(slot, path=("visualization", slot_name, "settings"))
             layers = visualization.get("layers")
             if isinstance(layers, list):
                 for layer_index, layer in enumerate(layers):
@@ -379,6 +397,11 @@ class WizardFieldReferences:
                             carrier=carrier,
                             layer_id=layer_id,
                             path=("visualization", "layers", layer_index, slot_name, "items"),
+                        )
+                        yield from self.iter_slot_settings(
+                            slot,
+                            layer_id=layer_id,
+                            path=("visualization", "layers", layer_index, slot_name, "settings"),
                         )
 
         sources = self._data.get("sources")
@@ -441,6 +464,32 @@ class WizardFieldReferences:
                 _replacement_key=index,
                 _removal_container=items,
                 _removal_index=index,
+            )
+
+    @staticmethod
+    def iter_slot_settings(
+        slot: dict[str, object],
+        *,
+        layer_id: str | None = None,
+        path: tuple[PathPart, ...],
+    ) -> Iterator[FieldSnapshotLocation]:
+        settings = slot.get("settings")
+        if not isinstance(settings, dict):
+            return
+        for key in sorted(_SLOT_SETTING_FIELD_KEYS):
+            reference = settings.get(key)
+            if not isinstance(reference, dict):
+                continue
+            yield FieldSnapshotLocation(
+                carrier="slot_setting",
+                layer_id=layer_id,
+                path=(*path, key),
+                reference_kind="snapshot",
+                snapshot=reference,
+                _replacement_container=settings,
+                _replacement_key=key,
+                _removal_container=None,
+                _removal_index=0,
             )
 
     def _iter_guid_locations(self) -> Iterator[FieldGuidLocation]:
