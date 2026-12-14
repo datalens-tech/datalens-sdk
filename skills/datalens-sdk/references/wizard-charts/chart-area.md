@@ -101,7 +101,7 @@ chart = (
 ## Constraints and gotchas
 
 - Place one field on `x` and one or more measures of compatible units on `y`. The SDK does not impose a numeric limit on the number of Y measures.
-- With at least two Y measures, the SDK adds the Measure Names color binding when no explicit color binding is set. Use `color_by_dimension()` for a dimension binding or `color_by_measure_name()` to set colors per measure.
+- With at least two Y fields identified as measures, the SDK adds the Measure Names color binding when no explicit binding is set. Compact references without role metadata do not trigger a new binding by themselves. Use `color_by_dimension()` for a dimension binding or `color_by_measure_name()` to set colors per measure.
 - Use `#RRGGBB`, `#RRGGBBAA`, or non-negative palette indexes as strings in `colors_map`. Measures without an explicit color get an index in Y order.
 - Use field objects or their GUIDs as color map keys. Display names set with `fakeTitle` do not change those keys.
 - When the Y measures change, the SDK keeps existing colors for retained measures, assigns palette indexes to new measures, and removes the Measure Names binding if fewer than two measures remain. An explicit dimension binding is preserved.

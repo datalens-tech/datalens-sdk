@@ -560,16 +560,21 @@ def reject_non_measures(
             )
 
 
-def _record_field_roles(fields: Iterable[Mapping[str, object]], non_measure_guids: set[str]) -> None:
+def _record_field_roles(
+    fields: Iterable[Mapping[str, object]],
+    roles: dict[str, str],
+    *,
+    normalizer: _Normalizer | None = None,
+) -> None:
     for field in fields:
         guid = field.get("guid")
         if not isinstance(guid, str) or not guid:
             continue
-        role = field.get("type")
-        if field.get("data_type") == "hierarchy" or role in ("DIMENSION", "PARAMETER", "PSEUDO"):
-            non_measure_guids.add(guid)
-        elif role == "MEASURE":
-            non_measure_guids.discard(guid)
+        role = normalizer.field_type(field) if normalizer is not None else field.get("type")
+        if field.get("data_type") == "hierarchy":
+            role = "HIERARCHY"
+        if isinstance(role, str) and role in {"MEASURE", "DIMENSION", "PARAMETER", "PSEUDO", "HIERARCHY"}:
+            roles[guid] = role
 
 
 def _placed_measure_guids(
@@ -747,28 +752,38 @@ def _ensure_visualization_slot(
     slot_name: str,
     *,
     settings: WizardJsonObject | None = None,
+    initialize_items: bool = False,
 ) -> WizardJsonObject:
-    if visualization.get(slot_name) is None:
+    slot = visualization.get(slot_name)
+    if slot is None:
         visualization[slot_name] = _slot([], settings=settings)
+    elif initialize_items and isinstance(slot, dict):
+        slot.setdefault("items", [])
     return _visualization_slot(visualization, slot_name)
 
 
-def _apply_implicit_measure_names(visualization: WizardJsonObject, *, non_measure_guids: Collection[str] = ()) -> None:
+def _apply_implicit_measure_names(
+    visualization: WizardJsonObject, *, confirmed_measures: Collection[str] | None = None
+) -> None:
     visualization_type = _visualization_type(visualization)
     rule = get_wizard_encoding(visualization_type, "color", "measure_name")
     if rule is None:
         return
-    target = _ensure_visualization_slot(visualization, rule["slot"], settings={})
-    measure_guids = _placed_measure_guids(
-        visualization, rule.get("measure_slots", ()), non_measure_guids=non_measure_guids
+    target = _ensure_visualization_slot(
+        visualization, rule["slot"], settings={}, initialize_items=visualization_type == "area"
     )
+    measure_guids = _placed_measure_guids(visualization, rule.get("measure_slots", ()))
+    if confirmed_measures is not None:
+        measure_guids = [guid for guid in measure_guids if guid in confirmed_measures]
     if target.get("items") or len(measure_guids) < 2:
         return
     target["items"] = [dict(_MEASURE_NAMES_ITEM)]
 
 
-def _reconcile_area_measure_names(visualization: WizardJsonObject, measure_guids: Sequence[str]) -> None:
-    colors = _ensure_visualization_slot(visualization, "colors", settings={})
+def _reconcile_area_measure_names(
+    visualization: WizardJsonObject, measure_guids: Sequence[str], *, confirmed_measures: Collection[str]
+) -> None:
+    colors = _ensure_visualization_slot(visualization, "colors", settings={}, initialize_items=True)
     items = colors.get("items")
     if not isinstance(items, list):
         return
@@ -777,7 +792,7 @@ def _reconcile_area_measure_names(visualization: WizardJsonObject, measure_guids
         return isinstance(value, Mapping) and value.get("type") == "PSEUDO" and value.get("title") == "Measure Names"
 
     if not items:
-        if len(measure_guids) >= 2:
+        if sum(guid in confirmed_measures for guid in measure_guids) >= 2:
             colors["items"] = [dict(_MEASURE_NAMES_ITEM)]
         return
     if not any(is_measure_names(item) for item in items):
@@ -860,15 +875,30 @@ def _apply_color_encoding(
         raise DataLensConfigurationError(
             f"color_by_{encoding.kind}() is not supported for Wizard V1 visualization {visualization_type!r}."
         )
-    colors = _ensure_visualization_slot(visualization, rule["slot"], settings={})
+    colors = _ensure_visualization_slot(
+        visualization, rule["slot"], settings={}, initialize_items=visualization_type == "area"
+    )
+    existing_settings = colors.get("settings")
+    if (
+        visualization_type == "area"
+        and encoding.kind == "measure_name"
+        and not colors["items"]
+        and palette is None
+        and isinstance(existing_settings, Mapping)
+        and isinstance(saved_palette := existing_settings.get("palette"), str)
+        and saved_palette not in VALID_GRADIENT_PALETTES
+    ):
+        palette = saved_palette
     settings = _encoding_settings(colors, owned_keys=_COLOR_ENCODING_OWNED_SETTING_KEYS)
     items: list[WizardJsonObject]
     if encoding.kind == "measure_name":
         _validate_measure_colors(encoding.colors_map)
         if visualization_type == "area" and encoding.colors_map:
-            mapped_non_measures: set[str] = set()
-            _record_field_roles(normalizer.normalize(list(encoding.colors_map)), mapped_non_measures)
-            non_measure_guids = mapped_non_measures.union(non_measure_guids)
+            mapped_roles: dict[str, str] = {}
+            _record_field_roles(normalizer.normalize(list(encoding.colors_map)), mapped_roles, normalizer=normalizer)
+            non_measure_guids = set(non_measure_guids) | {
+                guid for guid, role in mapped_roles.items() if role != "MEASURE"
+            }
         mounted = _measure_mapping(
             visualization,
             encoding.colors_map,
@@ -1532,7 +1562,7 @@ def _assemble_wizard_data(
             settings=_default_slot_settings(visualization_type, slot_name),
         )
 
-    non_measure_guids: set[str] = set()
+    area_roles: dict[str, str] = {}
     for slot_name, slot_refs in spec.slots.items():
         if slot_name not in allowed_slots:
             raise DataLensConfigurationError(
@@ -1546,7 +1576,7 @@ def _assemble_wizard_data(
             normalizer=normalizer,
         )
         if visualization_type == "area" and slot_name == "y":
-            _record_field_roles(slot_snapshots, non_measure_guids)
+            _record_field_roles(slot_snapshots, area_roles, normalizer=normalizer)
         slot = _visualization_slot(visualization, slot_name)
         slot["items"] = _json_array(
             [_project_field(item, dataset_id=dataset_id, normalizer=normalizer) for item in slot_snapshots],
@@ -1612,7 +1642,12 @@ def _assemble_wizard_data(
     _apply_labels_position(visualization, spec.labels_position)
 
     if spec.color_encoding is None:
-        _apply_implicit_measure_names(visualization, non_measure_guids=non_measure_guids)
+        _apply_implicit_measure_names(
+            visualization,
+            confirmed_measures={guid for guid, role in area_roles.items() if role == "MEASURE"}
+            if visualization_type == "area"
+            else None,
+        )
     if spec.color_encoding is not None:
         _apply_color_encoding(
             visualization,
@@ -1620,7 +1655,7 @@ def _assemble_wizard_data(
             normalizer=normalizer,
             dataset_id=dataset_id,
             palette=spec.colors_palette,
-            non_measure_guids=non_measure_guids,
+            non_measure_guids={guid for guid, role in area_roles.items() if role != "MEASURE"},
         )
     elif spec.colors_palette is not None:
         _apply_palette_to_visualization(

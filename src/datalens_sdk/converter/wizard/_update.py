@@ -304,7 +304,7 @@ def _apply_slot_edits(
     update: WizardChartUpdate,
     *,
     field_structure: WizardFieldStructure,
-    area_non_measure_guids: set[str] | None,
+    area_roles: dict[str, str] | None,
 ) -> None:
     if not update.slot_edits:
         return
@@ -313,8 +313,8 @@ def _apply_slot_edits(
     dataset_id = _primary_dataset_id(data)
     for slot_name, refs in update.slot_edits.items():
         normalized = normalizer.normalize(refs)
-        if area_non_measure_guids is not None and slot_name == "y":
-            _record_field_roles(normalized, area_non_measure_guids)
+        if area_roles is not None and slot_name == "y":
+            _record_field_roles(normalized, area_roles, normalizer=normalizer)
         for target in _slots_for_edit(visualization, slot_name):
             target["items"] = [
                 _project_field(item, dataset_id=dataset_id, normalizer=normalizer) for item in normalized
@@ -540,7 +540,7 @@ def _apply_structural_field_mutations(
     update: WizardChartUpdate,
     *,
     field_structure: WizardFieldStructure,
-    area_non_measure_guids: set[str] | None,
+    area_roles: dict[str, str] | None,
 ) -> None:
     references = WizardFieldReferences(data)
     normalizer = _normalizer(data, update, field_structure=field_structure)
@@ -558,8 +558,8 @@ def _apply_structural_field_mutations(
             raise DataLensValidationError(
                 f"change_aggregation could not resolve its staged replacement for field {old_guid!r}."
             )
-        if area_non_measure_guids is not None:
-            _record_field_roles([replacement], area_non_measure_guids)
+        if area_roles is not None:
+            _record_field_roles([replacement], area_roles, normalizer=normalizer)
         references.replace_field(
             old_guid,
             _project_field(replacement, dataset_id=_primary_dataset_id(data), normalizer=normalizer),
@@ -574,8 +574,8 @@ def _apply_structural_field_mutations(
                 field,
                 field_structure=field_structure,
             )
-            if area_non_measure_guids is not None:
-                _record_field_roles([resolved_replacement], area_non_measure_guids)
+            if area_roles is not None:
+                _record_field_roles([resolved_replacement], area_roles, normalizer=normalizer)
             references.replace_field(
                 old_guid,
                 _project_field(
@@ -1131,31 +1131,31 @@ def _apply_update_operations(
     validate_date_field_replacements(data, update, field_structure=field_structure)
     _apply_local_field_additions(data, update, field_structure=field_structure)
     visualization = _known_visualization(data, mutation_requested=True)
-    area_non_measure_guids: set[str] | None = set() if visualization["type"] == "area" else None
-    if area_non_measure_guids is not None:
-        # Saved charts may only have compact references. Use the type where
-        # available and keep untyped references eligible according to Y placement.
+    area_roles: dict[str, str] | None = {} if visualization["type"] == "area" else None
+    if area_roles is not None:
+        # Use stored roles when available. Legacy compact references may be untyped.
         _record_field_roles(
             (ref.snapshot for ref in WizardFieldReferences(data).snapshot_locations(include_definitions=True)),
-            area_non_measure_guids,
+            area_roles,
         )
     reconcile_area_colors = (
-        area_non_measure_guids is not None
+        area_roles is not None
         and not _has_layers(visualization)
         and "colors" not in update.slot_edits
         and update.color_encoding is None
     )
     original_y_guids = _placed_measure_guids(visualization, ("y",)) if reconcile_area_colors else []
-    _apply_structural_field_mutations(
-        data, update, field_structure=field_structure, area_non_measure_guids=area_non_measure_guids
-    )
-    _apply_slot_edits(data, update, field_structure=field_structure, area_non_measure_guids=area_non_measure_guids)
-    non_measure_guids: Collection[str] = area_non_measure_guids or ()
+    _apply_structural_field_mutations(data, update, field_structure=field_structure, area_roles=area_roles)
+    _apply_slot_edits(data, update, field_structure=field_structure, area_roles=area_roles)
+    roles = area_roles or {}
+    non_measure_guids = {guid for guid, role in roles.items() if role != "MEASURE"}
     if reconcile_area_colors:
         y_guids = _placed_measure_guids(visualization, ("y",))
         measures = [guid for guid in y_guids if guid not in non_measure_guids]
         if y_guids != original_y_guids or ("y" in update.slot_edits and len(measures) < len(y_guids)):
-            _reconcile_area_measure_names(visualization, measures)
+            _reconcile_area_measure_names(
+                visualization, measures, confirmed_measures={guid for guid, role in roles.items() if role == "MEASURE"}
+            )
     _apply_chart_settings(data, update)
     _apply_slot_settings(data, update)
     decoration_target = _selected_layer(visualization) if _has_layers(visualization) else visualization

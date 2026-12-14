@@ -523,6 +523,45 @@ def test_area_saved_measure_colors_are_reconciled_after_editing_y_with_a_dimensi
     assert settings["mountedColors"] == {"g_costs": "2", "g_amt": "#123456"}
 
 
+@pytest.mark.parametrize("binding", ["explicit", "confirmed", "mixed-compact", "unknown-compact"])
+@pytest.mark.parametrize("has_settings", [False, True])
+def test_area_update_colors_when_saved_items_are_omitted(binding: str, has_settings: bool) -> None:
+    response = _area_response_with_colors(saved_colors=False)
+    entry = cast(dict[str, object], response["entry"])
+    visualization = cast(dict[str, object], cast(dict[str, object], entry["data"])["visualization"])
+    existing_x = "g_costs" if binding == "unknown-compact" else "g_date"
+    visualization["x"] = {"items": [{"guid": existing_x, "datasetId": "ds-1"}]}
+    visualization["y"] = {"items": [{"guid": "g_amt", "datasetId": "ds-1"}]}
+    visualization["colors"] = {"settings": {"palette": "datalens-neo-20"}} if has_settings else {}
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=response),
+        }
+    )
+    amount = _dataset().fields.by_guid("g_amt")
+    costs = replace(amount, guid="g_costs", title="Costs", raw={})
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        if binding in {"explicit", "confirmed"}:
+            update = chart.update.y([amount, costs])
+        else:
+            update = chart.update.y(["g_amt", "g_date" if binding == "mixed-compact" else "g_costs"])
+        if binding == "explicit":
+            update.color_by_measure_name()
+        update.execute()
+    written_data = cast(dict[str, object], recorder.request_json(1)["data"])
+    saved_colors = cast(dict[str, object], cast(dict[str, object], written_data["visualization"])["colors"])
+    if binding in {"explicit", "confirmed"}:
+        assert saved_colors["items"] == [{"title": "Measure Names", "type": "PSEUDO", "data_type": "string"}]
+    else:
+        assert saved_colors["items"] == []
+    if has_settings:
+        assert cast(dict[str, object], saved_colors["settings"])["palette"] == "datalens-neo-20"
+
+
 def test_area_update_does_not_add_measure_names_for_a_new_y_dimension() -> None:
     response = _area_response_with_colors(saved_colors=False)
     recorder = _RecordedTransport(
