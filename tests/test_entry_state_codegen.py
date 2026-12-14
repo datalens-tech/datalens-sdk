@@ -47,7 +47,10 @@ def state_dto_module(tmp_path_factory: pytest.TempPathFactory) -> ModuleType:
             codegen.build_metadata({name: ROOT / "spec" / f"{name}.json" for name in ("enterprise", "yacloud")})
         )
     )
-    module_name = "_entry_state_codegen_test_dto"
+    return _load_dto(path, "_entry_state_codegen_test_dto")
+
+
+def _load_dto(path: Path, module_name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(module_name, path)
     assert spec is not None
     assert spec.loader is not None
@@ -152,12 +155,54 @@ def test_entry_state_codegen_rejects_installation_availability_drift(tmp_path: P
         codegen.build_metadata(installations)
 
 
-def test_entry_state_codegen_rejects_unsupported_constraints() -> None:
+@pytest.mark.parametrize("pattern", ["^[0-9a-z]{13}$", r"^[a-z\d]{13}$", r"^[a-z]{3}\d{10}$"])
+def test_codegen_preserves_entry_id_patterns_in_state_and_screenshot_dtos(tmp_path: Path, pattern: str) -> None:
     spec = _load_spec()
-    _properties(_schemas(spec)["GetStateArgs"])["hash"]["pattern"] = "^[a-z0-9]+$"
+    identifiers = {
+        "GetStateArgs": "entryId",
+        "GetStateResult": "entryId",
+        "CreateStateArgs": "entryId",
+        "GetChartScreenshotArgs": "chartId",
+        "GetDashScreenshotArgs": "dashId",
+    }
+    for schema, name in identifiers.items():
+        _properties(_schemas(spec)[schema])[name]["pattern"] = pattern
+    path = tmp_path / "dto.py"
+    path.write_text(codegen.emit_dto(codegen.build_metadata({"yacloud": _write_spec(tmp_path, spec)})))
+    module = _load_dto(path, "_pattern_codegen_test_dto")
+    entry_id = "abc1234567890"
+    for model, field, extra in (
+        (module.GetStateArgsDTO, "entryId", {"hash": "h"}),
+        (module.GetStateResultDTO, "entryId", {"hash": "h", "data": None, "createdAt": "2026-01-01"}),
+        (module.CreateStateArgsDTO, "entryId", {"data": {}}),
+        (module.GetChartScreenshotArgsDTO, "chartId", {"type": "png"}),
+        (module.GetDashScreenshotArgsDTO, "dashId", {"type": "png"}),
+    ):
+        model.model_validate({field: entry_id, **extra})
+        for invalid in (entry_id.upper(), entry_id[:-1], entry_id[:-1] + "\uff10"):
+            with pytest.raises(ValidationError, match="pattern"):
+                model.model_validate({field: invalid, **extra})
 
-    with pytest.raises(ValueError, match=r"Unsupported behavior-bearing entryState schema feature.*pattern"):
-        codegen.build_entry_state_contract_meta(spec)
+
+@pytest.mark.parametrize(("schema", "name"), [("GetStateArgs", "entryId"), ("GetChartScreenshotArgs", "chartId")])
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ({"type": "string", "pattern": 42}, "must be a string"),
+        ({"type": "integer", "pattern": "^abc$"}, "incompatible schema type"),
+        ({"type": ["string", "null"], "enum": ["abc", None], "pattern": "^abc$"}, "constrained enum"),
+        ({"type": "string", "pattern": "^(?=ab).+$"}, "cannot compile"),
+        ({"type": "string", "pattern": r"^\w+$"}, "matches Unicode"),
+    ],
+)
+def test_codegen_rejects_unsupported_id_patterns(
+    schema: str, name: str, field: dict[str, object], message: str
+) -> None:
+    spec = _load_spec()
+    _properties(_schemas(spec)[schema])[name] = field
+    build = codegen.build_entry_state_contract_meta if name == "entryId" else codegen.build_screenshot_contract_meta
+    with pytest.raises(ValueError, match=rf"{schema}/properties/{name}/pattern.*{message}"):
+        build(spec)
 
 
 @pytest.mark.parametrize(
