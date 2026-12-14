@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from typing import TypeAlias, get_args
 
@@ -94,6 +94,7 @@ class DatasetDataQuery:
     offset: int | None = None
     rev_id: str | None = None
     branch: EntryBranch | None = None
+    workbook_id: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if not self.dataset_id:
@@ -131,6 +132,7 @@ class DatasetDataQuery:
         offset: int | None = None,
         rev_id: str | None = None,
         branch: EntryBranch | None = None,
+        workbook_id: str | None = None,
     ) -> Self:
         if isinstance(columns, str):
             raise DataLensValidationError("columns must be a sequence of field references, not a string")
@@ -144,6 +146,7 @@ class DatasetDataQuery:
             offset=offset,
             rev_id=rev_id,
             branch=branch,
+            workbook_id=workbook_id,
         )
 
     def column_guids(self) -> tuple[str, ...]:

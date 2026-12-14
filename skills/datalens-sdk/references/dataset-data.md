@@ -41,6 +41,22 @@ result = client.data.get_dataset_data(
 result = dataset.get_dataset_data(columns=[date, sales])
 ```
 
+When a dataset uses a shared connection, pass the accessing workbook to
+either entry point:
+
+```python
+result = client.data.get_dataset_data(dataset_id=dataset_id, columns=[date, sales], workbook_id="wb-reader")
+
+dataset = client.get.dataset(by_id=dataset_id, workbook_id="wb-reader")
+result = dataset.get_dataset_data(columns=[date, sales])
+```
+
+The bound method uses an explicit `workbook_id` first, then
+`dataset.request_workbook_id`. This read-only property returns the workbook
+used to access the dataset, or falls back to `dataset.workbook_id` if no
+accessing workbook is known. `dataset.workbook_id` still describes the owning
+workbook. An override for one request does not change either property.
+
 The SDK always sends `limit=500` unless an explicit limit is provided. This
 keeps an accidental read small while still allowing an explicit value from 1
 through 100000.

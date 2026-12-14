@@ -318,8 +318,21 @@ class DataOperations(DatasetDataOperations, ChartDataOperations, Protocol):
     pass
 
 
+class SourceValidationOperations(Protocol):
+    def validate_source(
+        self, source: Source, *, strict: bool = False
+    ) -> tuple[tuple[RawSchemaColumnPayload, ...], bool]: ...
+
+
 @runtime_checkable
-class DatasetOperations(EntryRevisionsOperations, DatasetDataOperations, Protocol):
+class SourceWorkbookValidationOperations(Protocol):
+    def validate_source_in_workbook(
+        self, source: Source, *, workbook_id: str, strict: bool = False
+    ) -> tuple[tuple[RawSchemaColumnPayload, ...], bool]: ...
+
+
+@runtime_checkable
+class DatasetOperations(EntryRevisionsOperations, DatasetDataOperations, SourceValidationOperations, Protocol):
     def create_dataset(self, builder: DatasetCreate) -> Dataset: ...
 
     def create_dataset_from_raw(self, spec: RawCreateSpec) -> Dataset: ...
@@ -354,13 +367,6 @@ class DatasetOperations(EntryRevisionsOperations, DatasetDataOperations, Protoco
     ) -> Dataset: ...
 
     def get_entry_relations(self, entry_id: str, options: RelationOptions) -> Pager[EntryRelation]: ...
-
-    def validate_source(
-        self,
-        source: Source,
-        *,
-        strict: bool = False,
-    ) -> tuple[tuple[RawSchemaColumnPayload, ...], bool]: ...
 
 
 @runtime_checkable
