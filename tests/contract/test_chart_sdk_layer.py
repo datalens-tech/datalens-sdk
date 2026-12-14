@@ -622,6 +622,39 @@ def test_wizard_create_with_custom_palette(viz_id: str, explicit_colors: bool) -
     }
 
 
+@pytest.mark.parametrize("category_mode", ["colors-only", "duplicate", "implicit", "distinct"])
+def test_donut_totals_palette_uses_one_slot_per_category(category_mode: str) -> None:
+    recorder = _RecordedTransport(
+        {"/rpc/createWizardChart": httpx.Response(200, json=_wizard_response(viz_id="donut"))}
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = (
+            client.create.wizard_chart.donut(name="Sales", location=dl.EntryLocation.path("/Charts"))
+            .dataset(_dataset())
+            .y(["Amount"])
+            .labels(["Amount"])
+            .label_mode(mode="percent")
+            .totals(enabled=True)
+            .palette(id="datalens-neo-20")
+        )
+        if category_mode != "colors-only":
+            chart.x(["Order Date" if category_mode == "distinct" else "Region"])
+        if category_mode != "implicit":
+            chart.color_by_dimension("Region")
+        chart.build()
+
+    payload = cast(dict[str, object], recorder.request_json(0)["data"])
+    visualization = cast(dict[str, object], payload["visualization"])
+    dimensions = cast(dict[str, object], visualization["dimensions"])
+    assert dimensions["items"] == ([{"guid": "g_date", "datasetId": "ds-1"}] if category_mode == "distinct" else [])
+    assert _request_colors(recorder, 0) == {
+        "items": [{"guid": "g_reg", "datasetId": "ds-1"}],
+        "settings": {"palette": "datalens-neo-20"},
+    }
+
+
 def _request_colors(recorder: _RecordedTransport, index: int) -> dict[str, object]:
     data = cast(dict[str, object], recorder.request_json(index)["data"])
     visualization = cast(dict[str, object], data["visualization"])
@@ -708,6 +741,46 @@ def test_wizard_update_palette_uses_available_dimension_binding(viz_id: str, abs
     else:
         assert saved_visualization["dimensions"] == {"items": [{"guid": "g_reg", "datasetId": "ds-1"}]}
         assert settings == {"palette": "org-brand-next"}
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+@pytest.mark.parametrize("shape", ["settings-only", "compact-colors", "empty-items", "malformed", "measure"])
+def test_wizard_update_palette_with_optional_color_fields(viz_id: str, shape: str) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    entry = cast(dict[str, object], response["entry"])
+    visualization = cast(dict[str, object], cast(dict[str, object], entry["data"])["visualization"])
+    category = {"guid": "g_reg", "datasetId": "ds-1"}
+    visualization["dimensions"] = {"items": [category]}
+    shapes: dict[str, dict[str, object]] = {
+        "settings-only": {"settings": {"palette": "classic20", "reversed": True}},
+        "compact-colors": {"items": [category]},
+        "empty-items": {"items": []},
+        "malformed": {"items": None},
+        "measure": {"items": [{**category, "type": "MEASURE"}]},
+    }
+    visualization["colors"] = shapes[shape]
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=_wizard_response(viz_id=viz_id)),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        if shape in {"malformed", "measure"}:
+            with pytest.raises(dl.DataLensError):
+                chart.update.palette(id="org-brand-next").execute()
+        else:
+            chart.update.palette(id="org-brand-next").execute()
+    if shape in {"malformed", "measure"}:
+        assert recorder.paths() == ["/rpc/getWizardChart"]
+    else:
+        expected_settings: dict[str, object] = {"palette": "org-brand-next"}
+        if shape == "settings-only":
+            expected_settings["reversed"] = True
+        assert _request_colors(recorder, 1) == {"items": [category], "settings": expected_settings}
 
 
 @pytest.mark.parametrize("viz_id", ["pie", "donut"])

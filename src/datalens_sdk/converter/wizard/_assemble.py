@@ -674,6 +674,7 @@ def _color_item_types(
     *,
     normalizer: _Normalizer,
     supports_measure_colors: bool,
+    dimension_only: bool,
 ) -> frozenset[str]:
     result: set[str] = set()
     items = slot.get("items")
@@ -704,6 +705,8 @@ def _color_item_types(
                 result.add("MEASURE")
             else:
                 result.add("DIMENSION")
+        elif dimension_only:
+            result.add("DIMENSION")
     return frozenset(result)
 
 
@@ -722,6 +725,7 @@ def _apply_palette_to_visualization(
         colors,
         normalizer=normalizer,
         supports_measure_colors=get_wizard_encoding(visualization_type, "color", "measure") is not None,
+        dimension_only=visualization_type in {"pie", "donut"},
     )
     _apply_palette(settings, palette, color_types=color_types)
     colors["settings"] = settings
@@ -1236,8 +1240,10 @@ def _apply_implicit_dimension_colors(visualization: WizardJsonObject) -> None:
     if rule is None or implicit_from_slot is None:
         return
     target_slot = rule["slot"]
-    if visualization.get(target_slot) is not None and _visualization_slot(visualization, target_slot)["items"]:
-        return
+    if visualization.get(target_slot) is not None:
+        colors = _ensure_visualization_slot(visualization, target_slot, initialize_items=True)
+        if colors["items"]:
+            return
     if visualization.get(implicit_from_slot) is None:
         return
     source_items = _visualization_slot(visualization, implicit_from_slot)["items"]
@@ -1247,6 +1253,22 @@ def _apply_implicit_dimension_colors(visualization: WizardJsonObject) -> None:
             context=f"Wizard {visualization_type} color autofix",
         )
         _ensure_visualization_slot(visualization, target_slot, settings={})["items"] = [item]
+
+
+def _remove_duplicate_donut_category(visualization: WizardJsonObject) -> None:
+    dimensions = _visualization_slot(visualization, "dimensions")
+    dimension_items = dimensions.get("items")
+    color_items = _visualization_slot(visualization, "colors").get("items")
+    if not isinstance(dimension_items, list) or not isinstance(color_items, list):
+        return
+    if len(dimension_items) != 1 or len(color_items) != 1:
+        return
+    dimension, color = dimension_items[0], color_items[0]
+    if not isinstance(dimension, Mapping) or not isinstance(color, Mapping):
+        return
+    guid = dimension.get("guid")
+    if isinstance(guid, str) and guid == color.get("guid") and dimension.get("datasetId") == color.get("datasetId"):
+        dimensions["items"] = []
 
 
 def _assemble_combined_visualization(
@@ -1774,6 +1796,8 @@ def _assemble_wizard_data(
             spec.colors_palette,
             normalizer=normalizer,
         )
+    if visualization_type == "donut" and spec.chart_settings.get("totals") == "on":
+        _remove_duplicate_donut_category(visualization)
     if spec.shape_encoding is not None:
         _apply_shape_encoding(
             visualization,
