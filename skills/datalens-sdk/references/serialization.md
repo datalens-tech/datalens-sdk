@@ -143,7 +143,9 @@ merge. Replacements of connections, charts, and dashboards are last-write-wins.
 For datasets, each `.execute()` tries to read the current target before
 writing. If the read returns an internal dataset revision, the write includes
 it. If the read returns HTTP 403, the SDK tries the write without a revision
-token. Other read errors stop the replacement. The revision check only covers
+token. Other read errors stop the replacement, including HTTP 400 with
+component diagnostics. A successful diagnostic response requires the target
+ID and a nonempty revision token. The revision check only covers
 edits made after the fresh read, and the SDK surfaces revision mismatches
 without retrying the update. See [datasets.md](datasets.md#the-update-dsl) for error handling.
 

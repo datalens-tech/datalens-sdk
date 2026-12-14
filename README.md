@@ -382,6 +382,8 @@ Replace overwrites the supported mutable content without merging it.
 For a dataset replacement, each `execute()` first tries to read the current
 target by ID, then sends its internal dataset revision if available. If the
 read returns HTTP 403, the SDK still tries the write without a revision token.
+A successful read with component diagnostics requires the target ID and a
+nonempty revision token. HTTP 400 diagnostics stop the replacement.
 The write requires update access. The revision check only covers edits made
 after that read, and the SDK surfaces revision mismatches without retrying. Other replacements are
 last-write-wins. Each `build()` or `execute()` performs a new mutation and has

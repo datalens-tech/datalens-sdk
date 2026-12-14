@@ -61,7 +61,9 @@ Typed updates and `client.raw.replace.dataset` follow the
 For raw replacement, each `.execute()` tries to read the target by ID and
 sends its internal `dataset.revision_id` in the update when available. If the
 read returns HTTP 403, the SDK tries the update without a revision token.
-Other read errors stop the replacement. The write mode (`save` or `publish`) selects
+Other read errors, including HTTP 400 with component diagnostics, stop the
+replacement. A successful response with component diagnostics is usable only
+when it identifies the target and contains a nonempty revision. The write mode (`save` or `publish`) selects
 whether to save a draft or publish the new content. The SDK makes one write
 attempt. A server response with status 400 and code
 `ERR.DS_API.DATASET_REVISION_MISMATCH` raises `BadRequestError` with the code

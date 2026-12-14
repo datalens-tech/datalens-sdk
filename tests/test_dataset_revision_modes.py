@@ -285,8 +285,42 @@ def test_raw_dataset_replace_stops_when_target_read_fails(
 
 
 @pytest.mark.parametrize("enveloped", [False, True], ids=["direct", "enveloped"])
-def test_raw_dataset_replace_rejects_failed_read_with_component_errors(enveloped: bool) -> None:
-    details = {"dataset": {"component_errors": {"items": [{"message": "Unavailable source"}]}}}
+@pytest.mark.parametrize(
+    ("target_id", "revision"),
+    [("dataset-id", "target-token"), ("dataset-id", None), ("dataset-id", " "), ("other", "target-token")],
+)
+def test_raw_dataset_replace_with_successful_component_diagnostics(
+    enveloped: bool, target_id: str, revision: str | None
+) -> None:
+    diagnostic: dict[str, object] = {
+        "id": target_id,
+        "dataset": {"revision_id": revision, "component_errors": {"items": [{"message": "Broken source"}]}},
+    }
+    read: dict[str, object] = {"details": {"data": diagnostic}} if enveloped else diagnostic
+    client, requests = _client("enterprise", {"/rpc/getDataset": [read], "/rpc/updateDataset": [_snapshot()]})
+    update = client.raw.replace.dataset(
+        target=dl.Dataset(id="dataset-id"),
+        response_snapshot=cast(Mapping[str, dl.JsonValue], _snapshot()),
+    )
+    if target_id == "dataset-id" and revision == "target-token":
+        update.execute()
+        assert [request["path"] for request in requests] == ["/rpc/getDataset", "/rpc/updateDataset"]
+        body = cast(dict[str, object], requests[1]["body"])
+        write_data = cast(dict[str, object], body["data"])
+        assert cast(dict[str, object], write_data["dataset"])["revision_id"] == revision
+    else:
+        with pytest.raises(InvalidResponseError, match="requested dataset ID and a nonempty revision ID"):
+            update.execute()
+        assert [request["path"] for request in requests] == ["/rpc/getDataset"]
+
+
+@pytest.mark.parametrize("enveloped", [False, True], ids=["direct", "enveloped"])
+@pytest.mark.parametrize("revision", [None, "target-token"])
+def test_raw_dataset_replace_rejects_failed_read_with_component_errors(enveloped: bool, revision: str | None) -> None:
+    details = {
+        "id": "dataset-id",
+        "dataset": {"revision_id": revision, "component_errors": {"items": [{"message": "Unavailable source"}]}},
+    }
     error: dict[str, object] = {"code": "ERR.DS_API.DATASET", "message": "Unable to read target"}
     error.update({"details": {"data": details}} if enveloped else details)
     read = httpx.Response(400, json=error, headers={"x-request-id": "target-read-error"})

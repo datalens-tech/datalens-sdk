@@ -25,6 +25,7 @@ from datalens_sdk.errors import (
     DataLensAPIError,
     DataLensValidationError,
     translate_dto_validation_error,
+    translate_invalid_response_error,
 )
 from datalens_sdk.http import DEFAULT_RETRY_POLICY, TRANSIENT_RETRY_POLICY, HTTPClientProtocol, RetryPolicy
 
@@ -268,7 +269,16 @@ class DatasetService(DatasetOperations):
             # The write endpoint still enforces the target's update permissions.
             revision_id = None
         else:
-            revision_id = DatasetConverter.raw_replace_target_revision_id(current_target)
+            diagnostic = _dataset_payload_with_component_errors(current_target)
+            if diagnostic is None:
+                revision_id = DatasetConverter.raw_replace_target_revision_id(current_target)
+            else:
+                revision_id = DatasetConverter.raw_replace_target_revision_id(diagnostic)
+                if diagnostic.get("id") != spec.target_id or not revision_id or not revision_id.strip():
+                    raise translate_invalid_response_error(
+                        operation="getDataset",
+                        reason="component diagnostics require the requested dataset ID and a nonempty revision ID",
+                    )
         payload = DatasetConverter.from_raw_replace(spec, mode=mode, target_revision_id=revision_id).to_payload()
         response = self._api.update(payload)
         return DatasetConverter.to_domain(
