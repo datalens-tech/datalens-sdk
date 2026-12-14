@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from typing import cast
 
@@ -260,6 +261,60 @@ def test_wizard_sum_cast_rejects_unsupported_or_conflicting_update_before_rpc(sc
                 update.execute()
 
     assert recorder.paths() == ["/rpc/getWizardChart"]
+
+
+def test_wizard_sum_cast_rejects_same_guid_from_another_dataset() -> None:
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=_wizard_sum_cast_response(_wizard_sum_cast_data())),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        foreign = replace(chart.fields.by_guid("g_amount"), dataset_id="ds-1")
+        with pytest.raises(dl.DataLensValidationError, match="different dataset"):
+            chart.update.change_field_type(foreign, data_type="float").execute()
+    assert recorder.paths() == ["/rpc/getWizardChart"]
+
+
+@pytest.mark.parametrize("has_definition", [False, True])
+def test_wizard_sum_cast_checks_definition_when_placement_is_already_float(has_definition: bool) -> None:
+    data = _wizard_sum_cast_data()
+    sources = cast(dict[str, object], data["sources"])
+    updates = cast(list[dict[str, object]], sources["updates"])
+    definition = cast(dict[str, object], updates[-1]["field"])
+    visualization = cast(dict[str, object], data["visualization"])
+    expanded = {**definition, "cast": "float", "data_type": "float", "fakeTitle": "Total"}
+    visualization["y"] = {"items": [expanded]}
+    visualization.pop("sort")
+    if not has_definition:
+        updates.pop()
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=_wizard_sum_cast_response(data)),
+            "/rpc/updateWizardChart": httpx.Response(200, json=_wizard_sum_cast_response(data)),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        if not has_definition:
+            with pytest.raises(dl.DataLensValidationError, match="existing update_field"):
+                chart.update.change_field_type("g_amount", data_type="float").execute()
+        else:
+            chart.update.change_field_type("g_amount", data_type="float").execute()
+    if not has_definition:
+        assert recorder.paths() == ["/rpc/getWizardChart"]
+    else:
+        written = cast(dict[str, object], recorder.request_json(1)["data"])
+        written_sources = cast(dict[str, object], written["sources"])
+        written_definition = cast(
+            dict[str, object], cast(list[dict[str, object]], written_sources["updates"])[-1]["field"]
+        )
+        assert written_definition == {**definition, "cast": "float", "data_type": "float"}
 
 
 def test_wizard_sum_cast_does_not_bypass_published_revision_guard_when_already_float() -> None:

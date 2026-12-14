@@ -444,6 +444,8 @@ class WizardChartUpdate(_ChartMutationsMixin):
         if data_type not in ("float",):
             raise DataLensValidationError(f"change_field_type({guid!r}) supports only data_type='float'.")
         placed = self._chart.fields.by_guid(guid)
+        if isinstance(field, DatasetField) and field.dataset_id != placed.dataset_id:
+            raise DataLensValidationError(f"change_field_type({guid!r}) received a field from a different dataset.")
         if (
             placed.type != "MEASURE"
             or placed.aggregation != "sum"
@@ -456,9 +458,7 @@ class WizardChartUpdate(_ChartMutationsMixin):
             raise DataLensValidationError(
                 f"change_field_type({guid!r}) requires a dataset-backed measure with explicit SUM."
             )
-        if placed.cast == placed.data_type == "float":
-            return self
-        if placed.cast != "integer" or placed.data_type != "integer":
+        if (placed.cast, placed.data_type) not in {("integer", "integer"), ("float", "float")}:
             raise DataLensValidationError(f"change_field_type({guid!r}) requires an integer source cast and data type.")
         self._field_type_changes.add(guid)
         return self

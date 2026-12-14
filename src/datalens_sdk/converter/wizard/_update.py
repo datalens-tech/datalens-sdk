@@ -762,10 +762,11 @@ def _apply_encodings_and_decorations(
     )
 
 
-def _apply_field_type_changes(data: WizardJsonObject, update: WizardChartUpdate) -> None:
+def _apply_field_type_changes(data: WizardJsonObject, update: WizardChartUpdate) -> bool:
     guids = update.field_type_changes
     if not guids:
-        return
+        return False
+    changed = False
     operations = _sources(data).get("updates")
     existing: dict[str, list[tuple[JsonValue, WizardJsonObject]]] = {}
     if isinstance(operations, list):
@@ -806,8 +807,7 @@ def _apply_field_type_changes(data: WizardJsonObject, update: WizardChartUpdate)
             or definition.get("local") is True
             or definition.get("autoaggregated") is True
             or not definition.get("source")
-            or definition.get("cast") != "integer"
-            or definition.get("data_type") != "integer"
+            or (definition.get("cast"), definition.get("data_type")) not in (("integer", "integer"), ("float", "float"))
         ):
             raise DataLensValidationError(
                 f"change_field_type({guid!r}) requires an existing update_field definition for an integer SUM measure."
@@ -817,11 +817,21 @@ def _apply_field_type_changes(data: WizardJsonObject, update: WizardChartUpdate)
             raise DataLensValidationError(
                 f"change_field_type({guid!r}) requires active references to the field's dataset."
             )
-        definition["cast"] = definition["data_type"] = "float"
+        if any(
+            key in snapshot and snapshot[key] not in ("integer", "float")
+            for snapshot in snapshots
+            for key in ("cast", "data_type")
+        ):
+            raise DataLensValidationError(f"change_field_type({guid!r}) found incompatible active field types.")
+        if definition.get("cast") != "float":
+            definition["cast"] = definition["data_type"] = "float"
+            changed = True
         for snapshot in snapshots:
             for key in ("cast", "data_type"):
-                if key in snapshot:
+                if key in snapshot and snapshot[key] != "float":
                     snapshot[key] = "float"
+                    changed = True
+    return changed
 
 
 def _apply_formula_replacements(data: WizardJsonObject, update: WizardChartUpdate) -> None:
@@ -1047,7 +1057,6 @@ def _has_update_mutations(update: WizardChartUpdate) -> bool:
             update.pending_measure_formats,
             update.shape_encoding is not None,
             update.formula_replacements,
-            update.field_type_changes,
             update.new_hierarchies,
             update.local_field_additions,
             update.geopoints_config,
@@ -1059,7 +1068,7 @@ def _has_update_mutations(update: WizardChartUpdate) -> bool:
 
 
 def _refuse_orphaning_publish(update: WizardChartUpdate) -> None:
-    if update.mode_value != "publish" or _has_update_mutations(update):
+    if update.mode_value != "publish":
         return
     raw = update.chart.raw
     published_id = raw.get("publishedId")
@@ -1083,7 +1092,10 @@ def _apply_update_operations(
     visualization_structure: WizardVisualizationRegistry,
     field_structure: WizardFieldStructure,
 ) -> None:
-    mutation_requested = _has_update_mutations(update)
+    other_mutations = _has_update_mutations(update)
+    mutation_requested = other_mutations or bool(update.field_type_changes)
+    if not mutation_requested:
+        _refuse_orphaning_publish(update)
     _sources(data)
     _known_visualization(data, mutation_requested=mutation_requested)
     if not mutation_requested:
@@ -1092,7 +1104,10 @@ def _apply_update_operations(
     _apply_visualization_transition(data, update, structure=visualization_structure)
     _validate_update_structure(data, update, visualization_structure)
     _validate_update_semantic_guids(data, update)
-    _apply_field_type_changes(data, update)
+    cast_changed = _apply_field_type_changes(data, update)
+    if not (other_mutations or cast_changed):
+        _refuse_orphaning_publish(update)
+        return
     _validate_link_mutations(data, update, field_structure=field_structure)
     validate_measure_only_replacements(data, update, field_structure=field_structure)
     validate_date_field_replacements(data, update, field_structure=field_structure)
