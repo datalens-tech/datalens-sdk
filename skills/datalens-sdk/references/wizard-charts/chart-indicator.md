@@ -98,10 +98,11 @@ chart = (
   `WizardAggregatedMeasure`. The comparison period,
   calculation mode, and appearance have no typed setter, and there is no
   update setter.
-- On Yandex Cloud the comparison is currently disabled by default in
-  production. The API saves `metricComparison`, but the Wizard editor hides
-  the comparison section and the indicator shows only the primary value. Tell
-  the user before saving a comparison they expect to see.
+- On Yandex Cloud and Enterprise the comparison is currently disabled by
+  default in production. The API saves `metricComparison`, but the Wizard
+  editor hides the comparison section and the indicator shows only the
+  primary value. An individual deployment can override the default. Tell the
+  user before saving a comparison they expect to see.
 - Updates keep a comparison that already exists in the chart consistent.
   `replace_field()` rejects a dimension for a field placed in the comparison
   slot. A chain of replacements is judged by the field it ends on.

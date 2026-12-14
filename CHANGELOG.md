@@ -34,10 +34,11 @@
   `rows`. Charts that call `Editor.setRawData()` still return tables.
 - Add `metric_comparison()` to the typed Wizard indicator create builder. It
   sets the secondary value compared with the KPI and accepts measures only. A
-  dimension needs a `WizardAggregatedMeasure`. On Yandex Cloud the comparison
-  is currently disabled by default in production: the API saves it, but the
-  Wizard editor hides the comparison section and the indicator shows only the
-  primary value.
+  dimension needs a `WizardAggregatedMeasure`. On Yandex Cloud and Enterprise
+  the comparison is currently disabled by default in production: the API
+  saves it, but the Wizard editor hides the comparison section and the
+  indicator shows only the primary value. An individual deployment can
+  override the default.
 - Add the `DELETING` status to `TrinoClusterStatus`.
 - Select a revision for data reads with `rev_id` or `branch` on
   `client.data.get_chart_data()`, `client.data.get_dataset_data()`,
