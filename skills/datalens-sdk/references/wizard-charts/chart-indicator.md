@@ -98,11 +98,21 @@ chart = (
   `WizardAggregatedMeasure`. The comparison period,
   calculation mode, and appearance have no typed setter, and there is no
   update setter.
+- On Yandex Cloud the comparison is currently disabled by default in
+  production. The API saves `metricComparison`, but the Wizard editor hides
+  the comparison section and the indicator shows only the primary value. Tell
+  the user before saving a comparison they expect to see.
 - Updates keep a comparison that already exists in the chart consistent.
   `replace_field()` rejects a dimension for a field placed in the comparison
-  slot. `replace_dataset()` and `replace_field()` also move the comparison
-  date field. `delete_field()` raises `DataLensValidationError` for that date
-  field, so replace it instead. `chart.fields` lists it without a type.
+  slot. A chain of replacements is judged by the field it ends on.
+- `replace_dataset()` and `replace_field()` also move the comparison date
+  field. Its replacement must be a date dimension from one of the chart
+  datasets, counting a `replace_dataset()` in the same update. A known
+  non-date type, a measure, or a foreign dataset raises
+  `DataLensValidationError`; a replacement with no known type is not checked.
+  `delete_field()` and `change_aggregation()` raise for that date field, so
+  replace it instead. `chart.fields` lists it, without a type unless another
+  placement of the same field carries one.
 - A generic `labels()` slot operation, sorting, palettes, color
   encodings, and axes are not supported. `labels_position()` is supported for
   positioning the indicator value. `font_color()` requires `#RRGGBB`.

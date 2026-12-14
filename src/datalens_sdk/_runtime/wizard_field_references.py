@@ -172,7 +172,11 @@ class WizardFieldReferences:
         self._data = data
 
     def snapshot_locations(self, *, include_definitions: bool = False) -> list[FieldSnapshotLocation]:
-        return list(self._iter_snapshot_locations(include_definitions=include_definitions))
+        locations = list(self._iter_snapshot_locations(include_definitions=include_definitions))
+        # Setting references hold only guid and datasetId. They go last so that a fuller
+        # snapshot of the same field is the one chart.fields returns.
+        locations.extend(self.iter_slot_setting_locations())
+        return locations
 
     def guid_locations(self) -> list[FieldGuidLocation]:
         return list(self._iter_guid_locations())
@@ -376,7 +380,6 @@ class WizardFieldReferences:
                     continue
                 carrier: FieldCarrier = "sort" if slot_name == "sort" else "slot"
                 yield from self._iter_list(items, carrier=carrier, path=("visualization", slot_name, "items"))
-                yield from self.iter_slot_settings(slot, path=("visualization", slot_name, "settings"))
             layers = visualization.get("layers")
             if isinstance(layers, list):
                 for layer_index, layer in enumerate(layers):
@@ -397,11 +400,6 @@ class WizardFieldReferences:
                             carrier=carrier,
                             layer_id=layer_id,
                             path=("visualization", "layers", layer_index, slot_name, "items"),
-                        )
-                        yield from self.iter_slot_settings(
-                            slot,
-                            layer_id=layer_id,
-                            path=("visualization", "layers", layer_index, slot_name, "settings"),
                         )
 
         sources = self._data.get("sources")
@@ -465,6 +463,29 @@ class WizardFieldReferences:
                 _removal_container=items,
                 _removal_index=index,
             )
+
+    def iter_slot_setting_locations(self) -> Iterator[FieldSnapshotLocation]:
+        visualization = self._data.get("visualization")
+        if not isinstance(visualization, dict):
+            return
+        for slot_name, slot in visualization.items():
+            if isinstance(slot, dict):
+                yield from self.iter_slot_settings(slot, path=("visualization", slot_name, "settings"))
+        layers = visualization.get("layers")
+        if not isinstance(layers, list):
+            return
+        for layer_index, layer in enumerate(layers):
+            if not isinstance(layer, dict):
+                continue
+            layer_settings = layer.get("layerSettings")
+            raw_layer_id = layer_settings.get("id") if isinstance(layer_settings, Mapping) else None
+            for slot_name, slot in layer.items():
+                if isinstance(slot, dict):
+                    yield from self.iter_slot_settings(
+                        slot,
+                        layer_id=raw_layer_id if isinstance(raw_layer_id, str) else None,
+                        path=("visualization", "layers", layer_index, slot_name, "settings"),
+                    )
 
     @staticmethod
     def iter_slot_settings(

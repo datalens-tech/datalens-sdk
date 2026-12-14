@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 import copy
 from typing import TYPE_CHECKING
 
@@ -45,6 +45,8 @@ from datalens_sdk.serialization.json_types import JsonValue
 
 if TYPE_CHECKING:
     from datalens_sdk.domain.wizard_chart import WizardChartUpdate
+
+_DATE_DATA_TYPES = frozenset({"date", "datetime", "genericdatetime", "datetimetz"})
 
 
 def _sources(data: WizardJsonObject) -> WizardJsonObject:
@@ -424,6 +426,37 @@ def _validate_link_mutations(
         references.validate_dataset_replacement(*update.dataset_replacement)
 
 
+def final_replacements(
+    guids: Iterable[str],
+    data: WizardJsonObject,
+    update: WizardChartUpdate,
+    *,
+    field_structure: WizardFieldStructure,
+) -> list[Mapping[str, object]]:
+    """Return the snapshots that replace ``guids`` once every staged mutation is applied.
+
+    The order mirrors ``_apply_structural_field_mutations``, so a chain of replacements
+    is judged by the field it ends on.
+    """
+    current: dict[str, Mapping[str, object] | None] = dict.fromkeys(guids)
+    for guid in update.deleted_field_guids:
+        current.pop(guid, None)
+    for old_guid, staged in update.aggregation_field_replacements.items():
+        staged_guid = staged.get("guid")
+        if old_guid in current and isinstance(staged_guid, str):
+            del current[old_guid]
+            current[staged_guid] = staged
+    for old_guid, field in update.field_replacements.items():
+        if old_guid not in current:
+            continue
+        snapshot = _resolve_replacement_snapshot(data, update, field, field_structure=field_structure)
+        replacement_guid = snapshot.get("guid")
+        if isinstance(replacement_guid, str):
+            del current[old_guid]
+            current[replacement_guid] = snapshot
+    return [snapshot for snapshot in current.values() if snapshot is not None]
+
+
 def validate_measure_only_replacements(
     data: WizardJsonObject,
     update: WizardChartUpdate,
@@ -443,16 +476,52 @@ def validate_measure_only_replacements(
         items = slot.get("items") if isinstance(slot, Mapping) else None
         if not isinstance(items, list):
             continue
-        placed_guids = {item.get("guid") for item in items if isinstance(item, Mapping)}
-        for old_guid, field in update.field_replacements.items():
-            if old_guid not in placed_guids or old_guid in update.deleted_field_guids:
-                continue
-            reject_non_measures(
-                [_resolve_replacement_snapshot(data, update, field, field_structure=field_structure)],
-                visualization_type=visualization_type,
-                slot_name=slot_name,
-                normalizer=normalizer,
-            )
+        placed_guids: list[str] = []
+        for item in items:
+            guid = item.get("guid") if isinstance(item, Mapping) else None
+            if isinstance(guid, str):
+                placed_guids.append(guid)
+        reject_non_measures(
+            final_replacements(placed_guids, data, update, field_structure=field_structure),
+            visualization_type=visualization_type,
+            slot_name=slot_name,
+            normalizer=normalizer,
+        )
+
+
+def validate_date_field_replacements(
+    data: WizardJsonObject,
+    update: WizardChartUpdate,
+    *,
+    field_structure: WizardFieldStructure,
+) -> None:
+    dataset_ids = _dataset_ids(data)
+    renamed_dataset = update.dataset_replacement
+    if renamed_dataset is not None:
+        dataset_ids = [renamed_dataset[1] if item == renamed_dataset[0] else item for item in dataset_ids]
+    for location in WizardFieldReferences(data).snapshot_locations():
+        if location.carrier != "slot_setting" or location.guid is None:
+            continue
+        setting = ".".join(str(part) for part in location.path)
+        for snapshot in final_replacements([location.guid], data, update, field_structure=field_structure):
+            name = snapshot.get("title") or snapshot.get("guid")
+            field_type = snapshot.get("type")
+            data_type = snapshot.get("data_type")
+            wrong_type = isinstance(field_type, str) and field_type != "DIMENSION"
+            wrong_data_type = isinstance(data_type, str) and data_type not in _DATE_DATA_TYPES
+            if wrong_type or wrong_data_type:
+                known = " ".join(part for part in (data_type, field_type) if isinstance(part, str))
+                raise DataLensValidationError(
+                    f"Wizard setting {setting} accepts date dimensions only; field {name!r} is a {known}."
+                )
+            dataset_id = snapshot.get("datasetId") or _primary_dataset_id(data)
+            if renamed_dataset is not None and dataset_id == renamed_dataset[0]:
+                dataset_id = renamed_dataset[1]
+            if isinstance(dataset_id, str) and dataset_id not in dataset_ids:
+                raise DataLensValidationError(
+                    f"Wizard setting {setting} cannot take field {name!r}: it belongs to dataset {dataset_id!r}, "
+                    f"but the chart datasets are {dataset_ids!r}."
+                )
 
 
 def _apply_structural_field_mutations(
@@ -962,6 +1031,7 @@ def _apply_update_operations(
     _validate_update_semantic_guids(data, update)
     _validate_link_mutations(data, update, field_structure=field_structure)
     validate_measure_only_replacements(data, update, field_structure=field_structure)
+    validate_date_field_replacements(data, update, field_structure=field_structure)
     _apply_local_field_additions(data, update, field_structure=field_structure)
     _apply_structural_field_mutations(data, update, field_structure=field_structure)
     _apply_slot_edits(data, update, field_structure=field_structure)

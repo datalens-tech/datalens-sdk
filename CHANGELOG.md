@@ -34,7 +34,10 @@
   `rows`. Charts that call `Editor.setRawData()` still return tables.
 - Add `metric_comparison()` to the typed Wizard indicator create builder. It
   sets the secondary value compared with the KPI and accepts measures only. A
-  dimension needs a `WizardAggregatedMeasure`.
+  dimension needs a `WizardAggregatedMeasure`. On Yandex Cloud the comparison
+  is currently disabled by default in production: the API saves it, but the
+  Wizard editor hides the comparison section and the indicator shows only the
+  primary value.
 - Add the `DELETING` status to `TrinoClusterStatus`.
 
 ### Changed
@@ -52,8 +55,10 @@
 - Keep a Wizard indicator comparison consistent in chart updates.
   `replace_dataset()` and `replace_field()` now move the comparison date
   field, and `delete_field()` rejects deleting it. `replace_field()` rejects a
-  dimension for a field placed in the comparison slot. `chart.fields` lists
-  the date field.
+  dimension for a field placed in the comparison slot, and a replacement of
+  the date field that is a known non-date field, a measure, or a field of a
+  dataset the chart does not use. A chain of replacements is judged by the
+  field it ends on. `chart.fields` lists the date field.
 - Reject an Editor chart result item that mixes table fields with `rawData`
   as `DTOValidationError`. The SDK used to return one part and drop the other.
 - Apply the request timeout to HTTP writes and connection-pool acquisition.
