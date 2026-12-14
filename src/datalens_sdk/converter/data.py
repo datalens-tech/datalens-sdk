@@ -81,6 +81,10 @@ class DatasetDataConverter:
             ]
         if query.offset is not None:
             payload["offset"] = query.offset
+        if query.rev_id is not None:
+            payload["revId"] = query.rev_id
+        if query.branch is not None:
+            payload["branch"] = query.branch
         return (
             _dto_module(dto_module)
             .DatasetDataArgsDTO.model_validate(payload)

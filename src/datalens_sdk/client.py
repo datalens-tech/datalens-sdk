@@ -302,13 +302,24 @@ class DataNamespace:
     def __init__(self, operations: DataOperations) -> None:
         self._operations = operations
 
-    def get_chart_data(self, *, chart_id: str, params: RuntimeParams | None = None) -> ChartData:
-        """Execute a saved chart by ID, without a revision selector or automatic pagination.
+    def get_chart_data(
+        self,
+        *,
+        chart_id: str,
+        params: RuntimeParams | None = None,
+        rev_id: str | None = None,
+        branch: EntryBranch | None = None,
+    ) -> ChartData:
+        """Execute a saved chart by ID, without automatic pagination.
 
+        ``rev_id`` runs one revision from ``get_revisions()``; ``branch`` runs the
+        latest saved or published revision. They are mutually exclusive.
         ``params`` rejects revision selectors ``branch``/``revId`` and dashboard
         controls ``tab``/``state``; other names retain their chart-specific meaning.
         """
-        return self._operations.get_chart_data(ChartDataQuery(chart_id=chart_id, params=params))
+        return self._operations.get_chart_data(
+            ChartDataQuery(chart_id=chart_id, params=params, rev_id=rev_id, branch=branch)
+        )
 
     def get_dataset_data(
         self,
@@ -320,7 +331,15 @@ class DataNamespace:
         sort: Sequence[DatasetDataSort] = (),
         limit: int = 500,
         offset: int | None = None,
+        rev_id: str | None = None,
+        branch: EntryBranch | None = None,
     ) -> DatasetData:
+        """Read dataset rows by ID.
+
+        ``rev_id`` or ``branch="saved"`` reads the source with that revision.
+        ``branch="published"`` or no selector uses the extract when one exists.
+        ``rev_id`` and ``branch`` are mutually exclusive.
+        """
         return self._operations.get_dataset_data(
             DatasetDataQuery.create(
                 dataset_id=dataset_id,
@@ -330,6 +349,8 @@ class DataNamespace:
                 sort=sort,
                 limit=limit,
                 offset=offset,
+                rev_id=rev_id,
+                branch=branch,
             )
         )
 

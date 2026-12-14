@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import partial
 import json
 from typing import cast
 
@@ -317,6 +318,62 @@ def test_bound_chart_executes_by_id_and_returns_server_variant(chart_class: type
     assert namespace == bound == dl.EditorChartData(results=())
     assert [request.url.path for request in recorder.requests] == ["/rpc/getChartData", "/rpc/getChartData"]
     assert recorder.body(0) == recorder.body(1) == {"chartId": "chart-1", "params": {"region": ["East", "West"]}}
+
+
+@pytest.mark.parametrize("client_cls", [dl.DataLensClientYC, dl.DataLensClientEnterprise])
+@pytest.mark.parametrize(
+    ("selector", "wire"),
+    [
+        ({"rev_id": "rev-7"}, {"revId": "rev-7"}),
+        ({"branch": "saved"}, {"branch": "saved"}),
+        ({"branch": "published"}, {"branch": "published"}),
+        ({"rev_id": None, "branch": None}, {}),
+    ],
+)
+def test_chart_data_sends_the_revision_selector(
+    client_cls: ClientClass,
+    selector: dict[str, str | None],
+    wire: dict[str, str],
+) -> None:
+    empty = {"chartType": "editor", "results": []}
+    recorder = RecordedTransport([httpx.Response(200, json=empty), httpx.Response(200, json=empty)])
+    client = make_client(recorder, client_cls)
+    chart = dl.WizardChart(id="chart-1", raw={"revId": "loaded"}, _operations=client.chart_ops)
+
+    cast(Callable[..., object], client.data.get_chart_data)(chart_id="chart-1", params={"region": "East"}, **selector)
+    cast(Callable[..., object], chart.get_chart_data)(params={"region": "East"}, **selector)
+
+    assert recorder.body(0) == recorder.body(1) == {"chartId": "chart-1", "params": {"region": "East"}, **wire}
+
+
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize(
+    ("selector", "message"),
+    [
+        ({"rev_id": "rev-7", "branch": "saved"}, "mutually exclusive"),
+        ({"rev_id": ""}, "rev_id must be a non-empty string"),
+        ({"rev_id": 7}, "rev_id must be a non-empty string"),
+        ({"branch": "draft"}, "branch must be one of"),
+    ],
+)
+def test_chart_data_rejects_invalid_revision_selectors_before_http(
+    bound: bool,
+    selector: dict[str, object],
+    message: str,
+) -> None:
+    recorder = RecordedTransport([])
+    client = make_client(recorder)
+    chart = dl.QLChart(id="chart-1", _operations=client.chart_ops)
+
+    get_chart_data = (
+        partial(cast(Callable[..., object], chart.get_chart_data))
+        if bound
+        else partial(cast(Callable[..., object], client.data.get_chart_data), chart_id="chart-1")
+    )
+    with pytest.raises(dl.DataLensValidationError, match=message):
+        get_chart_data(**selector)
+
+    assert recorder.requests == []
 
 
 @pytest.mark.parametrize("chart_class", [dl.WizardChart, dl.QLChart, dl.EditorChart])

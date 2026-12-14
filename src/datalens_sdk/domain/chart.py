@@ -20,6 +20,7 @@ from datalens_sdk.domain.entry_location import (
     validate_entry_name,
     workbook_id_from_location,
 )
+from datalens_sdk.domain.entry_types import EntryBranch
 from datalens_sdk.domain.navigation import EntryRelation, EntryScope, LinkDirection, Pager, RelationOptions
 from datalens_sdk.domain.ports import ChartOperations
 from datalens_sdk.domain.revisions import EntryRevision, EntryRevisionsOptions
@@ -183,11 +184,19 @@ class Chart(ABC):
     def to_file(self, path: ArtifactPath) -> Path:
         return self._write_artifact(path, split_tabs=False)
 
-    def get_chart_data(self, *, params: RuntimeParams | None = None) -> ChartData:
-        """Execute this chart by ID and return its ordered data tables.
+    def get_chart_data(
+        self,
+        *,
+        params: RuntimeParams | None = None,
+        rev_id: str | None = None,
+        branch: EntryBranch | None = None,
+    ) -> ChartData:
+        """Execute this chart by ID and return its ordered results.
 
-        The loaded revision and local chart content are not sent. The server
-        selects the saved configuration; no saved/published revision is promised.
+        Wizard and QL results are tables. Each Editor result is a table or an
+        ``EditorChartRawData``. The loaded revision and local chart content are
+        not sent. Pass ``rev_id`` or ``branch`` to select a revision; they are
+        mutually exclusive, and ``rev_id=None`` sends no selector.
         ``params`` rejects revision selectors ``branch``/``revId`` and dashboard
         controls ``tab``/``state``; other names retain their chart-specific meaning.
         """
@@ -195,7 +204,9 @@ class Chart(ABC):
             raise DataLensConfigurationError(_UNBOUND)
         if not self.id:
             raise DataLensValidationError("Cannot get data for a chart without an id")
-        return self._operations.get_chart_data(ChartDataQuery(chart_id=self.id, params=params))
+        return self._operations.get_chart_data(
+            ChartDataQuery(chart_id=self.id, params=params, rev_id=rev_id, branch=branch)
+        )
 
     def screenshot(
         self,

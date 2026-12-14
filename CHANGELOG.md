@@ -39,6 +39,12 @@
   Wizard editor hides the comparison section and the indicator shows only the
   primary value.
 - Add the `DELETING` status to `TrinoClusterStatus`.
+- Select a revision for data reads with `rev_id` or `branch` on
+  `client.data.get_chart_data()`, `client.data.get_dataset_data()`,
+  `chart.get_chart_data()`, and `dataset.get_dataset_data()`. The arguments are
+  mutually exclusive, and passing both raises `DataLensValidationError` before
+  HTTP. Dataset reads with `rev_id` or `branch="saved"` query the source.
+  `branch="published"` or no selector uses the extract when one exists.
 
 ### Changed
 

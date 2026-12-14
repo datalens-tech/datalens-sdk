@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Generic, Literal, TypeAlias, TypeVar
 
+from datalens_sdk.domain.entry_types import EntryBranch, validate_revision_selector
 from datalens_sdk.domain.runtime_params import RuntimeParams, normalize_params
 from datalens_sdk.errors import DataLensValidationError
 from datalens_sdk.serialization.json_types import JsonValue
@@ -75,17 +76,20 @@ ChartData: TypeAlias = WizardChartData | QLChartData | EditorChartData
 class ChartDataQuery:
     chart_id: str
     params: RuntimeParams | None = None
+    rev_id: str | None = None
+    branch: EntryBranch | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.chart_id, str) or not self.chart_id:
             raise DataLensValidationError("chart_id must be a non-empty string")
+        validate_revision_selector(rev_id=self.rev_id, branch=self.branch)
         if self.params is not None:
             params = normalize_params(self.params, context="Chart data")
             for key in params:
                 if key in {"branch", "revId"}:
                     raise DataLensValidationError(
                         f"Chart data parameter {key!r} is a revision selector; "
-                        "get_chart_data does not support revision selection"
+                        "use the rev_id= or branch= argument for revision selection"
                     )
                 if key in {"tab", "state"}:
                     raise DataLensValidationError(

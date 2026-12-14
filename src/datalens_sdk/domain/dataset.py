@@ -47,6 +47,7 @@ from datalens_sdk.domain.entry_location import (
     validate_entry_name,
     workbook_id_from_location,
 )
+from datalens_sdk.domain.entry_types import EntryBranch
 from datalens_sdk.domain.fields import DatasetField, FieldLike, FieldRef, FieldsProxy
 from datalens_sdk.domain.navigation import EntryRelation, EntryScope, LinkDirection, Pager, RelationOptions
 from datalens_sdk.domain.ports import DatasetOperations
@@ -593,11 +594,12 @@ class Dataset:
         sort: Sequence[DatasetDataSort] = (),
         limit: int = 500,
         offset: int | None = None,
+        rev_id: str | None = None,
+        branch: EntryBranch | None = None,
     ) -> DatasetData:
         """Execute by ID without pinning the loaded revision or local dataset state.
 
-        The server chooses the configuration; this does not select a saved or
-        published branch based on the revision loaded into this object.
+        Pass ``rev_id`` or ``branch`` to select a revision; they are mutually exclusive.
         """
         if self._operations is None:
             raise DataLensConfigurationError(_UNBOUND)
@@ -612,6 +614,8 @@ class Dataset:
                 sort=sort,
                 limit=limit,
                 offset=offset,
+                rev_id=rev_id,
+                branch=branch,
             )
         )
 

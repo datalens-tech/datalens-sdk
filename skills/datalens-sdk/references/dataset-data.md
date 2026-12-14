@@ -47,9 +47,45 @@ through 100000.
 
 The bound method executes by dataset ID. It does not send the loaded
 `rev_id`, branch pointers, or local content. Loading a historical dataset does
-not pin the data request to that revision; the server's saved/published
-selection is not specified. Fields from a historical schema may be absent
-from the configuration the server executes.
+not pin the data request to that revision. Fields from a historical schema may
+be absent from the configuration the server executes.
+
+## Selecting a revision
+
+```python
+result = client.data.get_dataset_data(
+    dataset_id=dataset.id,
+    columns=[date, sales],
+    rev_id="<revision-id>",
+)
+
+result = dataset.get_dataset_data(columns=[date, sales], branch="saved")
+```
+
+Both entrypoints accept one revision selector as a keyword argument. Take a
+`rev_id` from `dataset.get_revisions()`, or pass `dataset.rev_id` to query the
+revision loaded into the object. `rev_id` and `branch` are mutually exclusive:
+passing both, an empty `rev_id`, or an unknown `branch` raises
+`DataLensValidationError` before HTTP.
+
+`dataset.rev_id` can be `None`, and `rev_id=None` sends no selector. The read
+then behaves as it does with no selector, see the last row of the table
+below, and may use a lagging extract. Before promising rows from the loaded
+revision, check that `dataset.rev_id` is a non-empty string. If it is
+missing, take a verified ID from `dataset.get_revisions()` or stop and report
+that the revision is unknown.
+
+The selector also decides where the rows come from:
+
+| Selector | Revision | Data read from |
+|---|---|---|
+| `rev_id="..."` | that revision | the source |
+| `branch="saved"` | latest saved | the source |
+| `branch="published"` or none | the revision that built the extract | the extract, when one exists |
+
+With an extract, both the data and the schema can lag behind the latest
+published revision until the extract is refreshed. Without an extract the
+query reads the source using the latest published revision.
 
 For tables from a saved chart, use [chart data](chart-data.md). It has separate
 parameter and result contracts and no dataset default limit.

@@ -1517,6 +1517,17 @@ if TYPE_CHECKING:
         assert_type(current_value, sdk.RuntimeParamValue)
         assert_type(client.data.get_chart_data(chart_id="chart-1", params=params), sdk.ChartData)
         assert_type(chart.get_chart_data(params=params), sdk.ChartData)
+        branch: sdk.EntryBranch = "saved"
+        assert_type(client.data.get_chart_data(chart_id="chart-1", rev_id="rev-1"), sdk.ChartData)
+        assert_type(chart.get_chart_data(branch=branch), sdk.ChartData)
+        assert_type(
+            client.data.get_dataset_data(dataset_id="ds-1", columns=["sales"], rev_id="rev-1"),
+            sdk.DatasetData,
+        )
+        assert_type(
+            client.get.dataset(by_id="ds-1").get_dataset_data(columns=["sales"], branch=branch),
+            sdk.DatasetData,
+        )
         result = chart.get_chart_data()
         if result.chart_type == "wizard":
             assert_type(result, sdk.WizardChartData)

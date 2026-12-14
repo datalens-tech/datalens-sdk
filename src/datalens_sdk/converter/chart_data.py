@@ -133,6 +133,10 @@ class ChartDataConverter:
         params = query.params
         if params is not None:
             payload["params"] = runtime_params_payload(params)
+        if query.rev_id is not None:
+            payload["revId"] = query.rev_id
+        if query.branch is not None:
+            payload["branch"] = query.branch
         return generated.GetChartDataArgsDTO.model_validate(payload).to_payload()
 
     @staticmethod
