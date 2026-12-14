@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 import contextlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
 from typing import Literal, overload
@@ -168,16 +168,7 @@ class SourceCreate:
             )
         else:
             raise NotSupportedError("The source validation adapter does not support workbook_id.")
-        return Source(
-            id=self._source.id,
-            source_type=self._source.source_type,
-            title=self._source.title,
-            connection_id=self._source.connection_id,
-            connection_type=self._source.connection_type,
-            parameters=self._source.parameters,
-            raw_schema=schema,
-            valid=valid,
-        )
+        return replace(self._source, raw_schema=schema, valid=valid)
 
 
 class DatasetCreate:

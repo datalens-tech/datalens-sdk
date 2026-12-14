@@ -46,20 +46,22 @@ def client(
     return build
 
 
+@pytest.mark.parametrize("rev_id", [None, "exact-revision"])
 def test_get_dataset_data_sends_explicit_workbook_context(
     client: Callable[[RecordedTransport], DataLensClientBase],
+    rev_id: str | None,
 ) -> None:
     recorder = RecordedTransport({"/rpc/getDatasetData": _DATA})
     sdk = client(recorder)
     assert DatasetDataQuery.create(dataset_id="ds-1", columns=["amount"], workbook_id="wb-reader").workbook_id == (
         "wb-reader"
     )
-    assert sdk.data.get_dataset_data(dataset_id="ds-1", columns=["amount"], workbook_id="wb-reader") == dl.DatasetData(
-        schema=(), rows=()
-    )
-    assert recorder.requests == [
-        ("/rpc/getDatasetData", {"datasetId": "ds-1", "columns": ["amount"], "limit": 500, "workbookId": "wb-reader"}),
-    ]
+    result = sdk.data.get_dataset_data(dataset_id="ds-1", columns=["amount"], workbook_id="wb-reader", rev_id=rev_id)
+    assert result == dl.DatasetData(schema=(), rows=())
+    payload: dict[str, object] = {"datasetId": "ds-1", "columns": ["amount"], "limit": 500, "workbookId": "wb-reader"}
+    if rev_id is not None:
+        payload["revId"] = rev_id
+    assert recorder.requests == [("/rpc/getDatasetData", payload)]
 
 
 @pytest.mark.parametrize(
