@@ -441,7 +441,17 @@ def test_chart_data_owns_editor_raw_data() -> None:
     assert result.results == (dl.EditorChartRawData(data={"items": [1, {"x": "original"}]}),)
 
 
-@pytest.mark.parametrize("item", [{"rawData": {}}, {"rawData": None}, {"rows": [[1]]}, {}])
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"rawData": {}},
+        {"rawData": None},
+        {"rows": [[1]]},
+        {},
+        {"schema": [{"name": "value"}], "rows": [[1]], "rawData": {"data": {"kept": True}}},
+        {"schema": [{"name": "value"}], "rawData": {"data": {"kept": True}}},
+    ],
+)
 def test_chart_data_malformed_editor_result_is_a_response_error(item: dict[str, object]) -> None:
     recorder = RecordedTransport(httpx.Response(200, json={"chartType": "editor", "results": [item]}))
     with pytest.raises(dl.DTOValidationError, match="getChartData"):

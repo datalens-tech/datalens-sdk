@@ -76,7 +76,7 @@ def test_dataset_data_dto_rejects_properties_excluded_by_not_required(tmp_path: 
 
     assert '@model_validator(mode="after")' in block
     assert "if {'branch', 'rev_id'} <= self.model_fields_set:" in block
-    assert 'raise ValueError("branch and revId are mutually exclusive")' in block
+    assert "raise ValueError('branch and revId are mutually exclusive')" in block
 
 
 def test_dataset_data_codegen_rejects_unrepresentable_not_constraint(tmp_path: Path) -> None:

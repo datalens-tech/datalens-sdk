@@ -671,7 +671,7 @@ class DatasetDataArgsDTO(BaseModel):
     @model_validator(mode="after")
     def reject_mutually_exclusive_fields(self) -> DatasetDataArgsDTO:
         if {'branch', 'rev_id'} <= self.model_fields_set:
-            raise ValueError("branch and revId are mutually exclusive")
+            raise ValueError('branch and revId are mutually exclusive')
         return self
 
 class DatasetDataSchemaItemReadDTO(BaseModel):
@@ -700,7 +700,7 @@ class GetChartDataArgsDTO(BaseModel):
     @model_validator(mode="after")
     def reject_mutually_exclusive_fields(self) -> GetChartDataArgsDTO:
         if {'branch', 'rev_id'} <= self.model_fields_set:
-            raise ValueError("branch and revId are mutually exclusive")
+            raise ValueError('branch and revId are mutually exclusive')
         return self
 
     def to_payload(self) -> dict[str, object]:
@@ -716,6 +716,15 @@ class GetEditorChartDataRawReadDTO(BaseModel):
 
     raw_data: GetEditorChartDataRawRawDataReadDTO = Field(alias='rawData')
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_sibling_variant_fields(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            conflicts = sorted({'rows', 'schema'} & value.keys())
+            if conflicts:
+                raise ValueError(f"fields of another variant: {', '.join(conflicts)}")
+        return value
+
 class GetEditorChartDataTableSchemaItemReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
@@ -726,6 +735,15 @@ class GetEditorChartDataTableReadDTO(BaseModel):
 
     rows: list[list[JsonValue]]
     columns: list[GetEditorChartDataTableSchemaItemReadDTO] = Field(alias='schema')
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_sibling_variant_fields(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            conflicts = sorted({'rawData'} & value.keys())
+            if conflicts:
+                raise ValueError(f"fields of another variant: {', '.join(conflicts)}")
+        return value
 
 class GetEditorChartDataResultDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
@@ -2763,7 +2781,7 @@ class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDateFieldD
 class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
-    color: Annotated[str, Field(pattern='(?i)^#(?:[\\da-f]{3}|[\\da-f]{6})$')] = _UNVALIDATED_NONE_DEFAULT
+    color: Annotated[str, Field(pattern='(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$')] = _UNVALIDATED_NONE_DEFAULT
     color_index: Annotated[int, Field(ge=0, alias='colorIndex')] = _UNVALIDATED_NONE_DEFAULT
     palette: str = _UNVALIDATED_NONE_DEFAULT
     type: Literal['custom', 'negative', 'positive', 'primary']
@@ -4212,7 +4230,7 @@ class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDateFieldR
 class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
-    color: Annotated[str, Field(pattern='(?i)^#(?:[\\da-f]{3}|[\\da-f]{6})$')] = _UNVALIDATED_NONE_DEFAULT
+    color: Annotated[str, Field(pattern='(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$')] = _UNVALIDATED_NONE_DEFAULT
     color_index: Annotated[int, Field(ge=0, alias='colorIndex')] = _UNVALIDATED_NONE_DEFAULT
     palette: str = _UNVALIDATED_NONE_DEFAULT
     type: Literal['custom', 'negative', 'positive', 'primary']

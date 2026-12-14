@@ -159,8 +159,8 @@ class WizardChart(Chart):
     def fields(self) -> FieldsProxy:
         """Fields currently referenced by this chart, deduplicated by GUID.
 
-        Includes visualization and layer slots, sort lists, filters, and source
-        hierarchy members. The first snapshot for each GUID is enriched with
+        Includes visualization and layer slots, the indicator comparison date
+        field, sort lists, filters, and source hierarchy members. The first snapshot for each GUID is enriched with
         missing properties from its chart-local definition. Its ``raw`` exposes
         that snapshot. Numeric formatting, date formats, and title overrides may
         differ between occurrences. Reading fields leaves them unchanged.

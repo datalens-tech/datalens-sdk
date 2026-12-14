@@ -829,10 +829,50 @@ def _audit_tagged_rpc_pattern(pattern: str, *, pointer: str, contract: str) -> N
 
 
 def python_wizard_pattern(pattern: str) -> str:
-    """Move an ECMAScript ``/i`` flag that the published spec leaves inside the pattern text into an inline flag."""
+    r"""Translate a published ECMAScript pattern for the Rust engine behind ``Field(pattern=...)``.
+
+    An ``/i`` flag that the spec leaves inside the pattern text becomes an inline flag, and ``\d``,
+    which Rust matches against every Unicode digit, becomes the ASCII range.
+    """
+    flags = ""
     if pattern.endswith("$/i"):
-        return f"(?i){pattern.removesuffix('/i')}"
-    return pattern
+        flags = "(?i)"
+        pattern = pattern.removesuffix("/i")
+    result: list[str] = []
+    escaped = False
+    in_character_class = False
+    for character in pattern:
+        if escaped:
+            if character == "d":
+                result.append("0-9" if in_character_class else "[0-9]")
+            else:
+                result.append(f"\\{character}")
+            escaped = False
+            continue
+        if character == "\\":
+            escaped = True
+            continue
+        if character == "[":
+            in_character_class = True
+        elif character == "]":
+            in_character_class = False
+        result.append(character)
+    if escaped:
+        result.append("\\")
+    return flags + "".join(result)
+
+
+def unicode_sensitive_escape(pattern: str) -> str | None:
+    r"""Return the first class escape that Rust widens to Unicode while ECMAScript keeps it ASCII, except ``\d``."""
+    escaped = False
+    for character in pattern:
+        if escaped:
+            if character in "DwWbB":
+                return f"\\{character}"
+            escaped = False
+        elif character == "\\":
+            escaped = True
+    return None
 
 
 def pydantic_rejects_pattern(pattern: str) -> bool:
@@ -952,6 +992,13 @@ def _audit_pydantic_schema_features(
                 raise ValueError(
                     f"Unsupported behavior-bearing {contract} schema feature at "
                     f"{_schema_pointer(pointer, 'pattern')}: Pydantic cannot compile the regular expression"
+                )
+            widened_escape = unicode_sensitive_escape(wizard_pattern)
+            if widened_escape is not None:
+                raise ValueError(
+                    f"Unsupported behavior-bearing {contract} schema feature at "
+                    f"{_schema_pointer(pointer, 'pattern')}: escape {widened_escape} matches Unicode in Pydantic "
+                    "and ASCII in ECMAScript"
                 )
     if contract == "getChartData" or contract.startswith("tagged RPC "):
         for composition_key in ("$ref", "anyOf", "oneOf"):
@@ -2647,8 +2694,12 @@ def _prepare_wizard_chart_data_read(schemas: dict[str, JsonValue], *, aggregatio
     schemas[name] = cast(JsonValue, response)
 
 
-def prepare_editor_chart_data_read(schemas: dict[str, JsonValue]) -> None:
-    """Give the Editor table and raw-data result branches stable component names."""
+def prepare_editor_chart_data_read(schemas: dict[str, JsonValue]) -> dict[str, tuple[str, ...]]:
+    """Give the Editor table and raw-data result branches stable component names.
+
+    Return, per branch name, the properties of the other branches. Read DTOs ignore
+    unknown keys, so each branch has to reject its siblings' known ones explicitly.
+    """
 
     name = _CHART_DATA_VARIANTS["editor"]
     response = _string_object_dict(schemas[name], context=name)
@@ -2657,7 +2708,7 @@ def prepare_editor_chart_data_read(schemas: dict[str, JsonValue]) -> None:
     items = _string_object_dict(results.get("items"), context=f"{name}.results.items")
     branches = items.get("anyOf")
     if "anyOf" not in items:
-        return
+        return {}
     named: dict[str, JsonValue] = {}
     for branch in branches if isinstance(branches, list) else []:
         branch_schema = _string_object_dict(branch, context=f"{name}.results.items.anyOf")
@@ -2679,6 +2730,20 @@ def prepare_editor_chart_data_read(schemas: dict[str, JsonValue]) -> None:
     properties["results"] = results
     response["properties"] = properties
     schemas[name] = cast(JsonValue, response)
+    branch_properties: dict[str, frozenset[str]] = {}
+    for branch_name, named_schema in named.items():
+        named_branch = _string_object_dict(named_schema, context=branch_name)
+        branch_properties[branch_name] = frozenset(
+            _string_object_dict(named_branch.get("properties"), context=f"{branch_name}.properties")
+        )
+    conflicting: dict[str, tuple[str, ...]] = {}
+    for branch_name, own_properties in branch_properties.items():
+        foreign: set[str] = set()
+        for other_name, other_properties in branch_properties.items():
+            if other_name != branch_name:
+                foreign |= other_properties - own_properties
+        conflicting[branch_name] = tuple(sorted(foreign))
+    return conflicting
 
 
 def _canonicalize_permission_binding_refs(schema: JsonValue) -> JsonValue:
@@ -3830,6 +3895,7 @@ class _PydanticSchemaEmitter:
         alias_only_read_schemas: frozenset[str] = frozenset(),
         wire_name_overrides: Mapping[str, str] | None = None,
         root_models: frozenset[str] = frozenset(),
+        conflicting_properties: Mapping[str, tuple[str, ...]] | None = None,
     ) -> None:
         self._schemas = schemas
         self._read = read
@@ -3852,6 +3918,7 @@ class _PydanticSchemaEmitter:
         self._payload_root_names: set[str] = set()
         self._wire_name_overrides = dict(wire_name_overrides or {})
         self._root_models = root_models
+        self._conflicting_properties = dict(conflicting_properties or {})
         self._lines: list[str] = []
         self._emitted: set[str] = set()
         self._emitted_components: dict[str, str] = {}
@@ -4451,14 +4518,31 @@ class _PydanticSchemaEmitter:
             python_names_by_wire_name = {wire_name: python_name for python_name, wire_name, *_ in fields}
             exclusive_python_names = sorted(python_names_by_wire_name[wire_name] for wire_name in exclusive_wire_names)
             exclusive_set = ", ".join(repr(python_name) for python_name in exclusive_python_names)
+            exclusive_message = f"{' and '.join(exclusive_wire_names)} are mutually exclusive"
             self._lines.extend(
                 (
                     "",
                     '    @model_validator(mode="after")',
                     f"    def reject_mutually_exclusive_fields(self) -> {name}:",
                     f"        if {{{exclusive_set}}} <= self.model_fields_set:",
-                    f'            raise ValueError("{" and ".join(exclusive_wire_names)} are mutually exclusive")',
+                    f"            raise ValueError({exclusive_message!r})",
                     "        return self",
+                )
+            )
+        conflicting_wire_names = self._conflicting_properties.get(path[0], ()) if len(path) == 1 else ()
+        if conflicting_wire_names:
+            conflicting_set = ", ".join(repr(wire_name) for wire_name in sorted(conflicting_wire_names))
+            self._lines.extend(
+                (
+                    "",
+                    '    @model_validator(mode="before")',
+                    "    @classmethod",
+                    "    def reject_sibling_variant_fields(cls, value: object) -> object:",
+                    "        if isinstance(value, Mapping):",
+                    f"            conflicts = sorted({{{conflicting_set}}} & value.keys())",
+                    "            if conflicts:",
+                    "                raise ValueError(f\"fields of another variant: {', '.join(conflicts)}\")",
+                    "        return value",
                 )
             )
         if payload_eligible:
@@ -5744,11 +5828,12 @@ def _emit_chart_data_dto(metadata: Metadata) -> str:
         open_schema_refs=inline_entry_branch_refs(schemas),
     ).emit(("GetChartDataArgs",))
     _prepare_wizard_chart_data_read(schemas, aggregation=contract.get("wizard_aggregation"))
-    prepare_editor_chart_data_read(schemas)
+    editor_conflicting_properties = prepare_editor_chart_data_read(schemas)
     response_models = _PydanticSchemaEmitter(
         schemas,
         read=True,
         contract="getChartData",
+        conflicting_properties=editor_conflicting_properties,
         field_name_overrides={
             **{(variant, "results", "item", "schema"): "columns" for variant in _CHART_DATA_VARIANTS.values()},
             (_EDITOR_CHART_DATA_TABLE, "schema"): "columns",
@@ -6926,7 +7011,7 @@ def _wizard_slot_methods(
     alias_targets = set(aliases.values())
     exposed: dict[str, str] = {}
     for alias_name, target_slot in sorted(aliases.items()):
-        if target_slot not in hidden_slots:
+        if target_slot in slots and target_slot not in hidden_slots:
             exposed[alias_name.replace("-", "_")] = target_slot
     for slot_name in sorted(slots):
         if slot_name not in hidden_slots and slot_name not in alias_targets:
