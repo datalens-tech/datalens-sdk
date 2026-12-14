@@ -47,7 +47,10 @@ def state_dto_module(tmp_path_factory: pytest.TempPathFactory) -> ModuleType:
             codegen.build_metadata({name: ROOT / "spec" / f"{name}.json" for name in ("enterprise", "yacloud")})
         )
     )
-    module_name = "_entry_state_codegen_test_dto"
+    return _load_dto(path, "_entry_state_codegen_test_dto")
+
+
+def _load_dto(path: Path, module_name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(module_name, path)
     assert spec is not None
     assert spec.loader is not None
@@ -152,11 +155,112 @@ def test_entry_state_codegen_rejects_installation_availability_drift(tmp_path: P
         codegen.build_metadata(installations)
 
 
-def test_entry_state_codegen_rejects_unsupported_constraints() -> None:
+@pytest.mark.parametrize("pattern", ["^[0-9a-z]{13}$", r"^[a-z\d]{13}$", r"^[a-z]{3}\d{10}$"])
+def test_codegen_preserves_entry_id_patterns_in_state_and_screenshot_dtos(tmp_path: Path, pattern: str) -> None:
     spec = _load_spec()
-    _properties(_schemas(spec)["GetStateArgs"])["hash"]["pattern"] = "^[a-z0-9]+$"
+    identifiers = {
+        "GetStateArgs": "entryId",
+        "GetStateResult": "entryId",
+        "CreateStateArgs": "entryId",
+        "GetChartScreenshotArgs": "chartId",
+        "GetDashScreenshotArgs": "dashId",
+    }
+    for schema, name in identifiers.items():
+        _properties(_schemas(spec)[schema])[name]["pattern"] = pattern
+    path = tmp_path / "dto.py"
+    path.write_text(codegen.emit_dto(codegen.build_metadata({"yacloud": _write_spec(tmp_path, spec)})))
+    module = _load_dto(path, "_pattern_codegen_test_dto")
+    entry_id = "abc1234567890"
+    for model, field, extra in (
+        (module.GetStateArgsDTO, "entryId", {"hash": "h"}),
+        (module.GetStateResultDTO, "entryId", {"hash": "h", "data": None, "createdAt": "2026-01-01"}),
+        (module.CreateStateArgsDTO, "entryId", {"data": {}}),
+        (module.GetChartScreenshotArgsDTO, "chartId", {"type": "png"}),
+        (module.GetDashScreenshotArgsDTO, "dashId", {"type": "png"}),
+    ):
+        model.model_validate({field: entry_id, **extra})
+        for invalid in (entry_id.upper(), entry_id[:-1], entry_id[:-1] + "\uff10"):
+            with pytest.raises(ValidationError, match="pattern"):
+                model.model_validate({field: invalid, **extra})
 
-    with pytest.raises(ValueError, match=r"Unsupported behavior-bearing entryState schema feature.*pattern"):
+
+@pytest.mark.parametrize(("schema", "name"), [("GetStateArgs", "entryId"), ("GetChartScreenshotArgs", "chartId")])
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ({"type": "string", "pattern": 42}, "must be a string"),
+        ({"type": "integer", "pattern": "^abc$"}, "incompatible schema type"),
+        ({"type": ["string", "null"], "enum": ["abc", None], "pattern": "^abc$"}, "constrained enum"),
+        ({"type": "string", "enum": ["abc", "123"], "pattern": "^[a-z]{3}$"}, "constrained enum"),
+        ({"type": ["string", "null"], "pattern": "^[a-z]{3}$"}, "plain string"),
+        ({"type": "string", "pattern": "^(?=ab).+$"}, "cannot compile"),
+        ({"type": "string", "pattern": r"^\w+$"}, "matches Unicode"),
+        ({"type": "string", "pattern": r"^\S+$"}, "fixed-length ASCII"),
+        ({"type": "string", "pattern": r"^\s{3}$"}, "fixed-length ASCII"),
+        ({"type": "string", "pattern": "^[a-z&&b]+$"}, "fixed-length ASCII"),
+        ({"type": "string", "pattern": "^[a-z&&b]{3}$"}, "fixed-length ASCII"),
+        ({"type": "string", "pattern": "^[a-z]+$"}, "fixed-length ASCII"),
+        ({"type": "string", "pattern": "[a-z]{3}"}, "fixed-length ASCII"),
+    ],
+)
+def test_codegen_rejects_unsupported_id_patterns(
+    schema: str, name: str, field: dict[str, object], message: str
+) -> None:
+    spec = _load_spec()
+    _properties(_schemas(spec)[schema])[name] = field
+    build = codegen.build_entry_state_contract_meta if name == "entryId" else codegen.build_screenshot_contract_meta
+    with pytest.raises(ValueError, match=rf"{schema}/properties/{name}/pattern.*{message}"):
+        build(spec)
+
+
+def test_screenshot_format_enum_rejects_pattern_before_dto_import() -> None:
+    spec = _load_spec()
+    _properties(_schemas(spec)["GetChartScreenshotArgs"])["type"]["pattern"] = "^png$"
+
+    with pytest.raises(ValueError, match=r"/schemas/GetChartScreenshotArgs/properties/type/pattern.*constrained enum"):
+        codegen.build_screenshot_contract_meta(spec)
+
+
+def test_entry_state_rejects_id_pattern_on_hash() -> None:
+    spec = _load_spec()
+    _properties(_schemas(spec)["GetStateArgs"])["hash"]["pattern"] = "^[a-z]{3}$"
+
+    with pytest.raises(ValueError, match=r"/schemas/GetStateArgs/properties/hash/pattern.*direct plain string ID"):
+        codegen.build_entry_state_contract_meta(spec)
+
+
+def test_composed_parent_cannot_hide_a_direct_id_pattern() -> None:
+    spec = _load_spec()
+    args = _schemas(spec)["GetStateArgs"]
+    _properties(args)["entryId"]["pattern"] = "^[a-z]{3}$"
+    args["anyOf"] = [{"type": "object"}]
+
+    with pytest.raises(ValueError, match=r"/schemas/GetStateArgs/properties/entryId/pattern.*direct plain string ID"):
+        codegen.build_entry_state_contract_meta(spec)
+
+
+@pytest.mark.parametrize("pattern", ["^[a-z]+$", "^[a-z]{3}$"])
+def test_screenshot_enum_cannot_hide_a_nested_pattern(pattern: str) -> None:
+    spec = _load_spec()
+    _properties(_schemas(spec)["GetChartScreenshotArgs"])["chartId"] = {
+        "type": "string",
+        "enum": ["abc", "123"],
+        "anyOf": [{"type": "string", "pattern": pattern}],
+    }
+
+    with pytest.raises(ValueError, match=r"/schemas/GetChartScreenshotArgs/properties/chartId/anyOf/0/pattern"):
+        codegen.build_screenshot_contract_meta(spec)
+
+
+@pytest.mark.parametrize(("first", "second"), [("^[a-z]+$", "^abc$"), ("^[a-z]{3}$", "^[a-f]{3}$")])
+def test_entry_state_rejects_overlapping_pattern_branches(first: str, second: str) -> None:
+    spec = _load_spec()
+    _properties(_schemas(spec)["GetStateArgs"])["entryId"] = {
+        "type": "string",
+        "oneOf": [{"type": "string", "pattern": first}, {"type": "string", "pattern": second}],
+    }
+
+    with pytest.raises(ValueError, match=r"/schemas/GetStateArgs/properties/entryId/oneOf/0/pattern"):
         codegen.build_entry_state_contract_meta(spec)
 
 

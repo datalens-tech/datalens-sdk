@@ -200,9 +200,12 @@ _PERMISSIONS_SCHEMA_SUPPORTED_KEYS = frozenset({"minItems", "maxItems"})
 _DATASET_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"maximum", "minItems", "minLength", "minimum", "not"})
 _CHART_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"discriminator", "minLength", "minimum", "minItems", "not"})
 _ENTRY_REVISIONS_SCHEMA_SUPPORTED_KEYS = frozenset({"default", "maximum", "maxItems", "minItems", "minimum"})
-_ENTRY_STATE_SCHEMA_SUPPORTED_KEYS = frozenset({"minLength"})
+_ENTRY_STATE_SCHEMA_SUPPORTED_KEYS = frozenset({"minLength", "pattern"})
 _HTML_PAGE_SCHEMA_SUPPORTED_KEYS = frozenset({"maxLength"})
-_SCREENSHOT_SCHEMA_SUPPORTED_KEYS = frozenset({"exclusiveMinimum", "maximum"})
+_SCREENSHOT_SCHEMA_SUPPORTED_KEYS = frozenset({"exclusiveMinimum", "maximum", "pattern"})
+_PYDANTIC_PATTERN_CONTRACTS = frozenset({"Wizard", "entryState", "Screenshots"})
+# After translating \d, accept only anchored runs of ASCII ranges with exact counts.
+_ID_PATTERN_RE = re.compile(r"\^(?:\[(?:[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9])+\]\{[1-9][0-9]*\})+\$")
 _TAGGED_RPC_SCHEMA_SUPPORTED_KEYS = frozenset(
     {
         "discriminator",
@@ -828,14 +831,14 @@ def _audit_tagged_rpc_pattern(pattern: str, *, pointer: str, contract: str) -> N
             raise ValueError(f"Unsupported tagged RPC pattern at {pointer}: Python-only possessive quantifier")
 
 
-def python_wizard_pattern(pattern: str) -> str:
+def _pydantic_pattern(pattern: str, *, contract: str) -> str:
     r"""Translate a published ECMAScript pattern for the Rust engine behind ``Field(pattern=...)``.
 
-    An ``/i`` flag that the spec leaves inside the pattern text becomes an inline flag, and ``\d``,
-    which Rust matches against every Unicode digit, becomes the ASCII range.
+    Only Wizard encodes the ``/i`` flag in the pattern text. All three contracts use ASCII ``\d``,
+    which Rust would otherwise match against every Unicode digit.
     """
     flags = ""
-    if pattern.endswith("$/i"):
+    if contract == "Wizard" and pattern.endswith("$/i"):
         flags = "(?i)"
         pattern = pattern.removesuffix("/i")
     result: list[str] = []
@@ -922,6 +925,7 @@ def _audit_pydantic_schema_features(
     contract: str,
     require_provably_disjoint_one_of: bool,
     component_schemas: Mapping[str, dict[str, object]] | None = None,
+    id_pattern_scope: Literal["root", "field"] | None = None,
 ) -> None:
     if not isinstance(value, Mapping):
         raise TypeError(f"{contract} schema node at {pointer} must be an object")
@@ -966,14 +970,14 @@ def _audit_pydantic_schema_features(
         raise ValueError(
             f"{contract} schema feature at {_schema_pointer(pointer, 'type')} must contain supported JSON Schema types"
         )
-    if contract == "Wizard":
-        wizard_constraint_types = {
+    if contract in _PYDANTIC_PATTERN_CONTRACTS:
+        constraint_types = {
             "minimum": {"integer", "number", "null"},
             "maximum": {"integer", "number", "null"},
             "minLength": {"string", "null"},
             "pattern": {"string", "null"},
         }
-        for constraint, allowed_types in wizard_constraint_types.items():
+        for constraint, allowed_types in constraint_types.items():
             if constraint in value and (
                 "type" not in value
                 or not set(schema_types) <= allowed_types
@@ -984,21 +988,32 @@ def _audit_pydantic_schema_features(
                     f"Unsupported behavior-bearing {contract} schema feature at "
                     f"{_schema_pointer(pointer, constraint)}: incompatible schema type or composition"
                 )
-        wizard_pattern = value.get("pattern")
         if "pattern" in value:
-            if not isinstance(wizard_pattern, str):
-                raise ValueError(f"{contract} schema feature at {_schema_pointer(pointer, 'pattern')} must be a string")
-            if pydantic_rejects_pattern(python_wizard_pattern(wizard_pattern)):
+            pattern = value["pattern"]
+            location = _schema_pointer(pointer, "pattern")
+            if not isinstance(pattern, str):
+                raise ValueError(f"{contract} schema feature at {location} must be a string")
+            if contract != "Wizard":
+                if "enum" in value:
+                    raise ValueError(f"Unsupported {contract} pattern at {location}: constrained enum")
+                if id_pattern_scope != "field" or raw_type != "string":
+                    raise ValueError(f"Unsupported {contract} pattern at {location}: expected a direct plain string ID")
+            pattern = _pydantic_pattern(pattern, contract=contract)
+            if pydantic_rejects_pattern(pattern):
                 raise ValueError(
                     f"Unsupported behavior-bearing {contract} schema feature at "
-                    f"{_schema_pointer(pointer, 'pattern')}: Pydantic cannot compile the regular expression"
+                    f"{location}: Pydantic cannot compile the regular expression"
                 )
-            widened_escape = unicode_sensitive_escape(wizard_pattern)
+            widened_escape = unicode_sensitive_escape(pattern)
             if widened_escape is not None:
                 raise ValueError(
                     f"Unsupported behavior-bearing {contract} schema feature at "
-                    f"{_schema_pointer(pointer, 'pattern')}: escape {widened_escape} matches Unicode in Pydantic "
+                    f"{location}: escape {widened_escape} matches Unicode in Pydantic "
                     "and ASCII in ECMAScript"
+                )
+            if contract != "Wizard" and not _ID_PATTERN_RE.fullmatch(pattern):
+                raise ValueError(
+                    f"Unsupported {contract} pattern at {location}: expected anchored, fixed-length ASCII ranges"
                 )
     if contract == "getChartData" or contract.startswith("tagged RPC "):
         for composition_key in ("$ref", "anyOf", "oneOf"):
@@ -1088,7 +1103,7 @@ def _audit_pydantic_schema_features(
                     f"{_schema_pointer(pointer, 'enum')}: enum value has an incompatible schema type"
                 )
     if (
-        (contract == "Wizard" or contract.startswith("tagged RPC "))
+        (contract in _PYDANTIC_PATTERN_CONTRACTS or contract.startswith("tagged RPC "))
         and isinstance(enum, list)
         and isinstance(raw_type, list)
     ):
@@ -1202,12 +1217,21 @@ def _audit_pydantic_schema_features(
                         f"wire properties {previous!r} and {name!r} both normalize to Python field {python_name!r}"
                     )
                 python_fields[python_name] = name
+            # Only a plain object emits its direct ID properties unchanged. Never
+            # propagate this permission through references or union branches.
+            direct_id = (
+                id_pattern_scope == "root"
+                and name.endswith("Id")
+                and raw_type == "object"
+                and not {"$ref", "enum", "allOf", "anyOf", "oneOf", "items", "prefixItems"}.intersection(value)
+            )
             _audit_pydantic_schema_features(
                 child,
                 pointer=_schema_pointer(_schema_pointer(pointer, map_key), name),
                 contract=contract,
                 require_provably_disjoint_one_of=require_provably_disjoint_one_of,
                 component_schemas=component_schemas,
+                id_pattern_scope="field" if direct_id else None,
             )
 
     items = value.get("items")
@@ -1333,6 +1357,7 @@ def _audit_pydantic_schema_features(
                         or (contract == "getChartData" and key in _CHART_DATA_SCHEMA_SUPPORTED_KEYS)
                         or (contract == "getRevisions" and key in _ENTRY_REVISIONS_SCHEMA_SUPPORTED_KEYS)
                         or (contract == "entryState" and key in _ENTRY_STATE_SCHEMA_SUPPORTED_KEYS)
+                        or (contract == "Screenshots" and key in _SCREENSHOT_SCHEMA_SUPPORTED_KEYS)
                         or (contract == "HtmlPages" and key in _HTML_PAGE_SCHEMA_SUPPORTED_KEYS)
                         or (contract == "Permissions" and key in _PERMISSIONS_SCHEMA_SUPPORTED_KEYS)
                     )
@@ -2110,6 +2135,7 @@ def build_entry_state_contract_meta(spec: Mapping[str, object]) -> EntryStateCon
             pointer=f"/schemas/{_json_pointer_token(name)}",
             contract="entryState",
             require_provably_disjoint_one_of=False,
+            id_pattern_scope="root" if name in _ENTRY_STATE_GET_ROOTS or name in _ENTRY_STATE_CREATE_ROOTS else None,
         )
         reached.add(name)
         normalized_schemas[name] = normalized
@@ -2357,6 +2383,7 @@ def build_screenshot_contract_meta(spec: Mapping[str, object]) -> ScreenshotCont
             pointer=f"/schemas/{_json_pointer_token(name)}",
             contract="Screenshots",
             require_provably_disjoint_one_of=False,
+            id_pattern_scope="root" if name in roots else None,
         )
         normalized_schemas[name] = _normalize_wizard_schema(schema)
         queue.extend(sorted(_schema_refs(schema) - reached - set(queue)))
@@ -4353,8 +4380,8 @@ class _PydanticSchemaEmitter:
                     "AfterValidator(partial(_validate_tagged_rpc_pattern, "
                     f"pattern={_python_tagged_rpc_pattern(pattern_value)!r}))"
                 )
-            elif self._contract == "Wizard":
-                constraints.append(f"pattern={python_wizard_pattern(pattern_value)!r}")
+            elif self._contract in _PYDANTIC_PATTERN_CONTRACTS:
+                constraints.append(f"pattern={_pydantic_pattern(pattern_value, contract=self._contract)!r}")
             else:
                 constraints.append(f"pattern={pattern_value!r}")
         metadata: list[str] = []
