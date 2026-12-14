@@ -10,6 +10,7 @@ Factory: `client.create.wizard_chart.indicator(name=..., location=...)`
 | Public setter | Field group | Role | Required | Capacity |
 | --- | --- | --- | --- | --- |
 | `y()` | `measures` | single KPI measure | yes | 1 |
+| `metric_comparison()` | `metricComparison` | secondary value compared with the KPI, measures only | no | not specified |
 
 ## Fluent operations
 
@@ -20,6 +21,7 @@ Factory: `client.create.wizard_chart.indicator(name=..., location=...)`
 | `client.create.wizard_chart.indicator()` | `name: str`, `location: EntryLocation` | C |
 | `dataset()` | `dataset: Dataset` | C |
 | `y()` | `fields: Sequence[Field]` | CU |
+| `metric_comparison()` | `fields: Sequence[Field]` | C |
 | `measures()` | `fields: Sequence[Field]` | U |
 | `add_aggregated_measure()` | `field: WizardAggregatedMeasure` | CU |
 | `add_local_field()` | `field: WizardLocalField` | CU |
@@ -90,6 +92,27 @@ chart = (
   `chart.visualization_id == "metric"`; do not use that value as a factory
   method name.
 - `y` sets the required measure field, which has capacity 1.
+- `metric_comparison` sets the optional secondary value shown next to the KPI.
+  It accepts measures only and is available on create. A dimension raises
+  `DataLensConfigurationError` at build time unless it is wrapped in a
+  `WizardAggregatedMeasure`. The comparison period,
+  calculation mode, and appearance have no typed setter, and there is no
+  update setter.
+- On Yandex Cloud the comparison is currently disabled by default in
+  production. The API saves `metricComparison`, but the Wizard editor hides
+  the comparison section and the indicator shows only the primary value. Tell
+  the user before saving a comparison they expect to see.
+- Updates keep a comparison that already exists in the chart consistent.
+  `replace_field()` rejects a dimension for a field placed in the comparison
+  slot. A chain of replacements is judged by the field it ends on.
+- `replace_dataset()` and `replace_field()` also move the comparison date
+  field. Its replacement must be a date dimension from one of the chart
+  datasets, counting a `replace_dataset()` in the same update. A known
+  non-date type, a measure, or a foreign dataset raises
+  `DataLensValidationError`; a replacement with no known type is not checked.
+  `delete_field()` and `change_aggregation()` raise for that date field, so
+  replace it instead. `chart.fields` lists it, without a type unless another
+  placement of the same field carries one.
 - A generic `labels()` slot operation, sorting, palettes, color
   encodings, and axes are not supported. `labels_position()` is supported for
   positioning the indicator value. `font_color()` requires `#RRGGBB`.

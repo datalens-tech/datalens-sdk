@@ -469,6 +469,7 @@ class GetPermissionsBulkResultCollectionsValueAnyOf1PermissionsReadDTO(BaseModel
     can_copy: bool = Field(alias='copy')
     create_collection: bool = Field(alias='createCollection')
     create_shared_entry: bool = Field(alias='createSharedEntry')
+    create_skill: bool = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='createSkill')
     create_workbook: bool = Field(alias='createWorkbook')
     delete: bool
     limited_view: bool = Field(alias='limitedView')
@@ -657,13 +658,21 @@ class DatasetDataArgsSortItemDTO(BaseModel):
 class DatasetDataArgsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
+    branch: Literal['published', 'saved'] = _UNVALIDATED_NONE_DEFAULT
     columns: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1)]
     dataset_id: Annotated[str, Field(min_length=1, alias='datasetId')]
     filters: list[DatasetDataArgsFiltersItemDTO] = _UNVALIDATED_NONE_DEFAULT
     limit: Annotated[int, Field(ge=1, le=100000)] = _UNVALIDATED_NONE_DEFAULT
     offset: Annotated[int, Field(ge=0)] = _UNVALIDATED_NONE_DEFAULT
     params: list[DatasetDataArgsParamsItemDTO] = _UNVALIDATED_NONE_DEFAULT
+    rev_id: Annotated[str, Field(min_length=1, alias='revId')] = _UNVALIDATED_NONE_DEFAULT
     sort: list[DatasetDataArgsSortItemDTO] = _UNVALIDATED_NONE_DEFAULT
+
+    @model_validator(mode="after")
+    def reject_mutually_exclusive_fields(self) -> DatasetDataArgsDTO:
+        if {'branch', 'rev_id'} <= self.model_fields_set:
+            raise ValueError('branch and revId are mutually exclusive')
+        return self
 
 class DatasetDataSchemaItemReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
@@ -683,28 +692,64 @@ class DatasetDataReadDTO(BaseModel):
 class GetChartDataArgsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
+    branch: Literal['published', 'saved'] = _UNVALIDATED_NONE_DEFAULT
     chart_id: Annotated[str, Field(min_length=1, alias='chartId')]
     params: dict[str, list[str] | str] = _UNVALIDATED_NONE_DEFAULT
+    rev_id: Annotated[str, Field(min_length=1, alias='revId')] = _UNVALIDATED_NONE_DEFAULT
+
+    @model_validator(mode="after")
+    def reject_mutually_exclusive_fields(self) -> GetChartDataArgsDTO:
+        if {'branch', 'rev_id'} <= self.model_fields_set:
+            raise ValueError('branch and revId are mutually exclusive')
+        return self
 
     def to_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
-class GetEditorChartDataResultResultsItemSchemaItemReadDTO(BaseModel):
+class GetEditorChartDataRawRawDataReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    data: JsonValue
+
+class GetEditorChartDataRawReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    raw_data: GetEditorChartDataRawRawDataReadDTO = Field(alias='rawData')
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_sibling_variant_fields(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            conflicts = sorted({'rows', 'schema'} & value.keys())
+            if conflicts:
+                raise ValueError(f"fields of another variant: {', '.join(conflicts)}")
+        return value
+
+class GetEditorChartDataTableSchemaItemReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
     name: str
 
-class GetEditorChartDataResultResultsItemReadDTO(BaseModel):
+class GetEditorChartDataTableReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
     rows: list[list[JsonValue]]
-    columns: list[GetEditorChartDataResultResultsItemSchemaItemReadDTO] = Field(alias='schema')
+    columns: list[GetEditorChartDataTableSchemaItemReadDTO] = Field(alias='schema')
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_sibling_variant_fields(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            conflicts = sorted({'rawData'} & value.keys())
+            if conflicts:
+                raise ValueError(f"fields of another variant: {', '.join(conflicts)}")
+        return value
 
 class GetEditorChartDataResultDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
     chart_type: Literal['editor'] = Field(alias='chartType')
-    results: list[GetEditorChartDataResultResultsItemReadDTO]
+    results: list[GetEditorChartDataRawReadDTO | GetEditorChartDataTableReadDTO]
 
 class GetQLChartDataResultResultsItemSchemaItemReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
@@ -1441,8 +1486,8 @@ INSTALLATION_EDITOR_UPDATE_TABS_BY_WIRE_TYPE: dict[str, dict[str, frozenset[str]
 INSTALLATION_EDITOR_NODE_TYPES = INSTALLATION_EDITOR_CREATE_NODE_TYPES
 
 
-WIZARD_SCHEMA_FINGERPRINT: str | None = '06f9f3bda94af5b2fcd2e21b33516816698591352cb9d6e90b1588587787ba07'
-WIZARD_VISUALIZATION_STRUCTURE: WizardVisualizationRegistry = {'area': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'stacking': {'enum': ['off', 'on']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'area100p': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'bar': {'properties': ['chartSettings', 'colors', 'labels', 'sort', 'type', 'x', 'y'], 'required': ['type', 'y'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsPosition': {'enum': ['inside', 'outside']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'bar100p': {'properties': ['chartSettings', 'colors', 'labels', 'sort', 'type', 'x', 'y'], 'required': ['type', 'y'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'overlap': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'column': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsPosition': {'enum': ['inside', 'outside']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'column100p': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'combined-chart': {'properties': ['chartSettings', 'layers', 'selectedLayerId', 'type'], 'required': ['layers', 'type'], 'slots': {}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {'area': {'properties': ['colors', 'labels', 'layerSettings', 'sort', 'type', 'x', 'y'], 'required': ['layerSettings', 'type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'layer_settings': {'id': {}, 'name': {}}}, 'column': {'properties': ['colors', 'labels', 'layerSettings', 'sort', 'type', 'x', 'y'], 'required': ['layerSettings', 'type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsPosition': {'enum': ['inside', 'outside']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'layer_settings': {'id': {}, 'name': {}}}, 'line': {'properties': ['colors', 'labels', 'layerSettings', 'shapes', 'sort', 'type', 'x', 'y', 'y2'], 'required': ['layerSettings', 'type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'shapes': {'required': False, 'items_required': False, 'settings': {'commonLineSettings': {}, 'fieldGuid': {}, 'lineSettings': {}, 'mountedShapes': {}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y2': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'layer_settings': {'id': {}, 'name': {}}}}}, 'donut': {'properties': ['chartSettings', 'colors', 'dimensions', 'labels', 'measures', 'sort', 'type'], 'required': ['measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': False, 'items_required': True, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'totals': {'enum': ['off', 'on']}}, 'layers': {}}, 'flatTable': {'properties': ['chartSettings', 'colors', 'columns', 'sort', 'type'], 'required': ['columns', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'columns': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'grouping': {'enum': ['disabled', 'off', 'on']}, 'limit': {}, 'pagination': {'enum': ['off', 'on']}, 'pinnedColumns': {}, 'preserveWhiteSpace': {}, 'size': {'enum': ['l', 'm', 's']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'totals': {'enum': ['off', 'on']}}, 'layers': {}}, 'funnel': {'properties': ['chartSettings', 'colors', 'dimensions', 'labels', 'measures', 'sort', 'type'], 'required': ['dimensions', 'measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': True, 'items_required': True, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {'align': {'enum': ['auto', 'center', 'left', 'right']}, 'overlap': {'enum': ['off', 'on']}, 'position': {'enum': ['inside', 'outside']}, 'reserveSpace': {'enum': ['auto', 'off', 'on']}, 'separator': {'enum': ['auto', 'line-break', 'space']}}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'barGap': {'enum': ['auto', 'l', 'm', 'none', 's']}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'shape': {'enum': ['auto', 'rectangle', 'trapezoid']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipPercentageBase': {'enum': ['auto', 'first', 'previous']}}, 'layers': {}}, 'geolayer': {'properties': ['chartSettings', 'layers', 'selectedLayerId', 'type'], 'required': ['layers', 'type'], 'slots': {}, 'chart_settings': {'legendMode': {'enum': ['hide', 'show']}, 'mapCenterMode': {'enum': ['auto', 'manual']}, 'mapCenterValue': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'zoomMode': {'enum': ['auto', 'manual']}, 'zoomValue': {}}, 'layers': {'geopoint': {'properties': ['colors', 'filters', 'labels', 'layerSettings', 'points', 'size', 'tooltip', 'type'], 'required': ['layerSettings', 'points', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'points': {'required': True, 'items_required': True, 'settings': {}}, 'size': {'required': False, 'items_required': False, 'settings': {'maxRadius': {}, 'minRadius': {}, 'radius': {}}}, 'tooltip': {'required': False, 'items_required': True, 'settings': {'color': {'enum': ['off', 'on']}, 'fieldTitle': {'enum': ['off', 'on']}}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'geopoint-with-cluster': {'properties': ['colors', 'filters', 'labels', 'layerSettings', 'points', 'size', 'tooltip', 'type'], 'required': ['layerSettings', 'points', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'points': {'required': True, 'items_required': True, 'settings': {}}, 'size': {'required': False, 'items_required': False, 'settings': {'maxRadius': {}, 'minRadius': {}, 'radius': {}}}, 'tooltip': {'required': False, 'items_required': True, 'settings': {'color': {'enum': ['off', 'on']}, 'fieldTitle': {'enum': ['off', 'on']}}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'geopolygon': {'properties': ['colors', 'filters', 'layerSettings', 'polygons', 'tooltip', 'type'], 'required': ['layerSettings', 'polygons', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'polygons': {'required': True, 'items_required': True, 'settings': {}}, 'tooltip': {'required': False, 'items_required': True, 'settings': {'color': {'enum': ['off', 'on']}, 'fieldTitle': {'enum': ['off', 'on']}}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'heatmap': {'properties': ['colors', 'filters', 'layerSettings', 'points', 'type'], 'required': ['layerSettings', 'points', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'points': {'required': True, 'items_required': True, 'settings': {}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'polyline': {'properties': ['colors', 'filters', 'grouping', 'layerSettings', 'measures', 'polylines', 'sort', 'type'], 'required': ['layerSettings', 'polylines', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'grouping': {'required': False, 'items_required': False, 'settings': {}}, 'measures': {'required': False, 'items_required': False, 'settings': {}}, 'polylines': {'required': True, 'items_required': True, 'settings': {'polylinePoints': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}}}, 'line': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'shapes', 'sort', 'type', 'x', 'y', 'y2'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'shapes': {'required': False, 'items_required': False, 'settings': {'commonLineSettings': {}, 'fieldGuid': {}, 'lineSettings': {}, 'mountedShapes': {}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y2': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'metric': {'properties': ['chartSettings', 'colors', 'isMarkup', 'measures', 'type'], 'required': ['measures', 'type'], 'slots': {'measures': {'required': True, 'items_required': True, 'settings': {}}}, 'chart_settings': {'metricFontColor': {}, 'metricFontColorIndex': {}, 'metricFontColorPalette': {}, 'metricFontSize': {'enum': ['l', 'm', 's', 'xl']}, 'title': {}, 'titleMode': {'enum': ['by-field', 'hide', 'manual']}}, 'layers': {}}, 'pie': {'properties': ['chartSettings', 'colors', 'dimensions', 'labels', 'measures', 'sort', 'type'], 'required': ['measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': False, 'items_required': True, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {}}, 'pivotTable': {'properties': ['chartSettings', 'colors', 'columns', 'measures', 'rows', 'sort', 'type'], 'required': ['columns', 'measures', 'rows', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'columns': {'required': True, 'items_required': True, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'rows': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'limit': {}, 'pagination': {'enum': ['off', 'on']}, 'pinnedColumns': {}, 'pivotFallback': {'enum': ['off', 'on']}, 'pivotInlineSort': {'enum': ['off', 'on']}, 'preserveWhiteSpace': {}, 'size': {'enum': ['l', 'm', 's']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}}, 'layers': {}}, 'scatter': {'properties': ['chartSettings', 'colors', 'points', 'shapes', 'size', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'points': {'required': False, 'items_required': False, 'settings': {}}, 'shapes': {'required': False, 'items_required': False, 'settings': {'fieldGuid': {}, 'mountedShapes': {}}}, 'size': {'required': False, 'items_required': False, 'settings': {'maxRadius': {}, 'minRadius': {}, 'radius': {}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': False, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {}}, 'treemap': {'properties': ['chartSettings', 'colors', 'dimensions', 'measures', 'type'], 'required': ['dimensions', 'measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': True, 'items_required': True, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}}, 'chart_settings': {'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {}}}
+WIZARD_SCHEMA_FINGERPRINT: str | None = 'c38c707bf38179070948533ac97f44d933588470244ca3788b5510af80118c50'
+WIZARD_VISUALIZATION_STRUCTURE: WizardVisualizationRegistry = {'area': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'shapes', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'stacking': {'enum': ['off', 'on']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'area100p': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'shapes', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'bar': {'properties': ['chartSettings', 'colors', 'labels', 'sort', 'type', 'x', 'y'], 'required': ['type', 'y'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsPosition': {'enum': ['inside', 'outside']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}, 'totals': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'bar100p': {'properties': ['chartSettings', 'colors', 'labels', 'sort', 'type', 'x', 'y'], 'required': ['type', 'y'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'overlap': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'column': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsPosition': {'enum': ['inside', 'outside']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}, 'totals': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'column100p': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'barSettings': {}, 'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'combined-chart': {'properties': ['chartSettings', 'layers', 'selectedLayerId', 'type'], 'required': ['layers', 'type'], 'slots': {}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {'area': {'properties': ['colors', 'labels', 'layerSettings', 'shapes', 'sort', 'type', 'x', 'y'], 'required': ['layerSettings', 'type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'layer_settings': {'id': {}, 'name': {}}}, 'column': {'properties': ['colors', 'labels', 'layerSettings', 'sort', 'type', 'x', 'y'], 'required': ['layerSettings', 'type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsPosition': {'enum': ['inside', 'outside']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}, 'totals': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'layer_settings': {'id': {}, 'name': {}}}, 'line': {'properties': ['colors', 'labels', 'layerSettings', 'shapes', 'sort', 'type', 'x', 'y', 'y2'], 'required': ['layerSettings', 'type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'shapes': {'required': False, 'items_required': False, 'settings': {'commonLineSettings': {}, 'fieldGuid': {}, 'interpolation': {'enum': ['linear', 'monotone', 'step']}, 'lineSettings': {}, 'lineWidth': {}, 'linecap': {'enum': ['butt', 'none', 'round', 'square']}, 'linejoin': {'enum': ['bevel', 'miter', 'round', 'unset']}, 'manualValues': {}, 'mountedShapes': {}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y2': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'layer_settings': {'id': {}, 'name': {}}}}}, 'donut': {'properties': ['chartSettings', 'colors', 'dimensions', 'labels', 'measures', 'sort', 'type'], 'required': ['measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': False, 'items_required': True, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'totals': {'enum': ['off', 'on']}}, 'layers': {}}, 'flatTable': {'properties': ['chartSettings', 'colors', 'columns', 'sort', 'type'], 'required': ['columns', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'columns': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'grouping': {'enum': ['disabled', 'off', 'on']}, 'limit': {}, 'pagination': {'enum': ['off', 'on']}, 'pinnedColumns': {}, 'preserveWhiteSpace': {}, 'size': {'enum': ['l', 'm', 's']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'totals': {'enum': ['off', 'on']}}, 'layers': {}}, 'funnel': {'properties': ['chartSettings', 'colors', 'dimensions', 'labels', 'measures', 'sort', 'type'], 'required': ['dimensions', 'measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': True, 'items_required': True, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {'align': {'enum': ['auto', 'center', 'left', 'right']}, 'overlap': {'enum': ['off', 'on']}, 'position': {'enum': ['inside', 'outside']}, 'reserveSpace': {'enum': ['auto', 'off', 'on']}, 'separator': {'enum': ['auto', 'line-break', 'space']}}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'barGap': {'enum': ['auto', 'l', 'm', 'none', 's']}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'shape': {'enum': ['auto', 'rectangle', 'trapezoid']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipPercentageBase': {'enum': ['auto', 'first', 'previous']}}, 'layers': {}}, 'geolayer': {'properties': ['chartSettings', 'layers', 'selectedLayerId', 'type'], 'required': ['layers', 'type'], 'slots': {}, 'chart_settings': {'legendMode': {'enum': ['hide', 'show']}, 'mapCenterMode': {'enum': ['auto', 'manual']}, 'mapCenterValue': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'zoomMode': {'enum': ['auto', 'manual']}, 'zoomValue': {}}, 'layers': {'geopoint': {'properties': ['colors', 'filters', 'labels', 'layerSettings', 'points', 'size', 'tooltip', 'type'], 'required': ['layerSettings', 'points', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'points': {'required': True, 'items_required': True, 'settings': {}}, 'size': {'required': False, 'items_required': False, 'settings': {'maxRadius': {}, 'minRadius': {}, 'radius': {}}}, 'tooltip': {'required': False, 'items_required': True, 'settings': {'color': {'enum': ['off', 'on']}, 'fieldTitle': {'enum': ['off', 'on']}}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'geopoint-with-cluster': {'properties': ['colors', 'filters', 'labels', 'layerSettings', 'points', 'size', 'tooltip', 'type'], 'required': ['layerSettings', 'points', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'points': {'required': True, 'items_required': True, 'settings': {}}, 'size': {'required': False, 'items_required': False, 'settings': {'maxRadius': {}, 'minRadius': {}, 'radius': {}}}, 'tooltip': {'required': False, 'items_required': True, 'settings': {'color': {'enum': ['off', 'on']}, 'fieldTitle': {'enum': ['off', 'on']}}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'geopolygon': {'properties': ['colors', 'filters', 'layerSettings', 'polygons', 'tooltip', 'type'], 'required': ['layerSettings', 'polygons', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'polygons': {'required': True, 'items_required': True, 'settings': {}}, 'tooltip': {'required': False, 'items_required': True, 'settings': {'color': {'enum': ['off', 'on']}, 'fieldTitle': {'enum': ['off', 'on']}}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'heatmap': {'properties': ['colors', 'filters', 'layerSettings', 'points', 'type'], 'required': ['layerSettings', 'points', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'points': {'required': True, 'items_required': True, 'settings': {}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}, 'polyline': {'properties': ['colors', 'filters', 'grouping', 'layerSettings', 'measures', 'polylines', 'sort', 'type'], 'required': ['layerSettings', 'polylines', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'filters': {'required': False, 'items_required': False, 'settings': {}}, 'grouping': {'required': False, 'items_required': False, 'settings': {}}, 'measures': {'required': False, 'items_required': False, 'settings': {}}, 'polylines': {'required': True, 'items_required': True, 'settings': {'polylinePoints': {'enum': ['off', 'on']}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'layer_settings': {'alpha': {}, 'id': {}, 'name': {}}}}}, 'line': {'properties': ['chartSettings', 'colors', 'labels', 'segments', 'shapes', 'sort', 'type', 'x', 'y', 'y2'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'labels': {'required': False, 'items_required': False, 'settings': {'labelsDisplayMode': {'enum': ['all', 'selective']}, 'labelsSelectionRules': {}, 'overlap': {'enum': ['off', 'on']}}}, 'segments': {'required': False, 'items_required': False, 'settings': {}}, 'shapes': {'required': False, 'items_required': False, 'settings': {'commonLineSettings': {}, 'fieldGuid': {}, 'interpolation': {'enum': ['linear', 'monotone', 'step']}, 'lineSettings': {}, 'lineWidth': {}, 'linecap': {'enum': ['butt', 'none', 'round', 'square']}, 'linejoin': {'enum': ['bevel', 'miter', 'round', 'unset']}, 'manualValues': {}, 'mountedShapes': {}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y2': {'required': False, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'nulls': {'enum': ['as-0', 'connect', 'ignore', 'use-previous']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'navigatorSettings': {}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}, 'tooltipSum': {'enum': ['off', 'on']}}, 'layers': {}}, 'metric': {'properties': ['chartSettings', 'colors', 'isMarkup', 'measures', 'metricComparison', 'type'], 'required': ['measures', 'type'], 'slots': {'measures': {'required': True, 'items_required': True, 'settings': {}}, 'metricComparison': {'required': False, 'items_required': True, 'settings': {'arrow': {}, 'background': {}, 'comparisonType': {'enum': ['previous', 'rolling', 'to-date']}, 'dateField': {}, 'days': {}, 'labelMode': {'enum': ['auto', 'field', 'text']}, 'labelText': {}, 'negativeColor': {}, 'period': {'enum': ['day', 'days', 'month', 'quarter', 'week', 'year']}, 'position': {'enum': ['auto', 'bottom', 'right']}, 'positiveColor': {}, 'valueMode': {'enum': ['absolute', 'relative']}}}}, 'chart_settings': {'metricFontColor': {}, 'metricFontColorIndex': {}, 'metricFontColorPalette': {}, 'metricFontSize': {'enum': ['l', 'm', 's', 'xl']}, 'title': {}, 'titleMode': {'enum': ['by-field', 'hide', 'manual']}}, 'layers': {}}, 'pie': {'properties': ['chartSettings', 'colors', 'dimensions', 'labels', 'measures', 'sort', 'type'], 'required': ['measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': False, 'items_required': True, 'settings': {}}, 'labels': {'required': False, 'items_required': False, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {}}, 'pivotTable': {'properties': ['chartSettings', 'colors', 'columns', 'measures', 'rows', 'sort', 'type'], 'required': ['columns', 'measures', 'rows', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'columns': {'required': True, 'items_required': True, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}, 'rows': {'required': True, 'items_required': True, 'settings': {}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}}, 'chart_settings': {'limit': {}, 'pagination': {'enum': ['off', 'on']}, 'pinnedColumns': {}, 'pivotFallback': {'enum': ['off', 'on']}, 'pivotInlineSort': {'enum': ['off', 'on']}, 'preserveWhiteSpace': {}, 'size': {'enum': ['l', 'm', 's']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}}, 'layers': {}}, 'scatter': {'properties': ['chartSettings', 'colors', 'points', 'shapes', 'size', 'sort', 'type', 'x', 'y'], 'required': ['type', 'x'], 'slots': {'colors': {'required': False, 'items_required': False, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'points': {'required': False, 'items_required': False, 'settings': {}}, 'shapes': {'required': False, 'items_required': False, 'settings': {'fieldGuid': {}, 'manualValues': {}, 'mountedShapes': {}}}, 'size': {'required': False, 'items_required': False, 'settings': {'maxRadius': {}, 'minRadius': {}, 'radius': {}}}, 'sort': {'required': False, 'items_required': False, 'settings': {}}, 'x': {'required': True, 'items_required': True, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'holidays': {'enum': ['off', 'on']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}, 'y': {'required': False, 'items_required': False, 'settings': {'axisFormatMode': {'enum': ['auto', 'by-field', 'manual']}, 'axisLabelDateFormat': {}, 'axisLabelFormatting': {}, 'axisModeMap': {}, 'axisVisibility': {'enum': ['hide', 'show']}, 'grid': {'enum': ['off', 'on']}, 'gridStep': {'enum': ['auto', 'manual']}, 'gridStepValue': {}, 'hideLabels': {'enum': ['no', 'yes']}, 'labelsView': {'enum': ['angle', 'auto', 'horizontal', 'vertical']}, 'scale': {'enum': ['auto', 'manual']}, 'scaleValue': {}, 'title': {'enum': ['auto', 'manual', 'off']}, 'titleValue': {}, 'type': {'enum': ['linear', 'logarithmic']}}}}, 'chart_settings': {'feed': {}, 'legendMode': {'enum': ['hide', 'show']}, 'legendPosition': {'enum': ['auto', 'bottom', 'left', 'right', 'top']}, 'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {}}, 'treemap': {'properties': ['chartSettings', 'colors', 'dimensions', 'measures', 'type'], 'required': ['dimensions', 'measures', 'type'], 'slots': {'colors': {'required': False, 'items_required': True, 'settings': {'colorMode': {'enum': ['gradient', 'palette']}, 'coloredByMeasure': {}, 'fieldGuid': {}, 'gradientMode': {'enum': ['2-point', '3-point']}, 'gradientPalette': {}, 'leftThreshold': {}, 'middleThreshold': {}, 'mountedColors': {}, 'nullMode': {'enum': ['as-0', 'ignore']}, 'palette': {}, 'paletteManualValues': {}, 'polygonBorders': {'enum': ['hide', 'show']}, 'reversed': {}, 'rightThreshold': {}, 'thresholdsMode': {'enum': ['auto', 'manual']}}}, 'dimensions': {'required': True, 'items_required': True, 'settings': {}}, 'measures': {'required': True, 'items_required': True, 'settings': {}}}, 'chart_settings': {'title': {}, 'titleMode': {'enum': ['hide', 'show']}, 'tooltip': {'enum': ['hide', 'show']}}, 'layers': {}}}
 WIZARD_FIELD_STRUCTURE: WizardFieldStructure = {
     'direct_properties': ('backgroundSettings', 'barsSettings', 'columnSettings', 'fakeTitle', 'format', 'formatting', 'hideLabelMode', 'hintSettings', 'markupType', 'subTotalsSettings'),
     'nullable_update_properties': ('default_value', 'originalDateCast'),
@@ -2023,6 +2068,7 @@ class WizardV1ConfigSchemaVisualizationOneOf1LabelsSettingsDTO(BaseModel):
     labels_position: Literal['inside', 'outside'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelsPosition')
     labels_selection_rules: list[Literal['first', 'last', 'max', 'min']] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelsSelectionRules')
     overlap: Literal['off', 'on'] = _UNVALIDATED_NONE_DEFAULT
+    totals: Literal['off', 'on'] = _UNVALIDATED_NONE_DEFAULT
 
 class WizardV1ConfigSchemaVisualizationOneOf1LabelsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
@@ -2259,6 +2305,17 @@ class WizardV1ConfigSchemaVisualizationOneOf5LabelsDTO(BaseModel):
     items: list[WizardLabelsItemSchemaDTO] = _UNVALIDATED_NONE_DEFAULT
     settings: WizardV1ConfigSchemaVisualizationOneOf5LabelsSettingsDTO = _UNVALIDATED_NONE_DEFAULT
 
+class WizardV1ConfigSchemaVisualizationOneOf5ShapesSettingsDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    interpolation: Literal['linear', 'monotone', 'step'] = _UNVALIDATED_NONE_DEFAULT
+    line_width: Literal['auto'] | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineWidth')
+
+class WizardV1ConfigSchemaVisualizationOneOf5ShapesDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    settings: WizardV1ConfigSchemaVisualizationOneOf5ShapesSettingsDTO = _UNVALIDATED_NONE_DEFAULT
+
 class WizardV1ConfigSchemaVisualizationOneOf5DTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
@@ -2266,6 +2323,7 @@ class WizardV1ConfigSchemaVisualizationOneOf5DTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf1ColorsDTO = _UNVALIDATED_NONE_DEFAULT
     labels: WizardV1ConfigSchemaVisualizationOneOf5LabelsDTO = _UNVALIDATED_NONE_DEFAULT
     segments: WizardV1ConfigSchemaVisualizationOneOf1SegmentsDTO = _UNVALIDATED_NONE_DEFAULT
+    shapes: WizardV1ConfigSchemaVisualizationOneOf5ShapesDTO = _UNVALIDATED_NONE_DEFAULT
     sort: WizardV1ConfigSchemaVisualizationOneOf0SortDTO = _UNVALIDATED_NONE_DEFAULT
     type: Literal['area']
     x: WizardV1ConfigSchemaVisualizationOneOf1XDTO
@@ -2286,6 +2344,7 @@ class WizardV1ConfigSchemaVisualizationOneOf6ChartSettingsDTO(BaseModel):
 class WizardV1ConfigSchemaVisualizationOneOf6ShapesSettingsCommonLineSettingsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
+    interpolation: Literal['linear', 'monotone', 'step'] = _UNVALIDATED_NONE_DEFAULT
     line_width: Literal['auto'] | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineWidth')
     linecap: Literal['butt', 'none', 'round', 'square'] = _UNVALIDATED_NONE_DEFAULT
     linejoin: Literal['bevel', 'miter', 'round', 'unset'] = _UNVALIDATED_NONE_DEFAULT
@@ -2302,7 +2361,12 @@ class WizardV1ConfigSchemaVisualizationOneOf6ShapesSettingsDTO(BaseModel):
 
     common_line_settings: WizardV1ConfigSchemaVisualizationOneOf6ShapesSettingsCommonLineSettingsDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='commonLineSettings')
     field_guid: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='fieldGuid')
+    interpolation: Literal['linear', 'monotone', 'step'] = _UNVALIDATED_NONE_DEFAULT
     line_settings: dict[str, WizardV1LineShapeSettingsSchemaDTO] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineSettings')
+    line_width: Literal['auto'] | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineWidth')
+    linecap: Literal['butt', 'none', 'round', 'square'] = _UNVALIDATED_NONE_DEFAULT
+    linejoin: Literal['bevel', 'miter', 'round', 'unset'] = _UNVALIDATED_NONE_DEFAULT
+    manual_values: list[str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='manualValues')
     mounted_shapes: dict[str, str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='mountedShapes')
 
 class WizardV1ConfigSchemaVisualizationOneOf6ShapesDTO(BaseModel):
@@ -2332,6 +2396,7 @@ class WizardV1ConfigSchemaVisualizationOneOf7DTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf1ColorsDTO = _UNVALIDATED_NONE_DEFAULT
     labels: WizardV1ConfigSchemaVisualizationOneOf3LabelsDTO = _UNVALIDATED_NONE_DEFAULT
     segments: WizardV1ConfigSchemaVisualizationOneOf1SegmentsDTO = _UNVALIDATED_NONE_DEFAULT
+    shapes: WizardV1ConfigSchemaVisualizationOneOf5ShapesDTO = _UNVALIDATED_NONE_DEFAULT
     sort: WizardV1ConfigSchemaVisualizationOneOf0SortDTO = _UNVALIDATED_NONE_DEFAULT
     type: Literal['area100p']
     x: WizardV1ConfigSchemaVisualizationOneOf1XDTO
@@ -2351,6 +2416,7 @@ class WizardV1ConfigSchemaVisualizationOneOf8ShapesSettingsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
     field_guid: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='fieldGuid')
+    manual_values: list[str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='manualValues')
     mounted_shapes: dict[str, str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='mountedShapes')
 
 class WizardV1ConfigSchemaVisualizationOneOf8ShapesDTO(BaseModel):
@@ -2472,6 +2538,7 @@ class WizardV1CombinedChartLayerSchemaOneOf2DTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf1ColorsDTO = _UNVALIDATED_NONE_DEFAULT
     labels: WizardV1ConfigSchemaVisualizationOneOf5LabelsDTO = _UNVALIDATED_NONE_DEFAULT
     layer_settings: WizardV1CombinedChartLayerSchemaOneOf0LayerSettingsDTO = Field(alias='layerSettings')
+    shapes: WizardV1ConfigSchemaVisualizationOneOf5ShapesDTO = _UNVALIDATED_NONE_DEFAULT
     sort: WizardV1ConfigSchemaVisualizationOneOf0SortDTO = _UNVALIDATED_NONE_DEFAULT
     type: Literal['area']
     x: WizardV1ConfigSchemaVisualizationOneOf1XDTO
@@ -2705,6 +2772,42 @@ class WizardV1ConfigSchemaVisualizationOneOf15ColorsDTO(BaseModel):
 
     settings: WizardV1ConfigSchemaVisualizationOneOf0ColorsSettingsDTO = _UNVALIDATED_NONE_DEFAULT
 
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDateFieldDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    dataset_id: Annotated[str, Field(min_length=1, alias='datasetId')]
+    guid: Annotated[str, Field(min_length=1)]
+
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    color: Annotated[str, Field(pattern='(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$')] = _UNVALIDATED_NONE_DEFAULT
+    color_index: Annotated[int, Field(ge=0, alias='colorIndex')] = _UNVALIDATED_NONE_DEFAULT
+    palette: str = _UNVALIDATED_NONE_DEFAULT
+    type: Literal['custom', 'negative', 'positive', 'primary']
+
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    arrow: bool = _UNVALIDATED_NONE_DEFAULT
+    background: bool = _UNVALIDATED_NONE_DEFAULT
+    comparison_type: Literal['previous', 'rolling', 'to-date'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='comparisonType')
+    date_field: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDateFieldDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='dateField')
+    days: Annotated[int, Field(ge=1)] = _UNVALIDATED_NONE_DEFAULT
+    label_mode: Literal['auto', 'field', 'text'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelMode')
+    label_text: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelText')
+    negative_color: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='negativeColor')
+    period: Literal['day', 'days', 'month', 'quarter', 'week', 'year'] = _UNVALIDATED_NONE_DEFAULT
+    position: Literal['auto', 'bottom', 'right'] = _UNVALIDATED_NONE_DEFAULT
+    positive_color: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='positiveColor')
+    value_mode: Literal['absolute', 'relative'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='valueMode')
+
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    items: list[WizardFieldSchemaDTO]
+    settings: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDTO = _UNVALIDATED_NONE_DEFAULT
+
 class WizardV1ConfigSchemaVisualizationOneOf15DTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
@@ -2712,6 +2815,7 @@ class WizardV1ConfigSchemaVisualizationOneOf15DTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf15ColorsDTO = _UNVALIDATED_NONE_DEFAULT
     is_markup: bool = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='isMarkup')
     measures: WizardV1ConfigSchemaVisualizationOneOf0DimensionsDTO
+    metric_comparison: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='metricComparison')
     type: Literal['metric']
 
 class WizardV1ConfigSchemaVisualizationOneOf16ChartSettingsDTO(BaseModel):
@@ -3413,6 +3517,7 @@ class WizardV1ConfigSchemaVisualizationOneOf1LabelsSettingsReadDTO(BaseModel):
     labels_position: Literal['inside', 'outside'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelsPosition')
     labels_selection_rules: list[Literal['first', 'last', 'max', 'min']] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelsSelectionRules')
     overlap: Literal['off', 'on'] = _UNVALIDATED_NONE_DEFAULT
+    totals: Literal['off', 'on'] = _UNVALIDATED_NONE_DEFAULT
 
 class WizardV1ConfigSchemaVisualizationOneOf1LabelsReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
@@ -3649,6 +3754,17 @@ class WizardV1ConfigSchemaVisualizationOneOf5LabelsReadDTO(BaseModel):
     items: list[WizardLabelsItemSchemaReadDTO] = _UNVALIDATED_NONE_DEFAULT
     settings: WizardV1ConfigSchemaVisualizationOneOf5LabelsSettingsReadDTO = _UNVALIDATED_NONE_DEFAULT
 
+class WizardV1ConfigSchemaVisualizationOneOf5ShapesSettingsReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    interpolation: Literal['linear', 'monotone', 'step'] = _UNVALIDATED_NONE_DEFAULT
+    line_width: Literal['auto'] | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineWidth')
+
+class WizardV1ConfigSchemaVisualizationOneOf5ShapesReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    settings: WizardV1ConfigSchemaVisualizationOneOf5ShapesSettingsReadDTO = _UNVALIDATED_NONE_DEFAULT
+
 class WizardV1ConfigSchemaVisualizationOneOf5ReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
@@ -3656,6 +3772,7 @@ class WizardV1ConfigSchemaVisualizationOneOf5ReadDTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf1ColorsReadDTO = _UNVALIDATED_NONE_DEFAULT
     labels: WizardV1ConfigSchemaVisualizationOneOf5LabelsReadDTO = _UNVALIDATED_NONE_DEFAULT
     segments: WizardV1ConfigSchemaVisualizationOneOf1SegmentsReadDTO = _UNVALIDATED_NONE_DEFAULT
+    shapes: WizardV1ConfigSchemaVisualizationOneOf5ShapesReadDTO = _UNVALIDATED_NONE_DEFAULT
     sort: WizardV1ConfigSchemaVisualizationOneOf0SortReadDTO = _UNVALIDATED_NONE_DEFAULT
     type: Literal['area']
     x: WizardV1ConfigSchemaVisualizationOneOf1XReadDTO
@@ -3676,6 +3793,7 @@ class WizardV1ConfigSchemaVisualizationOneOf6ChartSettingsReadDTO(BaseModel):
 class WizardV1ConfigSchemaVisualizationOneOf6ShapesSettingsCommonLineSettingsReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
+    interpolation: Literal['linear', 'monotone', 'step'] = _UNVALIDATED_NONE_DEFAULT
     line_width: Literal['auto'] | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineWidth')
     linecap: Literal['butt', 'none', 'round', 'square'] = _UNVALIDATED_NONE_DEFAULT
     linejoin: Literal['bevel', 'miter', 'round', 'unset'] = _UNVALIDATED_NONE_DEFAULT
@@ -3692,7 +3810,12 @@ class WizardV1ConfigSchemaVisualizationOneOf6ShapesSettingsReadDTO(BaseModel):
 
     common_line_settings: WizardV1ConfigSchemaVisualizationOneOf6ShapesSettingsCommonLineSettingsReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='commonLineSettings')
     field_guid: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='fieldGuid')
+    interpolation: Literal['linear', 'monotone', 'step'] = _UNVALIDATED_NONE_DEFAULT
     line_settings: dict[str, WizardV1LineShapeSettingsSchemaReadDTO] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineSettings')
+    line_width: Literal['auto'] | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='lineWidth')
+    linecap: Literal['butt', 'none', 'round', 'square'] = _UNVALIDATED_NONE_DEFAULT
+    linejoin: Literal['bevel', 'miter', 'round', 'unset'] = _UNVALIDATED_NONE_DEFAULT
+    manual_values: list[str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='manualValues')
     mounted_shapes: dict[str, str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='mountedShapes')
 
 class WizardV1ConfigSchemaVisualizationOneOf6ShapesReadDTO(BaseModel):
@@ -3722,6 +3845,7 @@ class WizardV1ConfigSchemaVisualizationOneOf7ReadDTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf1ColorsReadDTO = _UNVALIDATED_NONE_DEFAULT
     labels: WizardV1ConfigSchemaVisualizationOneOf3LabelsReadDTO = _UNVALIDATED_NONE_DEFAULT
     segments: WizardV1ConfigSchemaVisualizationOneOf1SegmentsReadDTO = _UNVALIDATED_NONE_DEFAULT
+    shapes: WizardV1ConfigSchemaVisualizationOneOf5ShapesReadDTO = _UNVALIDATED_NONE_DEFAULT
     sort: WizardV1ConfigSchemaVisualizationOneOf0SortReadDTO = _UNVALIDATED_NONE_DEFAULT
     type: Literal['area100p']
     x: WizardV1ConfigSchemaVisualizationOneOf1XReadDTO
@@ -3741,6 +3865,7 @@ class WizardV1ConfigSchemaVisualizationOneOf8ShapesSettingsReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
     field_guid: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='fieldGuid')
+    manual_values: list[str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='manualValues')
     mounted_shapes: dict[str, str] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='mountedShapes')
 
 class WizardV1ConfigSchemaVisualizationOneOf8ShapesReadDTO(BaseModel):
@@ -3862,6 +3987,7 @@ class WizardV1CombinedChartLayerSchemaOneOf2ReadDTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf1ColorsReadDTO = _UNVALIDATED_NONE_DEFAULT
     labels: WizardV1ConfigSchemaVisualizationOneOf5LabelsReadDTO = _UNVALIDATED_NONE_DEFAULT
     layer_settings: WizardV1CombinedChartLayerSchemaOneOf0LayerSettingsReadDTO = Field(alias='layerSettings')
+    shapes: WizardV1ConfigSchemaVisualizationOneOf5ShapesReadDTO = _UNVALIDATED_NONE_DEFAULT
     sort: WizardV1ConfigSchemaVisualizationOneOf0SortReadDTO = _UNVALIDATED_NONE_DEFAULT
     type: Literal['area']
     x: WizardV1ConfigSchemaVisualizationOneOf1XReadDTO
@@ -4095,6 +4221,42 @@ class WizardV1ConfigSchemaVisualizationOneOf15ColorsReadDTO(BaseModel):
 
     settings: WizardV1ConfigSchemaVisualizationOneOf0ColorsSettingsReadDTO = _UNVALIDATED_NONE_DEFAULT
 
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDateFieldReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    dataset_id: Annotated[str, Field(min_length=1, alias='datasetId')]
+    guid: Annotated[str, Field(min_length=1)]
+
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    color: Annotated[str, Field(pattern='(?i)^#(?:[0-9a-f]{3}|[0-9a-f]{6})$')] = _UNVALIDATED_NONE_DEFAULT
+    color_index: Annotated[int, Field(ge=0, alias='colorIndex')] = _UNVALIDATED_NONE_DEFAULT
+    palette: str = _UNVALIDATED_NONE_DEFAULT
+    type: Literal['custom', 'negative', 'positive', 'primary']
+
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    arrow: bool = _UNVALIDATED_NONE_DEFAULT
+    background: bool = _UNVALIDATED_NONE_DEFAULT
+    comparison_type: Literal['previous', 'rolling', 'to-date'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='comparisonType')
+    date_field: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsDateFieldReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='dateField')
+    days: Annotated[int, Field(ge=1)] = _UNVALIDATED_NONE_DEFAULT
+    label_mode: Literal['auto', 'field', 'text'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelMode')
+    label_text: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='labelText')
+    negative_color: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='negativeColor')
+    period: Literal['day', 'days', 'month', 'quarter', 'week', 'year'] = _UNVALIDATED_NONE_DEFAULT
+    position: Literal['auto', 'bottom', 'right'] = _UNVALIDATED_NONE_DEFAULT
+    positive_color: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsNegativeColorReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='positiveColor')
+    value_mode: Literal['absolute', 'relative'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='valueMode')
+
+class WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    items: list[WizardFieldSchemaReadDTO]
+    settings: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonSettingsReadDTO = _UNVALIDATED_NONE_DEFAULT
+
 class WizardV1ConfigSchemaVisualizationOneOf15ReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
@@ -4102,6 +4264,7 @@ class WizardV1ConfigSchemaVisualizationOneOf15ReadDTO(BaseModel):
     colors: WizardV1ConfigSchemaVisualizationOneOf15ColorsReadDTO = _UNVALIDATED_NONE_DEFAULT
     is_markup: bool = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='isMarkup')
     measures: WizardV1ConfigSchemaVisualizationOneOf0DimensionsReadDTO
+    metric_comparison: WizardV1ConfigSchemaVisualizationOneOf15MetricComparisonReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='metricComparison')
     type: Literal['metric']
 
 class WizardV1ConfigSchemaVisualizationOneOf16ChartSettingsReadDTO(BaseModel):
@@ -5200,6 +5363,7 @@ class DashTabItemV2OneOf3DataDTO(BaseModel):
     background_settings: DashTabItemV2OneOf2DataBackgroundSettingsDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='backgroundSettings')
     border_radius: float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='borderRadius')
     hint: DashTabItemV2OneOf3DataHintDTO = _UNVALIDATED_NONE_DEFAULT
+    horizontal_alignment: Literal['center', 'left', 'right'] = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='horizontalAlignment')
     internal_margins_enabled: bool = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='internalMarginsEnabled')
     show_in_toc: bool = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='showInTOC')
     size: Literal['l', 'm', 's', 'xl', 'xs'] | DashTabItemV2OneOf3DataSizeAnyOf1DTO
@@ -5842,6 +6006,15 @@ class AddTrinoClusterCatalogArgsDTO(BaseModel):
     def to_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
+class CancelAsyncSqlQueryArgsDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    connection_id: str = Field(alias='connectionId')
+    executed_query_id: str = Field(alias='executedQueryId')
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
 class CancelSparkApplicationArgsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
@@ -5910,6 +6083,8 @@ class CreateRestCatalogArgsDTO(BaseModel):
     cloud_environment_id: Annotated[str, Field(min_length=1, max_length=50, alias='cloudEnvironmentId')]
     description: Annotated[str, Field(max_length=200)] = _UNVALIDATED_NONE_DEFAULT
     labels: dict[str, Annotated[str, Field(max_length=63), AfterValidator(partial(_validate_tagged_rpc_pattern, pattern='^[-_0-9a-z]*\\Z'))]] = _UNVALIDATED_NONE_DEFAULT
+    maintenance_cluster_id: Annotated[str, Field(max_length=50, alias='maintenanceClusterId')] = _UNVALIDATED_NONE_DEFAULT
+    maintenance_enabled: bool = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='maintenanceEnabled')
     name: Annotated[str, Field(max_length=63), AfterValidator(partial(_validate_tagged_rpc_pattern, pattern='^[a-z](?:[a-z0-9_-]*[a-z0-9])?\\Z'))]
 
     def to_payload(self) -> dict[str, object]:
@@ -6203,6 +6378,7 @@ class CreateTrinoClusterArgsDTO(BaseModel):
     collection_id: Annotated[str, Field(min_length=1, max_length=50, alias='collectionId')]
     description: Annotated[str, Field(max_length=256)] = _UNVALIDATED_NONE_DEFAULT
     labels: dict[str, Annotated[str, Field(max_length=63), AfterValidator(partial(_validate_tagged_rpc_pattern, pattern='^[-_0-9a-z]*\\Z'))]] = _UNVALIDATED_NONE_DEFAULT
+    logging: CreateSparkClusterArgsConfigLoggingDTO = _UNVALIDATED_NONE_DEFAULT
     name: Annotated[str, Field(min_length=1, max_length=63), AfterValidator(partial(_validate_tagged_rpc_pattern, pattern='^[a-zA-Z0-9_-]+\\Z'))]
     retry_policy: CreateTrinoClusterArgsRetryPolicyDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='retryPolicy')
     trino_version: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='trinoVersion')
@@ -6248,6 +6424,27 @@ class DeleteTrinoClusterCatalogArgsDTO(BaseModel):
 
     catalog_id: Annotated[str, Field(min_length=1, max_length=50, alias='catalogId')]
     cluster_id: Annotated[str, Field(min_length=1, max_length=50, alias='clusterId')]
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class GetAsyncSqlQueryResultArgsDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    connection_id: str = Field(alias='connectionId')
+    executed_query_id: str = Field(alias='executedQueryId')
+    limit: Annotated[int, Field(gt=0, le=10000)]
+    offset: Annotated[int, Field(ge=0)]
+    statement_index: Annotated[int, Field(ge=0, alias='statementIndex')]
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class GetAsyncSqlQueryStatusArgsDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    connection_id: str = Field(alias='connectionId')
+    executed_query_id: str = Field(alias='executedQueryId')
 
     def to_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -6371,7 +6568,7 @@ class ListCatalogsArgsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
     cloud_environment_id: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='cloudEnvironmentId')
-    filter: list[str] = _UNVALIDATED_NONE_DEFAULT
+    filter: Annotated[list[Annotated[str, Field(max_length=200), AfterValidator(partial(_validate_tagged_rpc_pattern, pattern='^(?:name|created_by_id)="[^"]*"\\Z'))]], Field(max_length=100)] = _UNVALIDATED_NONE_DEFAULT
     include_permissions: bool = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='includePermissions')
     page_size: Annotated[int, Field(ge=0, alias='pageSize')] = _UNVALIDATED_NONE_DEFAULT
     page_token: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='pageToken')
@@ -6453,6 +6650,53 @@ class ListTrinoResourcePresetsArgsDTO(BaseModel):
     cloud_environment_id: Annotated[str, Field(min_length=1, max_length=50, alias='cloudEnvironmentId')]
     page_size: Annotated[int, Field(ge=0, le=1000, alias='pageSize')] = _UNVALIDATED_NONE_DEFAULT
     page_token: Annotated[str, Field(max_length=100, alias='pageToken')] = _UNVALIDATED_NONE_DEFAULT
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class RunAsyncRawSqlQueryArgsParamsValueAnyOf0DTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    type: Literal['boolean'] | Literal['number'] | Literal['string']
+    value: list[bool | int | float | str] | bool | int | float | str
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class RunAsyncRawSqlQueryArgsParamsValueAnyOf1DTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    type: Literal['date'] | Literal['datetime']
+    value: str
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class RunAsyncRawSqlQueryArgsParamsValueAnyOf2DTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    type: Literal['date-interval'] | Literal['datetime-interval']
+    value: CreateSqlQueryArgsParamsItemAllOf1DefaultValueDTO
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class RunAsyncRawSqlQueryArgsDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    connection_id: str = Field(alias='connectionId')
+    params: dict[str, RunAsyncRawSqlQueryArgsParamsValueAnyOf0DTO | RunAsyncRawSqlQueryArgsParamsValueAnyOf1DTO | RunAsyncRawSqlQueryArgsParamsValueAnyOf2DTO] = _UNVALIDATED_NONE_DEFAULT
+    query: str
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class RunRawSqlQueryArgsDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    connection_id: str = Field(alias='connectionId')
+    params: dict[str, RunAsyncRawSqlQueryArgsParamsValueAnyOf0DTO | RunAsyncRawSqlQueryArgsParamsValueAnyOf1DTO | RunAsyncRawSqlQueryArgsParamsValueAnyOf2DTO] = _UNVALIDATED_NONE_DEFAULT
+    query: str
 
     def to_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -6541,10 +6785,18 @@ class UpdateSqlQueryArgsDTO(BaseModel):
     def to_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
+class UpdateTrinoClusterArgsLoggingDTO(BaseModel):
+    model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
+
+    enabled: bool = _UNVALIDATED_NONE_DEFAULT
+
+    def to_payload(self) -> dict[str, object]:
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
 class UpdateTrinoClusterArgsUpdateMaskDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)
 
-    paths: Annotated[list[Literal['catalogs_config', 'retry_policy', 'trino_version', 'worker_config']], Field(min_length=1)]
+    paths: Annotated[list[Literal['catalogs_config', 'logging', 'retry_policy', 'trino_version', 'worker_config']], Field(min_length=1)]
 
     def to_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -6554,6 +6806,7 @@ class UpdateTrinoClusterArgsDTO(BaseModel):
 
     catalogs_config: Annotated[list[CreateSparkApplicationArgsAnyOf0CatalogsItemDTO], Field(max_length=100, alias='catalogsConfig')] = _UNVALIDATED_NONE_DEFAULT
     id: Annotated[str, Field(min_length=1, max_length=50)]
+    logging: UpdateTrinoClusterArgsLoggingDTO = _UNVALIDATED_NONE_DEFAULT
     retry_policy: CreateTrinoClusterArgsRetryPolicyDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='retryPolicy')
     trino_version: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='trinoVersion')
     update_mask: UpdateTrinoClusterArgsUpdateMaskDTO = Field(alias='updateMask')
@@ -6561,6 +6814,24 @@ class UpdateTrinoClusterArgsDTO(BaseModel):
 
     def to_payload(self) -> dict[str, object]:
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+class CancelAsyncSqlQueryResultErrorObjectReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    code: str
+    database_message: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='databaseMessage')
+    message: str
+
+class CancelAsyncSqlQueryResultReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    error: None | CancelAsyncSqlQueryResultErrorObjectReadDTO
+    executed_query_id: str = Field(alias='executedQueryId')
+    expires_at: str = Field(alias='expiresAt')
+    failed_statement_index: int | None = Field(alias='failedStatementIndex')
+    ready_statement_count: int = Field(alias='readyStatementCount')
+    statement_count: int = Field(alias='statementCount')
+    status: Literal['cancelled', 'error', 'partial_success', 'pending', 'running', 'success']
 
 class CloudEnvironmentCreatedAtReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=False, strict=True)
@@ -6676,6 +6947,41 @@ class DeleteSqlQueryResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
     pass
+
+class GetAsyncSqlQueryResultResultAnyOf0ColumnsItemReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    name: str
+
+class GetAsyncSqlQueryResultResultAnyOf0ReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    affected_rows: int | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='affectedRows')
+    columns: list[GetAsyncSqlQueryResultResultAnyOf0ColumnsItemReadDTO]
+    has_more_rows: bool = Field(alias='hasMoreRows')
+    rows: list[list[bool | None | int | float | str]]
+    status: Literal['success']
+
+class GetAsyncSqlQueryResultResultAnyOf1ReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    code: str
+    database_message: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='databaseMessage')
+    message: str
+    status: Literal['error']
+
+GetAsyncSqlQueryResultResultReadDTO = GetAsyncSqlQueryResultResultAnyOf0ReadDTO | GetAsyncSqlQueryResultResultAnyOf1ReadDTO
+
+class GetAsyncSqlQueryStatusResultReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    error: None | CancelAsyncSqlQueryResultErrorObjectReadDTO
+    executed_query_id: str = Field(alias='executedQueryId')
+    expires_at: str = Field(alias='expiresAt')
+    failed_statement_index: int | None = Field(alias='failedStatementIndex')
+    ready_statement_count: int = Field(alias='readyStatementCount')
+    statement_count: int = Field(alias='statementCount')
+    status: Literal['cancelled', 'error', 'partial_success', 'pending', 'running', 'success']
 
 class GetBucketObjectMetadataResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=False, strict=True)
@@ -6812,6 +7118,15 @@ class ListCatalogsResultRestCatalogsItemBucketReadDTO(BaseModel):
     details: ListCatalogsResultRestCatalogsItemBucketDetailsReadDTO = _UNVALIDATED_NONE_DEFAULT
     settings: ListCatalogsResultRestCatalogsItemBucketSettingsReadDTO
 
+class ListCatalogsResultRestCatalogsItemMaintenanceSettingsObjectReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    cluster_inheritance: None = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='clusterInheritance')
+    maintenance_cluster_id: str = Field(alias='maintenanceClusterId')
+    maintenance_enabled: bool = Field(alias='maintenanceEnabled')
+    maintenance_sa_id: str = Field(alias='maintenanceSaId')
+    mode_inheritance: None = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='modeInheritance')
+
 class ListCatalogsResultRestCatalogsItemReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
@@ -6822,11 +7137,13 @@ class ListCatalogsResultRestCatalogsItemReadDTO(BaseModel):
     description: str
     id: str
     labels: dict[str, str] = _UNVALIDATED_NONE_DEFAULT
+    maintenance_settings: None | ListCatalogsResultRestCatalogsItemMaintenanceSettingsObjectReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='maintenanceSettings')
     name: str
     organization_id: str = Field(alias='organizationId')
     permissions: dict[str, bool] = _UNVALIDATED_NONE_DEFAULT
     tenant_id: str = Field(alias='tenantId')
     updated_at: ListCatalogsResultRestCatalogsItemBucketDetailsUpdatedAtReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='updatedAt')
+    url: str = _UNVALIDATED_NONE_DEFAULT
 
 class ListCatalogsResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
@@ -7086,6 +7403,7 @@ class TrinoClusterConfigReadDTO(BaseModel):
 
     catalogs_config: list[SparkApplicationAnyOf0CatalogsItemReadDTO] = Field(alias='catalogsConfig')
     coordinator_config: TrinoClusterConfigCoordinatorConfigReadDTO = Field(alias='coordinatorConfig')
+    logging: None | SparkClusterConfigLoggingObjectReadDTO = _UNVALIDATED_NONE_DEFAULT
     retry_policy: None | TrinoClusterConfigRetryPolicyObjectReadDTO = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='retryPolicy')
     trino_version: str = Field(alias='trinoVersion')
     worker_config: TrinoClusterConfigWorkerConfigReadDTO = Field(alias='workerConfig')
@@ -7103,7 +7421,7 @@ class TrinoClusterReadDTO(BaseModel):
     id: Annotated[str, Field(min_length=1)]
     labels: dict[str, str]
     name: Annotated[str, Field(min_length=1)]
-    status: Literal['CREATING', 'ERROR', 'RUNNING', 'STARTING', 'STATUS_UNKNOWN', 'STOPPED', 'STOPPING', 'UPDATING']
+    status: Literal['CREATING', 'DELETING', 'ERROR', 'RUNNING', 'STARTING', 'STATUS_UNKNOWN', 'STOPPED', 'STOPPING', 'UPDATING']
 
 class ListTrinoClustersResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=False, strict=True)
@@ -7124,27 +7442,18 @@ class ListTrinoResourcePresetsResultReadDTO(BaseModel):
     next_page_token: str = Field(alias='nextPageToken')
     resource_presets: list[TrinoResourcePresetReadDTO] = Field(alias='resourcePresets')
 
-class RunSqlQueryResultResultsItemAnyOf0ColumnsItemReadDTO(BaseModel):
+class RunAsyncRawSqlQueryResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
-    name: str
+    executed_query_id: str = Field(alias='executedQueryId')
+    status: Literal['cancelled', 'error', 'partial_success', 'pending', 'running', 'success']
 
-class RunSqlQueryResultResultsItemAnyOf0ReadDTO(BaseModel):
+class RunAsyncSqlQueryResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
 
-    affected_rows: int | float = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='affectedRows')
-    columns: list[RunSqlQueryResultResultsItemAnyOf0ColumnsItemReadDTO]
-    has_more_rows: bool = Field(alias='hasMoreRows')
-    rows: list[list[bool | None | int | float | str]]
-    status: Literal['success']
-
-class RunSqlQueryResultResultsItemAnyOf1ReadDTO(BaseModel):
-    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
-
-    code: str
-    database_message: str = Field(default=_UNVALIDATED_NONE_DEFAULT, alias='databaseMessage')
-    message: str
-    status: Literal['error']
+    connection_id: str = Field(alias='connectionId')
+    executed_query_id: str = Field(alias='executedQueryId')
+    status: Literal['cancelled', 'error', 'partial_success', 'pending', 'running', 'success']
 
 class RunSqlQueryResultReadDTO(BaseModel):
     model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
@@ -7154,7 +7463,7 @@ class RunSqlQueryResultReadDTO(BaseModel):
     created_by: str = Field(alias='createdBy')
     id: str
     query: str
-    results: list[RunSqlQueryResultResultsItemAnyOf0ReadDTO | RunSqlQueryResultResultsItemAnyOf1ReadDTO]
+    results: list[GetAsyncSqlQueryResultResultAnyOf0ReadDTO | GetAsyncSqlQueryResultResultAnyOf1ReadDTO]
     statement_positions: list[Annotated[list[object], BeforeValidator(partial(_validate_tagged_rpc_prefix_items, prefix_adapters=(TypeAdapter(int | float), TypeAdapter(int | float)), tail_adapter=TypeAdapter(JsonValue)))]] = Field(alias='statementPositions')
     status: Literal['error', 'partial_success', 'pending', 'success']
     tenant_id: str = Field(alias='tenantId')

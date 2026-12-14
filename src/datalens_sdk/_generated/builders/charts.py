@@ -1029,6 +1029,9 @@ class MetricWizardChartCreate(_MetricWizardChartCreate):
             operations=operations,
         )
 
+    def metric_comparison(self, fields: Sequence[WizardFieldRef]) -> Self:
+        return self._set_slot('metricComparison', fields)
+
     def y(self, fields: Sequence[WizardFieldRef]) -> Self:
         return self._set_slot('measures', fields)
 

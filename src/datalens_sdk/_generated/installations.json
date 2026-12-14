@@ -2020,7 +2020,7 @@
             "type"
           ]
         },
-        "fingerprint": "06f9f3bda94af5b2fcd2e21b33516816698591352cb9d6e90b1588587787ba07",
+        "fingerprint": "c38c707bf38179070948533ac97f44d933588470244ca3788b5510af80118c50",
         "manifest": {
           "api_version": "3",
           "combined_layer_variants": {
@@ -6109,6 +6109,13 @@
                                 "on"
                               ],
                               "type": "string"
+                            },
+                            "totals": {
+                              "enum": [
+                                "off",
+                                "on"
+                              ],
+                              "type": "string"
                             }
                           },
                           "type": "object"
@@ -6628,6 +6635,14 @@
                           "properties": {
                             "commonLineSettings": {
                               "properties": {
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
+                                  "type": "string"
+                                },
                                 "lineWidth": {
                                   "anyOf": [
                                     {
@@ -6660,9 +6675,18 @@
                                   "type": "string"
                                 }
                               },
-                              "type": "object"
+                              "type": "object",
+                              "writeOnly": true
                             },
                             "fieldGuid": {
+                              "type": "string"
+                            },
+                            "interpolation": {
+                              "enum": [
+                                "linear",
+                                "monotone",
+                                "step"
+                              ],
                               "type": "string"
                             },
                             "lineSettings": {
@@ -6670,6 +6694,43 @@
                                 "$ref": "#/components/schemas/WizardV1LineShapeSettingsSchema"
                               },
                               "type": "object"
+                            },
+                            "lineWidth": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "auto"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            },
+                            "linecap": {
+                              "enum": [
+                                "butt",
+                                "none",
+                                "round",
+                                "square"
+                              ],
+                              "type": "string"
+                            },
+                            "linejoin": {
+                              "enum": [
+                                "bevel",
+                                "miter",
+                                "round",
+                                "unset"
+                              ],
+                              "type": "string"
+                            },
+                            "manualValues": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
                             },
                             "mountedShapes": {
                               "additionalProperties": {
@@ -7334,6 +7395,37 @@
                         "id",
                         "name"
                       ],
+                      "type": "object"
+                    },
+                    "shapes": {
+                      "properties": {
+                        "settings": {
+                          "properties": {
+                            "interpolation": {
+                              "enum": [
+                                "linear",
+                                "monotone",
+                                "step"
+                              ],
+                              "type": "string"
+                            },
+                            "lineWidth": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "auto"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
                       "type": "object"
                     },
                     "sort": {
@@ -8581,6 +8673,13 @@
                                     "on"
                                   ],
                                   "type": "string"
+                                },
+                                "totals": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
                                 }
                               },
                               "type": "object"
@@ -9195,6 +9294,13 @@
                                   "type": "array"
                                 },
                                 "overlap": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
+                                },
+                                "totals": {
                                   "enum": [
                                     "off",
                                     "on"
@@ -10986,6 +11092,37 @@
                           },
                           "type": "object"
                         },
+                        "shapes": {
+                          "properties": {
+                            "settings": {
+                              "properties": {
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
+                                  "type": "string"
+                                },
+                                "lineWidth": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "auto"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "sort": {
                           "properties": {
                             "items": {
@@ -11607,6 +11744,14 @@
                               "properties": {
                                 "commonLineSettings": {
                                   "properties": {
+                                    "interpolation": {
+                                      "enum": [
+                                        "linear",
+                                        "monotone",
+                                        "step"
+                                      ],
+                                      "type": "string"
+                                    },
                                     "lineWidth": {
                                       "anyOf": [
                                         {
@@ -11639,9 +11784,18 @@
                                       "type": "string"
                                     }
                                   },
-                                  "type": "object"
+                                  "type": "object",
+                                  "writeOnly": true
                                 },
                                 "fieldGuid": {
+                                  "type": "string"
+                                },
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
                                   "type": "string"
                                 },
                                 "lineSettings": {
@@ -11649,6 +11803,43 @@
                                     "$ref": "#/components/schemas/WizardV1LineShapeSettingsSchema"
                                   },
                                   "type": "object"
+                                },
+                                "lineWidth": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "auto"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "linecap": {
+                                  "enum": [
+                                    "butt",
+                                    "none",
+                                    "round",
+                                    "square"
+                                  ],
+                                  "type": "string"
+                                },
+                                "linejoin": {
+                                  "enum": [
+                                    "bevel",
+                                    "miter",
+                                    "round",
+                                    "unset"
+                                  ],
+                                  "type": "string"
+                                },
+                                "manualValues": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
                                 },
                                 "mountedShapes": {
                                   "additionalProperties": {
@@ -12420,6 +12611,37 @@
                           },
                           "type": "object"
                         },
+                        "shapes": {
+                          "properties": {
+                            "settings": {
+                              "properties": {
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
+                                  "type": "string"
+                                },
+                                "lineWidth": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "auto"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "sort": {
                           "properties": {
                             "items": {
@@ -12912,6 +13134,12 @@
                               "properties": {
                                 "fieldGuid": {
                                   "type": "string"
+                                },
+                                "manualValues": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
                                 },
                                 "mountedShapes": {
                                   "additionalProperties": {
@@ -14382,6 +14610,153 @@
                           ],
                           "type": "object"
                         },
+                        "metricComparison": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardFieldSchema"
+                              },
+                              "type": "array"
+                            },
+                            "settings": {
+                              "properties": {
+                                "arrow": {
+                                  "type": "boolean"
+                                },
+                                "background": {
+                                  "type": "boolean"
+                                },
+                                "comparisonType": {
+                                  "enum": [
+                                    "previous",
+                                    "rolling",
+                                    "to-date"
+                                  ],
+                                  "type": "string"
+                                },
+                                "dateField": {
+                                  "properties": {
+                                    "datasetId": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "guid": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "datasetId",
+                                    "guid"
+                                  ],
+                                  "type": "object"
+                                },
+                                "days": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "labelMode": {
+                                  "enum": [
+                                    "auto",
+                                    "field",
+                                    "text"
+                                  ],
+                                  "type": "string"
+                                },
+                                "labelText": {
+                                  "type": "string"
+                                },
+                                "negativeColor": {
+                                  "properties": {
+                                    "color": {
+                                      "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                      "type": "string"
+                                    },
+                                    "colorIndex": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "palette": {
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "custom",
+                                        "negative",
+                                        "positive",
+                                        "primary"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                "period": {
+                                  "enum": [
+                                    "day",
+                                    "days",
+                                    "month",
+                                    "quarter",
+                                    "week",
+                                    "year"
+                                  ],
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "enum": [
+                                    "auto",
+                                    "bottom",
+                                    "right"
+                                  ],
+                                  "type": "string"
+                                },
+                                "positiveColor": {
+                                  "properties": {
+                                    "color": {
+                                      "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                      "type": "string"
+                                    },
+                                    "colorIndex": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "palette": {
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "custom",
+                                        "negative",
+                                        "positive",
+                                        "primary"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                "valueMode": {
+                                  "enum": [
+                                    "absolute",
+                                    "relative"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        },
                         "type": {
                           "enum": [
                             "metric"
@@ -15690,6 +16065,7 @@
               "colors",
               "labels",
               "segments",
+              "shapes",
               "sort",
               "type",
               "x",
@@ -15968,6 +16344,7 @@
               "colors",
               "labels",
               "segments",
+              "shapes",
               "sort",
               "type",
               "x",
@@ -16312,6 +16689,12 @@
                   },
                   "labelsSelectionRules": {},
                   "overlap": {
+                    "enum": [
+                      "off",
+                      "on"
+                    ]
+                  },
+                  "totals": {
                     "enum": [
                       "off",
                       "on"
@@ -16861,6 +17244,12 @@
                       "off",
                       "on"
                     ]
+                  },
+                  "totals": {
+                    "enum": [
+                      "off",
+                      "on"
+                    ]
                   }
                 }
               },
@@ -17336,6 +17725,7 @@
                   "colors",
                   "labels",
                   "layerSettings",
+                  "shapes",
                   "sort",
                   "type",
                   "x",
@@ -17653,6 +18043,12 @@
                           "off",
                           "on"
                         ]
+                      },
+                      "totals": {
+                        "enum": [
+                          "off",
+                          "on"
+                        ]
                       }
                     }
                   },
@@ -17902,7 +18298,32 @@
                     "settings": {
                       "commonLineSettings": {},
                       "fieldGuid": {},
+                      "interpolation": {
+                        "enum": [
+                          "linear",
+                          "monotone",
+                          "step"
+                        ]
+                      },
                       "lineSettings": {},
+                      "lineWidth": {},
+                      "linecap": {
+                        "enum": [
+                          "butt",
+                          "none",
+                          "round",
+                          "square"
+                        ]
+                      },
+                      "linejoin": {
+                        "enum": [
+                          "bevel",
+                          "miter",
+                          "round",
+                          "unset"
+                        ]
+                      },
+                      "manualValues": {},
                       "mountedShapes": {}
                     }
                   },
@@ -19228,7 +19649,32 @@
                 "settings": {
                   "commonLineSettings": {},
                   "fieldGuid": {},
+                  "interpolation": {
+                    "enum": [
+                      "linear",
+                      "monotone",
+                      "step"
+                    ]
+                  },
                   "lineSettings": {},
+                  "lineWidth": {},
+                  "linecap": {
+                    "enum": [
+                      "butt",
+                      "none",
+                      "round",
+                      "square"
+                    ]
+                  },
+                  "linejoin": {
+                    "enum": [
+                      "bevel",
+                      "miter",
+                      "round",
+                      "unset"
+                    ]
+                  },
+                  "manualValues": {},
                   "mountedShapes": {}
                 }
               },
@@ -19490,6 +19936,7 @@
               "colors",
               "isMarkup",
               "measures",
+              "metricComparison",
               "type"
             ],
             "required": [
@@ -19501,6 +19948,56 @@
                 "items_required": true,
                 "required": true,
                 "settings": {}
+              },
+              "metricComparison": {
+                "items_required": true,
+                "required": false,
+                "settings": {
+                  "arrow": {},
+                  "background": {},
+                  "comparisonType": {
+                    "enum": [
+                      "previous",
+                      "rolling",
+                      "to-date"
+                    ]
+                  },
+                  "dateField": {},
+                  "days": {},
+                  "labelMode": {
+                    "enum": [
+                      "auto",
+                      "field",
+                      "text"
+                    ]
+                  },
+                  "labelText": {},
+                  "negativeColor": {},
+                  "period": {
+                    "enum": [
+                      "day",
+                      "days",
+                      "month",
+                      "quarter",
+                      "week",
+                      "year"
+                    ]
+                  },
+                  "position": {
+                    "enum": [
+                      "auto",
+                      "bottom",
+                      "right"
+                    ]
+                  },
+                  "positiveColor": {},
+                  "valueMode": {
+                    "enum": [
+                      "absolute",
+                      "relative"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -19846,6 +20343,7 @@
                 "required": false,
                 "settings": {
                   "fieldGuid": {},
+                  "manualValues": {},
                   "mountedShapes": {}
                 }
               },
@@ -23933,7 +24431,7 @@
             "type"
           ]
         },
-        "fingerprint": "06f9f3bda94af5b2fcd2e21b33516816698591352cb9d6e90b1588587787ba07",
+        "fingerprint": "c38c707bf38179070948533ac97f44d933588470244ca3788b5510af80118c50",
         "manifest": {
           "api_version": "3",
           "combined_layer_variants": {
@@ -28022,6 +28520,13 @@
                                 "on"
                               ],
                               "type": "string"
+                            },
+                            "totals": {
+                              "enum": [
+                                "off",
+                                "on"
+                              ],
+                              "type": "string"
                             }
                           },
                           "type": "object"
@@ -28541,6 +29046,14 @@
                           "properties": {
                             "commonLineSettings": {
                               "properties": {
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
+                                  "type": "string"
+                                },
                                 "lineWidth": {
                                   "anyOf": [
                                     {
@@ -28573,9 +29086,18 @@
                                   "type": "string"
                                 }
                               },
-                              "type": "object"
+                              "type": "object",
+                              "writeOnly": true
                             },
                             "fieldGuid": {
+                              "type": "string"
+                            },
+                            "interpolation": {
+                              "enum": [
+                                "linear",
+                                "monotone",
+                                "step"
+                              ],
                               "type": "string"
                             },
                             "lineSettings": {
@@ -28583,6 +29105,43 @@
                                 "$ref": "#/components/schemas/WizardV1LineShapeSettingsSchema"
                               },
                               "type": "object"
+                            },
+                            "lineWidth": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "auto"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            },
+                            "linecap": {
+                              "enum": [
+                                "butt",
+                                "none",
+                                "round",
+                                "square"
+                              ],
+                              "type": "string"
+                            },
+                            "linejoin": {
+                              "enum": [
+                                "bevel",
+                                "miter",
+                                "round",
+                                "unset"
+                              ],
+                              "type": "string"
+                            },
+                            "manualValues": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
                             },
                             "mountedShapes": {
                               "additionalProperties": {
@@ -29247,6 +29806,37 @@
                         "id",
                         "name"
                       ],
+                      "type": "object"
+                    },
+                    "shapes": {
+                      "properties": {
+                        "settings": {
+                          "properties": {
+                            "interpolation": {
+                              "enum": [
+                                "linear",
+                                "monotone",
+                                "step"
+                              ],
+                              "type": "string"
+                            },
+                            "lineWidth": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "auto"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
                       "type": "object"
                     },
                     "sort": {
@@ -30494,6 +31084,13 @@
                                     "on"
                                   ],
                                   "type": "string"
+                                },
+                                "totals": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
                                 }
                               },
                               "type": "object"
@@ -31108,6 +31705,13 @@
                                   "type": "array"
                                 },
                                 "overlap": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
+                                },
+                                "totals": {
                                   "enum": [
                                     "off",
                                     "on"
@@ -32899,6 +33503,37 @@
                           },
                           "type": "object"
                         },
+                        "shapes": {
+                          "properties": {
+                            "settings": {
+                              "properties": {
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
+                                  "type": "string"
+                                },
+                                "lineWidth": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "auto"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "sort": {
                           "properties": {
                             "items": {
@@ -33520,6 +34155,14 @@
                               "properties": {
                                 "commonLineSettings": {
                                   "properties": {
+                                    "interpolation": {
+                                      "enum": [
+                                        "linear",
+                                        "monotone",
+                                        "step"
+                                      ],
+                                      "type": "string"
+                                    },
                                     "lineWidth": {
                                       "anyOf": [
                                         {
@@ -33552,9 +34195,18 @@
                                       "type": "string"
                                     }
                                   },
-                                  "type": "object"
+                                  "type": "object",
+                                  "writeOnly": true
                                 },
                                 "fieldGuid": {
+                                  "type": "string"
+                                },
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
                                   "type": "string"
                                 },
                                 "lineSettings": {
@@ -33562,6 +34214,43 @@
                                     "$ref": "#/components/schemas/WizardV1LineShapeSettingsSchema"
                                   },
                                   "type": "object"
+                                },
+                                "lineWidth": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "auto"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "linecap": {
+                                  "enum": [
+                                    "butt",
+                                    "none",
+                                    "round",
+                                    "square"
+                                  ],
+                                  "type": "string"
+                                },
+                                "linejoin": {
+                                  "enum": [
+                                    "bevel",
+                                    "miter",
+                                    "round",
+                                    "unset"
+                                  ],
+                                  "type": "string"
+                                },
+                                "manualValues": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
                                 },
                                 "mountedShapes": {
                                   "additionalProperties": {
@@ -34333,6 +35022,37 @@
                           },
                           "type": "object"
                         },
+                        "shapes": {
+                          "properties": {
+                            "settings": {
+                              "properties": {
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
+                                  "type": "string"
+                                },
+                                "lineWidth": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "auto"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
                         "sort": {
                           "properties": {
                             "items": {
@@ -34825,6 +35545,12 @@
                               "properties": {
                                 "fieldGuid": {
                                   "type": "string"
+                                },
+                                "manualValues": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
                                 },
                                 "mountedShapes": {
                                   "additionalProperties": {
@@ -36295,6 +37021,153 @@
                           ],
                           "type": "object"
                         },
+                        "metricComparison": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardFieldSchema"
+                              },
+                              "type": "array"
+                            },
+                            "settings": {
+                              "properties": {
+                                "arrow": {
+                                  "type": "boolean"
+                                },
+                                "background": {
+                                  "type": "boolean"
+                                },
+                                "comparisonType": {
+                                  "enum": [
+                                    "previous",
+                                    "rolling",
+                                    "to-date"
+                                  ],
+                                  "type": "string"
+                                },
+                                "dateField": {
+                                  "properties": {
+                                    "datasetId": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "guid": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "datasetId",
+                                    "guid"
+                                  ],
+                                  "type": "object"
+                                },
+                                "days": {
+                                  "minimum": 1,
+                                  "type": "integer"
+                                },
+                                "labelMode": {
+                                  "enum": [
+                                    "auto",
+                                    "field",
+                                    "text"
+                                  ],
+                                  "type": "string"
+                                },
+                                "labelText": {
+                                  "type": "string"
+                                },
+                                "negativeColor": {
+                                  "properties": {
+                                    "color": {
+                                      "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                      "type": "string"
+                                    },
+                                    "colorIndex": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "palette": {
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "custom",
+                                        "negative",
+                                        "positive",
+                                        "primary"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                "period": {
+                                  "enum": [
+                                    "day",
+                                    "days",
+                                    "month",
+                                    "quarter",
+                                    "week",
+                                    "year"
+                                  ],
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "enum": [
+                                    "auto",
+                                    "bottom",
+                                    "right"
+                                  ],
+                                  "type": "string"
+                                },
+                                "positiveColor": {
+                                  "properties": {
+                                    "color": {
+                                      "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                      "type": "string"
+                                    },
+                                    "colorIndex": {
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    "palette": {
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "custom",
+                                        "negative",
+                                        "positive",
+                                        "primary"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                "valueMode": {
+                                  "enum": [
+                                    "absolute",
+                                    "relative"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        },
                         "type": {
                           "enum": [
                             "metric"
@@ -37603,6 +38476,7 @@
               "colors",
               "labels",
               "segments",
+              "shapes",
               "sort",
               "type",
               "x",
@@ -37881,6 +38755,7 @@
               "colors",
               "labels",
               "segments",
+              "shapes",
               "sort",
               "type",
               "x",
@@ -38225,6 +39100,12 @@
                   },
                   "labelsSelectionRules": {},
                   "overlap": {
+                    "enum": [
+                      "off",
+                      "on"
+                    ]
+                  },
+                  "totals": {
                     "enum": [
                       "off",
                       "on"
@@ -38774,6 +39655,12 @@
                       "off",
                       "on"
                     ]
+                  },
+                  "totals": {
+                    "enum": [
+                      "off",
+                      "on"
+                    ]
                   }
                 }
               },
@@ -39249,6 +40136,7 @@
                   "colors",
                   "labels",
                   "layerSettings",
+                  "shapes",
                   "sort",
                   "type",
                   "x",
@@ -39566,6 +40454,12 @@
                           "off",
                           "on"
                         ]
+                      },
+                      "totals": {
+                        "enum": [
+                          "off",
+                          "on"
+                        ]
                       }
                     }
                   },
@@ -39815,7 +40709,32 @@
                     "settings": {
                       "commonLineSettings": {},
                       "fieldGuid": {},
+                      "interpolation": {
+                        "enum": [
+                          "linear",
+                          "monotone",
+                          "step"
+                        ]
+                      },
                       "lineSettings": {},
+                      "lineWidth": {},
+                      "linecap": {
+                        "enum": [
+                          "butt",
+                          "none",
+                          "round",
+                          "square"
+                        ]
+                      },
+                      "linejoin": {
+                        "enum": [
+                          "bevel",
+                          "miter",
+                          "round",
+                          "unset"
+                        ]
+                      },
+                      "manualValues": {},
                       "mountedShapes": {}
                     }
                   },
@@ -41141,7 +42060,32 @@
                 "settings": {
                   "commonLineSettings": {},
                   "fieldGuid": {},
+                  "interpolation": {
+                    "enum": [
+                      "linear",
+                      "monotone",
+                      "step"
+                    ]
+                  },
                   "lineSettings": {},
+                  "lineWidth": {},
+                  "linecap": {
+                    "enum": [
+                      "butt",
+                      "none",
+                      "round",
+                      "square"
+                    ]
+                  },
+                  "linejoin": {
+                    "enum": [
+                      "bevel",
+                      "miter",
+                      "round",
+                      "unset"
+                    ]
+                  },
+                  "manualValues": {},
                   "mountedShapes": {}
                 }
               },
@@ -41403,6 +42347,7 @@
               "colors",
               "isMarkup",
               "measures",
+              "metricComparison",
               "type"
             ],
             "required": [
@@ -41414,6 +42359,56 @@
                 "items_required": true,
                 "required": true,
                 "settings": {}
+              },
+              "metricComparison": {
+                "items_required": true,
+                "required": false,
+                "settings": {
+                  "arrow": {},
+                  "background": {},
+                  "comparisonType": {
+                    "enum": [
+                      "previous",
+                      "rolling",
+                      "to-date"
+                    ]
+                  },
+                  "dateField": {},
+                  "days": {},
+                  "labelMode": {
+                    "enum": [
+                      "auto",
+                      "field",
+                      "text"
+                    ]
+                  },
+                  "labelText": {},
+                  "negativeColor": {},
+                  "period": {
+                    "enum": [
+                      "day",
+                      "days",
+                      "month",
+                      "quarter",
+                      "week",
+                      "year"
+                    ]
+                  },
+                  "position": {
+                    "enum": [
+                      "auto",
+                      "bottom",
+                      "right"
+                    ]
+                  },
+                  "positiveColor": {},
+                  "valueMode": {
+                    "enum": [
+                      "absolute",
+                      "relative"
+                    ]
+                  }
+                }
               }
             }
           },
@@ -41759,6 +42754,7 @@
                 "required": false,
                 "settings": {
                   "fieldGuid": {},
+                  "manualValues": {},
                   "mountedShapes": {}
                 }
               },

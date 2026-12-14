@@ -1146,6 +1146,94 @@ def test_generated_wizard_bounds_preserve_auto_and_omitted_defaults(tmp_path: Pa
                 factory(invalid).to_payload()
 
 
+def _wizard_spec_with_scalar_properties(
+    properties: dict[str, object],
+    *,
+    required: tuple[str, ...] = (),
+) -> dict[str, object]:
+    spec = _wizard_spec()
+    schemas = _raw_object(_raw_object(spec["components"], path="components")["schemas"], path="schemas")
+    config = _raw_object(schemas["WizardV1ConfigSchema"], path="WizardV1ConfigSchema")
+    scalars = _raw_object(_raw_object(config["properties"], path="properties")["scalars"], path="scalars")
+    _raw_object(scalars["properties"], path="scalars.properties").update(properties)
+    cast(list[str], scalars["required"]).extend(required)
+    return spec
+
+
+def test_generated_wizard_string_constraints_and_write_only_properties(tmp_path: Path) -> None:
+    spec = _wizard_spec_with_scalar_properties(
+        {
+            "code": {"type": "string", "minLength": 2},
+            "color": {"type": "string", "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i"},
+            "legacy": {
+                "type": "object",
+                "properties": {"width": {"type": "number"}},
+                "deprecated": True,
+                "writeOnly": True,
+            },
+        }
+    )
+    module = _generated_wizard_dto_module(tmp_path, wizard_spec_value=spec)
+
+    for scalars in (
+        {"code": "ab", "color": "#abc"},
+        {"color": "#ABCDEF"},
+        {"color": "#aB3"},
+        {"color": "#0aF19c"},
+        {"legacy": {"width": 2.0}},
+    ):
+        valid = _strict_config()
+        cast(dict[str, object], valid["scalars"]).update(scalars)
+        assert module.WizardChartCreateDTO(data=valid).to_payload()["data"] == valid
+    for field, value in (
+        ("code", "a"),
+        ("color", "red"),
+        ("color", "#abcd"),
+        ("color", "#abc/i"),
+        ("color", "#\uff11\uff12\uff13"),
+        ("color", "#\u0661\u0662\u0663abc"),
+        ("color", "#abc\n"),
+    ):
+        invalid = _strict_config()
+        cast(dict[str, object], invalid["scalars"])[field] = value
+        with pytest.raises(ValidationError):
+            module.WizardChartCreateDTO(data=invalid).to_payload()
+
+
+@pytest.mark.parametrize(
+    ("schema", "keyword"),
+    [
+        ({"type": "integer", "minLength": 1}, "minLength"),
+        ({"type": "integer", "pattern": "^[0-9]+$"}, "pattern"),
+        ({"type": "string", "pattern": "("}, "pattern"),
+        ({"type": "string", "pattern": "^(?=.*[a-z])[a-z0-9]+$"}, "pattern"),
+        ({"type": "string", "pattern": "^(a)\\1$"}, "pattern"),
+        ({"type": "string", "pattern": "^\\w+$"}, "pattern"),
+        ({"type": "string", "pattern": "^[^\\W]+$"}, "pattern"),
+        ({"type": "string", "pattern": "^a\\b$"}, "pattern"),
+        ({"type": "string", "pattern": 1}, "pattern"),
+        ({"anyOf": [{"type": "string"}, {"type": "null"}], "minLength": 1}, "minLength"),
+    ],
+)
+def test_wizard_string_constraints_reject_unrepresentable_shapes(schema: dict[str, object], keyword: str) -> None:
+    spec = _wizard_spec_with_scalar_properties({"code": schema})
+
+    pointer = f"/schemas/WizardV1ConfigSchema/properties/scalars/properties/code/{keyword}"
+    with pytest.raises(ValueError, match=re.escape(pointer)):
+        build_wizard_schema_meta(spec)
+
+
+def test_wizard_schema_rejects_required_write_only_property() -> None:
+    spec = _wizard_spec_with_scalar_properties(
+        {"legacy": {"type": "string", "writeOnly": True}},
+        required=("legacy",),
+    )
+
+    pointer = "/schemas/WizardV1ConfigSchema/properties/scalars/properties/legacy/writeOnly"
+    with pytest.raises(ValueError, match=re.escape(pointer)):
+        build_wizard_schema_meta(spec)
+
+
 @pytest.mark.parametrize("reference", ["#/components/schemas/NotAComponent", "literal payload value"])
 def test_wizard_default_reference_values_are_data_not_schema_edges(tmp_path: Path, reference: str) -> None:
     spec = _wizard_spec()
@@ -1202,9 +1290,8 @@ def test_wizard_numeric_constraints_reject_unrepresentable_shapes(schema: dict[s
         ("const", 1),
         ("format", "uuid"),
         ("minItems", 1),
-        ("minLength", 1),
         ("multipleOf", 2),
-        ("pattern", "^[0-9]+$"),
+        ("readOnly", True),
         ("x-datalens-rule", True),
     ],
 )
@@ -1238,6 +1325,9 @@ def test_wizard_schema_rejects_unsupported_semantic_features_with_exact_pointer(
         ("deprecated", "true"),
         ("minimum", True),
         ("maximum", "100"),
+        ("minLength", 1),
+        ("pattern", "^[0-9]+$"),
+        ("writeOnly", "true"),
     ],
 )
 def test_wizard_schema_rejects_malformed_supported_features_with_exact_pointer(

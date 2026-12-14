@@ -1590,6 +1590,41 @@ def test_tagged_rpc_constraints_apply_through_nested_unions_and_maps() -> None:
             request.model_validate(invalid)
 
 
+def test_tagged_rpc_exclusive_minimum_rejects_the_bound_itself() -> None:
+    scope = _widget_models(
+        request={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "exclusiveMinimum": 0, "maximum": 10},
+                "ratio": {"type": "number", "exclusiveMinimum": 0.5},
+            },
+            "required": ["limit"],
+        },
+        result={"type": "object", "properties": {}},
+    )
+    request = _model(scope, "WidgetArgsDTO")
+    assert request.model_validate({"limit": 1, "ratio": 0.75}).to_payload() == {"limit": 1, "ratio": 0.75}  # type: ignore[attr-defined]
+    for invalid in ({"limit": 0}, {"limit": 11}, {"limit": 1, "ratio": 0.5}):
+        with pytest.raises(ValidationError):
+            request.model_validate(invalid)
+
+
+def test_tagged_rpc_exclusive_minimum_rejects_incompatible_types() -> None:
+    with pytest.raises(ValueError, match=r"/schemas/WidgetArgs/properties/name/exclusiveMinimum"):
+        _contract(
+            _spec(
+                {"/rpc/createWidget": {"post": _operation()}},
+                schemas={
+                    "WidgetArgs": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string", "exclusiveMinimum": 0}},
+                    },
+                    "WidgetResult": {"type": "object", "properties": {}},
+                },
+            )
+        )
+
+
 @pytest.mark.parametrize("read", [False, True])
 @pytest.mark.parametrize("value", [9007199254740993, 1.25, 1.0])
 def test_tagged_rpc_number_round_trips_integer_precision_and_floats(read: bool, value: int | float) -> None:

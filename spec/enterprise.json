@@ -4669,7 +4669,7 @@
                     "type": "string"
                   },
                   "policyVersion": {
-                    "description": "Version of the security policy injected into the HTML content.",
+                    "description": "Version of the HTML security policy: 1-3 for a policy injected into the content, 4 and later for the original upload.",
                     "type": "number"
                   }
                 },
@@ -4944,6 +4944,15 @@
             },
             "description": "REST catalog labels.",
             "type": "object"
+          },
+          "maintenanceClusterId": {
+            "description": "ID of the Spark cluster used for table maintenance.",
+            "maxLength": 50,
+            "type": "string"
+          },
+          "maintenanceEnabled": {
+            "description": "Enable automatic table maintenance.",
+            "type": "boolean"
           },
           "name": {
             "description": "Name of the REST catalog.",
@@ -7769,6 +7778,15 @@
                       }
                     },
                     "type": "object"
+                  },
+                  "horizontalAlignment": {
+                    "description": "Horizontal alignment of the heading and its icons.",
+                    "enum": [
+                      "left",
+                      "center",
+                      "right"
+                    ],
+                    "type": "string"
                   },
                   "internalMarginsEnabled": {
                     "description": "Whether the title includes internal margins. This experimental field may change in future API versions.",
@@ -12606,7 +12624,16 @@
       },
       "GetChartDataArgs": {
         "additionalProperties": false,
+        "not": {
+          "required": [
+            "branch",
+            "revId"
+          ]
+        },
         "properties": {
+          "branch": {
+            "$ref": "#/components/schemas/EntryBranch"
+          },
           "chartId": {
             "description": "Saved chart ID.",
             "minLength": 1,
@@ -12628,6 +12655,11 @@
             },
             "description": "Chart parameters, including table pagination. Saved chart settings apply.",
             "type": "object"
+          },
+          "revId": {
+            "description": "ID of the chart revision to run, as returned by getRevisions.",
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
@@ -12636,6 +12668,7 @@
         "type": "object"
       },
       "GetChartDataResult": {
+        "description": "Tabular results are limited to 100000 rows, 100000 cells, 1000 tables, and 100000 schema columns in total, with up to 800 columns per table. The `rawData` limit is 262144 bytes of UTF-8 JSON. Exceeding a limit returns HTTP 422.",
         "discriminator": {
           "mapping": {
             "editor": "#/components/schemas/GetEditorChartDataResult",
@@ -12739,6 +12772,10 @@
                 },
                 "createSharedEntry": {
                   "description": "Indicates if shared entries can be created in the collection.",
+                  "type": "boolean"
+                },
+                "createSkill": {
+                  "description": "Indicates if skills can be created in the collection.",
                   "type": "boolean"
                 },
                 "createWorkbook": {
@@ -12873,6 +12910,10 @@
               },
               "createSharedEntry": {
                 "description": "Indicates if shared entries can be created in the collection.",
+                "type": "boolean"
+              },
+              "createSkill": {
+                "description": "Indicates if skills can be created in the collection.",
                 "type": "boolean"
               },
               "createWorkbook": {
@@ -13070,40 +13111,66 @@
             "type": "string"
           },
           "results": {
-            "description": "Tables in query and block order. Results with different schemas are returned separately.",
+            "description": "One result from Editor.setRawData() or the visualization. Table omits footers. Gravity Charts uses series-specific columns (one row per Sankey link). Other charts return rawData.",
             "items": {
-              "additionalProperties": false,
-              "properties": {
-                "rows": {
-                  "description": "Values ordered according to schema.",
-                  "items": {
-                    "items": {},
-                    "type": "array"
-                  },
-                  "type": "array"
-                },
-                "schema": {
-                  "description": "Columns in row value order.",
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "name": {
-                        "type": "string"
-                      }
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "rows": {
+                      "description": "Values ordered according to schema. Converted HTML cells use `{type: \"html\", content}` with a string or element tree.",
+                      "items": {
+                        "items": {},
+                        "type": "array"
+                      },
+                      "type": "array"
                     },
-                    "required": [
-                      "name"
-                    ],
-                    "type": "object"
+                    "schema": {
+                      "description": "Columns in row value order.",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
                   },
-                  "type": "array"
+                  "required": [
+                    "schema",
+                    "rows"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "rawData": {
+                      "additionalProperties": false,
+                      "description": "The shape of data depends on the chart. Limited to 262144 bytes of UTF-8 JSON. Use Editor.setRawData() for a stable tabular result.",
+                      "properties": {
+                        "data": {
+                          "description": "The data returned by /api/run after visualization postprocessing, or null if absent."
+                        }
+                      },
+                      "required": [
+                        "data"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "rawData"
+                  ],
+                  "type": "object"
                 }
-              },
-              "required": [
-                "schema",
-                "rows"
-              ],
-              "type": "object"
+              ]
             },
             "type": "array"
           }
@@ -13986,7 +14053,7 @@
                 "type": "string"
               },
               "policyVersion": {
-                "description": "Version of the security policy injected into the HTML content.",
+                "description": "Version of the HTML security policy: 1-3 for a policy injected into the content, 4 and later for the original upload.",
                 "type": "number"
               }
             },
@@ -14134,7 +14201,7 @@
             "description": "Maximum number of licenses to return.",
             "maximum": 200,
             "minimum": 1,
-            "type": "number"
+            "type": "integer"
           },
           "order": {
             "description": "License sort order.",
@@ -14265,6 +14332,10 @@
                         },
                         "createSharedEntry": {
                           "description": "Indicates if shared entries can be created in the collection.",
+                          "type": "boolean"
+                        },
+                        "createSkill": {
+                          "description": "Indicates if skills can be created in the collection.",
                           "type": "boolean"
                         },
                         "createWorkbook": {
@@ -15206,7 +15277,7 @@
           "items": {
             "description": "List of collection content items.",
             "items": {
-              "oneOf": [
+              "anyOf": [
                 {
                   "properties": {
                     "collectionId": {
@@ -15264,6 +15335,10 @@
                         },
                         "createSharedEntry": {
                           "description": "Indicates if shared entries can be created in the collection.",
+                          "type": "boolean"
+                        },
+                        "createSkill": {
+                          "description": "Indicates if skills can be created in the collection.",
                           "type": "boolean"
                         },
                         "createWorkbook": {
@@ -15501,7 +15576,358 @@
                   "type": "object"
                 },
                 {
-                  "$ref": "#/components/schemas/StructureItemEntry"
+                  "properties": {
+                    "collectionId": {
+                      "description": "ID of the collection the entry belongs to.",
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "description": "Creation timestamp.",
+                      "type": "string"
+                    },
+                    "createdBy": {
+                      "description": "ID of the user who created the entry.",
+                      "type": "string"
+                    },
+                    "displayKey": {
+                      "description": "Display key of the entry.",
+                      "type": "string"
+                    },
+                    "entity": {
+                      "description": "Indicates that the item is an entry.",
+                      "enum": [
+                        "entry"
+                      ],
+                      "type": "string"
+                    },
+                    "entryId": {
+                      "description": "Unique identifier of the entry.",
+                      "type": "string"
+                    },
+                    "key": {
+                      "description": "Key identifier of the entry.",
+                      "type": "string"
+                    },
+                    "meta": {
+                      "description": "Entry metadata.",
+                      "properties": {
+                        "mode": {
+                          "type": "string"
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "permissions": {
+                      "$ref": "#/components/schemas/SharedEntryPermissions"
+                    },
+                    "scope": {
+                      "enum": [
+                        "dataset",
+                        "connection"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "Title of the entry.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "description": "Last update timestamp.",
+                      "type": "string"
+                    },
+                    "updatedBy": {
+                      "description": "ID of the user who last updated the entry.",
+                      "type": "string"
+                    },
+                    "workbookId": {
+                      "description": "ID of the workbook the entry belongs to.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "collectionId",
+                    "updatedAt",
+                    "updatedBy",
+                    "workbookId",
+                    "key",
+                    "entryId",
+                    "entity",
+                    "displayKey",
+                    "createdBy",
+                    "createdAt",
+                    "title",
+                    "scope",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "collectionId": {
+                      "description": "ID of the collection the entry belongs to.",
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "description": "Creation timestamp.",
+                      "type": "string"
+                    },
+                    "createdBy": {
+                      "description": "ID of the user who created the entry.",
+                      "type": "string"
+                    },
+                    "displayKey": {
+                      "description": "Display key of the entry.",
+                      "type": "string"
+                    },
+                    "entity": {
+                      "description": "Indicates that the item is an entry.",
+                      "enum": [
+                        "entry"
+                      ],
+                      "type": "string"
+                    },
+                    "entryId": {
+                      "description": "Unique identifier of the entry.",
+                      "type": "string"
+                    },
+                    "key": {
+                      "description": "Key identifier of the entry.",
+                      "type": "string"
+                    },
+                    "meta": {
+                      "description": "Entry metadata.",
+                      "properties": {
+                        "mode": {
+                          "type": "string"
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "permissions": {
+                      "properties": {
+                        "delete": {
+                          "description": "Permission to delete the compute resource.",
+                          "type": "boolean"
+                        },
+                        "get": {
+                          "description": "Permission to read compute entry metadata.",
+                          "type": "boolean"
+                        },
+                        "listAccessBindings": {
+                          "description": "Permission to list access bindings.",
+                          "type": "boolean"
+                        },
+                        "update": {
+                          "description": "Permission to update the compute resource.",
+                          "type": "boolean"
+                        },
+                        "updateAccessBindings": {
+                          "description": "Permission to update access bindings.",
+                          "type": "boolean"
+                        },
+                        "use": {
+                          "description": "Permission to use the compute resource.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "get",
+                        "use",
+                        "update",
+                        "delete",
+                        "listAccessBindings",
+                        "updateAccessBindings"
+                      ],
+                      "type": "object"
+                    },
+                    "scope": {
+                      "enum": [
+                        "compute"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "Title of the entry.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "description": "Last update timestamp.",
+                      "type": "string"
+                    },
+                    "updatedBy": {
+                      "description": "ID of the user who last updated the entry.",
+                      "type": "string"
+                    },
+                    "workbookId": {
+                      "description": "ID of the workbook the entry belongs to.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "collectionId",
+                    "updatedAt",
+                    "updatedBy",
+                    "workbookId",
+                    "key",
+                    "entryId",
+                    "entity",
+                    "displayKey",
+                    "createdBy",
+                    "createdAt",
+                    "title",
+                    "scope",
+                    "type"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "collectionId": {
+                      "description": "ID of the collection the entry belongs to.",
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "description": "Creation timestamp.",
+                      "type": "string"
+                    },
+                    "createdBy": {
+                      "description": "ID of the user who created the entry.",
+                      "type": "string"
+                    },
+                    "displayKey": {
+                      "description": "Display key of the entry.",
+                      "type": "string"
+                    },
+                    "entity": {
+                      "description": "Indicates that the item is an entry.",
+                      "enum": [
+                        "entry"
+                      ],
+                      "type": "string"
+                    },
+                    "entryId": {
+                      "description": "Unique identifier of the entry.",
+                      "type": "string"
+                    },
+                    "key": {
+                      "description": "Key identifier of the entry.",
+                      "type": "string"
+                    },
+                    "meta": {
+                      "description": "Entry metadata.",
+                      "properties": {
+                        "mode": {
+                          "type": "string"
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "permissions": {
+                      "properties": {
+                        "delete": {
+                          "description": "Permission to delete.",
+                          "type": "boolean"
+                        },
+                        "listAccessBindings": {
+                          "description": "Permission to list access bindings.",
+                          "type": "boolean"
+                        },
+                        "move": {
+                          "description": "Permission to move.",
+                          "type": "boolean"
+                        },
+                        "update": {
+                          "description": "Permission to update.",
+                          "type": "boolean"
+                        },
+                        "updateAccessBindings": {
+                          "description": "Permission to update access bindings.",
+                          "type": "boolean"
+                        },
+                        "view": {
+                          "description": "Permission to view.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "view",
+                        "update",
+                        "delete",
+                        "move",
+                        "listAccessBindings",
+                        "updateAccessBindings"
+                      ],
+                      "type": "object"
+                    },
+                    "scope": {
+                      "enum": [
+                        "artifact"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "Title of the entry.",
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "skill"
+                      ],
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "description": "Last update timestamp.",
+                      "type": "string"
+                    },
+                    "updatedBy": {
+                      "description": "ID of the user who last updated the entry.",
+                      "type": "string"
+                    },
+                    "workbookId": {
+                      "description": "ID of the workbook the entry belongs to.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "collectionId",
+                    "updatedAt",
+                    "updatedBy",
+                    "workbookId",
+                    "key",
+                    "entryId",
+                    "entity",
+                    "displayKey",
+                    "createdBy",
+                    "createdAt",
+                    "title",
+                    "scope",
+                    "type"
+                  ],
+                  "type": "object"
                 }
               ]
             },
@@ -15550,7 +15976,7 @@
               "additionalProperties": false,
               "properties": {
                 "rows": {
-                  "description": "Values ordered according to schema.",
+                  "description": "Values ordered according to schema. Large integers may lose precision.",
                   "items": {
                     "items": {},
                     "type": "array"
@@ -17085,22 +17511,28 @@
             "description": "Whether the license is active.",
             "type": "boolean"
           },
+          "isQuarantined": {
+            "description": "Whether the license is in quarantine.",
+            "type": "boolean"
+          },
           "licenseId": {
             "description": "Unique identifier of the license.",
             "type": "string"
           },
           "licenseType": {
-            "description": "Type of the license.",
-            "enum": [
-              "creator",
-              "viewer"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/LicenseType"
           },
           "meta": {
             "additionalProperties": {},
             "description": "Additional license metadata.",
             "type": "object"
+          },
+          "quarantineEndsAt": {
+            "description": "Date and time when the license quarantine ends.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "tenantId": {
             "description": "ID of the tenant that owns the license.",
@@ -17219,6 +17651,14 @@
         ],
         "type": "object"
       },
+      "LicenseType": {
+        "description": "Type of the license.",
+        "enum": [
+          "creator",
+          "viewer"
+        ],
+        "type": "string"
+      },
       "LicenseWithLastLogin": {
         "properties": {
           "createdAt": {
@@ -17240,6 +17680,10 @@
             "description": "Whether the license is active.",
             "type": "boolean"
           },
+          "isQuarantined": {
+            "description": "Whether the license is in quarantine.",
+            "type": "boolean"
+          },
           "lastLoginAt": {
             "description": "Date and time when the licensed user last logged in.",
             "type": [
@@ -17252,17 +17696,19 @@
             "type": "string"
           },
           "licenseType": {
-            "description": "Type of the license.",
-            "enum": [
-              "creator",
-              "viewer"
-            ],
-            "type": "string"
+            "$ref": "#/components/schemas/LicenseType"
           },
           "meta": {
             "additionalProperties": {},
             "description": "Additional license metadata.",
             "type": "object"
+          },
+          "quarantineEndsAt": {
+            "description": "Date and time when the license quarantine ends.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "tenantId": {
             "description": "ID of the tenant that owns the license.",
@@ -17305,10 +17751,13 @@
             "type": "string"
           },
           "filter": {
-            "description": "Filter expressions such as name=\"…\"; only matching REST catalogs are returned.",
+            "description": "Filter conditions of the form name=\"…\" or created_by_id=\"…\".",
             "items": {
+              "maxLength": 200,
+              "pattern": "^(?:name|created_by_id)=\"[^\"]*\"$",
               "type": "string"
             },
+            "maxItems": 100,
             "type": "array"
           },
           "includePermissions": {
@@ -17457,6 +17906,40 @@
                   "description": "REST catalog labels.",
                   "type": "object"
                 },
+                "maintenanceSettings": {
+                  "description": "Effective table maintenance settings. May be null or absent when the feature is disabled or settings are unavailable.",
+                  "properties": {
+                    "clusterInheritance": {
+                      "description": "REST catalogs define their own cluster.",
+                      "type": "null"
+                    },
+                    "maintenanceClusterId": {
+                      "description": "ID of the Spark cluster, or an empty string if none is configured.",
+                      "type": "string"
+                    },
+                    "maintenanceEnabled": {
+                      "description": "Whether automatic table maintenance is enabled.",
+                      "type": "boolean"
+                    },
+                    "maintenanceSaId": {
+                      "description": "ID of the confirmed maintenance service account.",
+                      "type": "string"
+                    },
+                    "modeInheritance": {
+                      "description": "REST catalogs define their own mode.",
+                      "type": "null"
+                    }
+                  },
+                  "required": [
+                    "maintenanceEnabled",
+                    "maintenanceClusterId",
+                    "maintenanceSaId"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "name": {
                   "description": "Name of the REST catalog.",
                   "type": "string"
@@ -17492,6 +17975,10 @@
                     "seconds"
                   ],
                   "type": "object"
+                },
+                "url": {
+                  "description": "HTTPS base URL of the native Iceberg REST catalog API.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -22100,6 +22587,168 @@
         "properties": {},
         "type": "object"
       },
+      "RunRawSqlQueryArgs": {
+        "properties": {
+          "connectionId": {
+            "description": "ID of the connection. Supported connection types: PostgreSQL, ClickHouse, MySQL, Greenplum, Trino.",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "type": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "date-interval"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "enum": [
+                            "datetime-interval"
+                          ],
+                          "type": "string"
+                        }
+                      ],
+                      "description": "Type of the parameter."
+                    },
+                    "value": {
+                      "description": "Value of the parameter.",
+                      "properties": {
+                        "from": {
+                          "description": "Start of the interval.",
+                          "type": "string"
+                        },
+                        "to": {
+                          "description": "End of the interval.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "date"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "enum": [
+                            "datetime"
+                          ],
+                          "type": "string"
+                        }
+                      ],
+                      "description": "Type of the parameter."
+                    },
+                    "value": {
+                      "description": "Value of the parameter.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "type": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "string"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "enum": [
+                            "number"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "enum": [
+                            "boolean"
+                          ],
+                          "type": "string"
+                        }
+                      ],
+                      "description": "Type of the parameter."
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              }
+                            ],
+                            "description": "Value of the parameter."
+                          },
+                          "type": "array"
+                        }
+                      ],
+                      "description": "Value of the parameter, or an array of values."
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "value"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "description": "Parameters of the query, keyed by name and referenced in its text as `{{name}}`. Interval parameters are referenced as `{{name_from}}` and `{{name_to}}`.",
+            "type": "object"
+          },
+          "query": {
+            "description": "Text of the SQL query. May contain several statements; each of them is executed and gets its own result.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connectionId",
+          "query"
+        ],
+        "type": "object"
+      },
       "RunSqlQueryArgs": {
         "properties": {
           "params": {
@@ -22936,6 +23585,63 @@
           "workbookId",
           "collectionId",
           "isDelegated"
+        ],
+        "type": "object"
+      },
+      "SharedEntryPermissions": {
+        "properties": {
+          "copy": {
+            "description": "Permission to copy.",
+            "type": "boolean"
+          },
+          "createEntryBinding": {
+            "description": "Permission to create entry binding.",
+            "type": "boolean"
+          },
+          "createLimitedEntryBinding": {
+            "description": "Permission to create limited entry binding.",
+            "type": "boolean"
+          },
+          "delete": {
+            "description": "Permission to delete.",
+            "type": "boolean"
+          },
+          "limitedView": {
+            "description": "Permission for limited viewing.",
+            "type": "boolean"
+          },
+          "listAccessBindings": {
+            "description": "Permission to list access bindings.",
+            "type": "boolean"
+          },
+          "move": {
+            "description": "Permission to move.",
+            "type": "boolean"
+          },
+          "update": {
+            "description": "Permission to update.",
+            "type": "boolean"
+          },
+          "updateAccessBindings": {
+            "description": "Permission to update access bindings.",
+            "type": "boolean"
+          },
+          "view": {
+            "description": "Permission to view.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "listAccessBindings",
+          "updateAccessBindings",
+          "limitedView",
+          "view",
+          "update",
+          "copy",
+          "move",
+          "delete",
+          "createEntryBinding",
+          "createLimitedEntryBinding"
         ],
         "type": "object"
       },
@@ -24647,153 +25353,6 @@
         ],
         "type": "object"
       },
-      "StructureItemEntry": {
-        "properties": {
-          "collectionId": {
-            "description": "ID of the collection the entry belongs to.",
-            "type": "string"
-          },
-          "createdAt": {
-            "description": "Creation timestamp.",
-            "type": "string"
-          },
-          "createdBy": {
-            "description": "ID of the user who created the entry.",
-            "type": "string"
-          },
-          "displayKey": {
-            "description": "Display key of the entry.",
-            "type": "string"
-          },
-          "entity": {
-            "description": "Indicates that the item is an entry.",
-            "enum": [
-              "entry"
-            ],
-            "type": "string"
-          },
-          "entryId": {
-            "description": "Unique identifier of the entry.",
-            "type": "string"
-          },
-          "key": {
-            "description": "Key identifier of the entry.",
-            "type": "string"
-          },
-          "meta": {
-            "description": "Entry metadata.",
-            "properties": {
-              "mode": {
-                "type": "string"
-              }
-            },
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "permissions": {
-            "description": "Permissions for the entry.",
-            "properties": {
-              "copy": {
-                "description": "Permission to copy.",
-                "type": "boolean"
-              },
-              "createEntryBinding": {
-                "description": "Permission to create entry binding.",
-                "type": "boolean"
-              },
-              "createLimitedEntryBinding": {
-                "description": "Permission to create limited entry binding.",
-                "type": "boolean"
-              },
-              "delete": {
-                "description": "Permission to delete.",
-                "type": "boolean"
-              },
-              "limitedView": {
-                "description": "Permission for limited viewing.",
-                "type": "boolean"
-              },
-              "listAccessBindings": {
-                "description": "Permission to list access bindings.",
-                "type": "boolean"
-              },
-              "move": {
-                "description": "Permission to move.",
-                "type": "boolean"
-              },
-              "update": {
-                "description": "Permission to update.",
-                "type": "boolean"
-              },
-              "updateAccessBindings": {
-                "description": "Permission to update access bindings.",
-                "type": "boolean"
-              },
-              "view": {
-                "description": "Permission to view.",
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "listAccessBindings",
-              "updateAccessBindings",
-              "limitedView",
-              "view",
-              "update",
-              "copy",
-              "move",
-              "delete",
-              "createEntryBinding",
-              "createLimitedEntryBinding"
-            ],
-            "type": "object"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/EntryScope"
-          },
-          "title": {
-            "description": "Title of the entry.",
-            "type": "string"
-          },
-          "type": {
-            "description": "Type of the entry.",
-            "type": "string"
-          },
-          "updatedAt": {
-            "description": "Last update timestamp.",
-            "type": "string"
-          },
-          "updatedBy": {
-            "description": "ID of the user who last updated the entry.",
-            "type": "string"
-          },
-          "workbookId": {
-            "description": "ID of the workbook the entry belongs to.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "collectionId",
-          "updatedAt",
-          "updatedBy",
-          "workbookId",
-          "scope",
-          "type",
-          "key",
-          "entryId",
-          "entity",
-          "displayKey",
-          "createdBy",
-          "createdAt",
-          "title"
-        ],
-        "type": "object"
-      },
       "SubselectParameters": {
         "properties": {
           "subsql": {
@@ -26256,7 +26815,7 @@
                     "type": "string"
                   },
                   "policyVersion": {
-                    "description": "Version of the security policy injected into the HTML content.",
+                    "description": "Version of the HTML security policy: 1-3 for a policy injected into the content, 4 and later for the original upload.",
                     "type": "number"
                   }
                 },
@@ -31334,8 +31893,18 @@
                     "description": "Line shape settings.",
                     "properties": {
                       "commonLineSettings": {
-                        "description": "Line shape settings shared by all series.",
+                        "deprecated": true,
+                        "description": "Values supplied here are used only when the corresponding top-level fields are omitted. Use lineWidth, interpolation, linecap and linejoin directly in settings.",
                         "properties": {
+                          "interpolation": {
+                            "description": "Interpolation mode.",
+                            "enum": [
+                              "linear",
+                              "monotone",
+                              "step"
+                            ],
+                            "type": "string"
+                          },
                           "lineWidth": {
                             "anyOf": [
                               {
@@ -31371,10 +31940,20 @@
                             "type": "string"
                           }
                         },
-                        "type": "object"
+                        "type": "object",
+                        "writeOnly": true
                       },
                       "fieldGuid": {
                         "description": "Identifier of the field used to assign shapes.",
+                        "type": "string"
+                      },
+                      "interpolation": {
+                        "description": "Interpolation mode.",
+                        "enum": [
+                          "linear",
+                          "monotone",
+                          "step"
+                        ],
                         "type": "string"
                       },
                       "lineSettings": {
@@ -31383,6 +31962,47 @@
                         },
                         "description": "Line shape settings by series.",
                         "type": "object"
+                      },
+                      "lineWidth": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "enum": [
+                              "auto"
+                            ],
+                            "type": "string"
+                          }
+                        ],
+                        "description": "Line width in pixels or automatic width."
+                      },
+                      "linecap": {
+                        "description": "Shape used at line endpoints.",
+                        "enum": [
+                          "butt",
+                          "round",
+                          "square",
+                          "none"
+                        ],
+                        "type": "string"
+                      },
+                      "linejoin": {
+                        "description": "Shape used at line segment joins.",
+                        "enum": [
+                          "bevel",
+                          "round",
+                          "miter",
+                          "unset"
+                        ],
+                        "type": "string"
+                      },
+                      "manualValues": {
+                        "description": "Additional field values available for assigning shapes.",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
                       },
                       "mountedShapes": {
                         "additionalProperties": {
@@ -32137,6 +32757,14 @@
                           "off"
                         ],
                         "type": "string"
+                      },
+                      "totals": {
+                        "description": "Whether to show a total for each stack. Currently sums numeric data labels.",
+                        "enum": [
+                          "on",
+                          "off"
+                        ],
+                        "type": "string"
                       }
                     },
                     "type": "object"
@@ -32724,6 +33352,41 @@
                   "id",
                   "name"
                 ],
+                "type": "object"
+              },
+              "shapes": {
+                "description": "Area shape configuration.",
+                "properties": {
+                  "settings": {
+                    "description": "Shape settings shared by all area series.",
+                    "properties": {
+                      "interpolation": {
+                        "description": "Interpolation mode.",
+                        "enum": [
+                          "linear",
+                          "monotone",
+                          "step"
+                        ],
+                        "type": "string"
+                      },
+                      "lineWidth": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "enum": [
+                              "auto"
+                            ],
+                            "type": "string"
+                          }
+                        ],
+                        "description": "Line width in pixels or automatic width."
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
                 "type": "object"
               },
               "sort": {
@@ -33794,8 +34457,18 @@
                         "description": "Line shape settings.",
                         "properties": {
                           "commonLineSettings": {
-                            "description": "Line shape settings shared by all series.",
+                            "deprecated": true,
+                            "description": "Values supplied here are used only when the corresponding top-level fields are omitted. Use lineWidth, interpolation, linecap and linejoin directly in settings.",
                             "properties": {
+                              "interpolation": {
+                                "description": "Interpolation mode.",
+                                "enum": [
+                                  "linear",
+                                  "monotone",
+                                  "step"
+                                ],
+                                "type": "string"
+                              },
                               "lineWidth": {
                                 "anyOf": [
                                   {
@@ -33831,10 +34504,20 @@
                                 "type": "string"
                               }
                             },
-                            "type": "object"
+                            "type": "object",
+                            "writeOnly": true
                           },
                           "fieldGuid": {
                             "description": "Identifier of the field used to assign shapes.",
+                            "type": "string"
+                          },
+                          "interpolation": {
+                            "description": "Interpolation mode.",
+                            "enum": [
+                              "linear",
+                              "monotone",
+                              "step"
+                            ],
                             "type": "string"
                           },
                           "lineSettings": {
@@ -33843,6 +34526,47 @@
                             },
                             "description": "Line shape settings by series.",
                             "type": "object"
+                          },
+                          "lineWidth": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "enum": [
+                                  "auto"
+                                ],
+                                "type": "string"
+                              }
+                            ],
+                            "description": "Line width in pixels or automatic width."
+                          },
+                          "linecap": {
+                            "description": "Shape used at line endpoints.",
+                            "enum": [
+                              "butt",
+                              "round",
+                              "square",
+                              "none"
+                            ],
+                            "type": "string"
+                          },
+                          "linejoin": {
+                            "description": "Shape used at line segment joins.",
+                            "enum": [
+                              "bevel",
+                              "round",
+                              "miter",
+                              "unset"
+                            ],
+                            "type": "string"
+                          },
+                          "manualValues": {
+                            "description": "Additional field values available for assigning shapes.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
                           },
                           "mountedShapes": {
                             "additionalProperties": {
@@ -34825,6 +35549,14 @@
                           },
                           "overlap": {
                             "description": "Whether data labels may overlap.",
+                            "enum": [
+                              "on",
+                              "off"
+                            ],
+                            "type": "string"
+                          },
+                          "totals": {
+                            "description": "Whether to show a total for each stack. Currently sums numeric data labels.",
                             "enum": [
                               "on",
                               "off"
@@ -36283,6 +37015,41 @@
                     },
                     "type": "object"
                   },
+                  "shapes": {
+                    "description": "Area shape configuration.",
+                    "properties": {
+                      "settings": {
+                        "description": "Shape settings shared by all area series.",
+                        "properties": {
+                          "interpolation": {
+                            "description": "Interpolation mode.",
+                            "enum": [
+                              "linear",
+                              "monotone",
+                              "step"
+                            ],
+                            "type": "string"
+                          },
+                          "lineWidth": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "enum": [
+                                  "auto"
+                                ],
+                                "type": "string"
+                              }
+                            ],
+                            "description": "Line width in pixels or automatic width."
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
                   "sort": {
                     "description": "Sorting configuration.",
                     "properties": {
@@ -36961,6 +37728,41 @@
                           "$ref": "#/components/schemas/WizardFieldSchema"
                         },
                         "type": "array"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "shapes": {
+                    "description": "Area shape configuration.",
+                    "properties": {
+                      "settings": {
+                        "description": "Shape settings shared by all area series.",
+                        "properties": {
+                          "interpolation": {
+                            "description": "Interpolation mode.",
+                            "enum": [
+                              "linear",
+                              "monotone",
+                              "step"
+                            ],
+                            "type": "string"
+                          },
+                          "lineWidth": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "enum": [
+                                  "auto"
+                                ],
+                                "type": "string"
+                              }
+                            ],
+                            "description": "Line width in pixels or automatic width."
+                          }
+                        },
+                        "type": "object"
                       }
                     },
                     "type": "object"
@@ -37652,6 +38454,14 @@
                           },
                           "overlap": {
                             "description": "Whether data labels may overlap.",
+                            "enum": [
+                              "on",
+                              "off"
+                            ],
+                            "type": "string"
+                          },
+                          "totals": {
+                            "description": "Whether to show a total for each stack. Currently sums numeric data labels.",
                             "enum": [
                               "on",
                               "off"
@@ -39168,6 +39978,13 @@
                             "description": "Identifier of the field used to assign shapes.",
                             "type": "string"
                           },
+                          "manualValues": {
+                            "description": "Additional field values available for assigning shapes.",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
                           "mountedShapes": {
                             "additionalProperties": {
                               "type": "string"
@@ -40249,6 +41066,156 @@
                     ],
                     "type": "object"
                   },
+                  "metricComparison": {
+                    "description": "Comparison with another measure or with the same measure over a previous period.",
+                    "properties": {
+                      "items": {
+                        "description": "Secondary value for the metric. Measures only: a dimension placed here needs an aggregation.",
+                        "items": {
+                          "$ref": "#/components/schemas/WizardFieldSchema"
+                        },
+                        "type": "array"
+                      },
+                      "settings": {
+                        "description": "Period, calculation mode, and appearance of the comparison.",
+                        "properties": {
+                          "arrow": {
+                            "type": "boolean"
+                          },
+                          "background": {
+                            "type": "boolean"
+                          },
+                          "comparisonType": {
+                            "enum": [
+                              "previous",
+                              "to-date",
+                              "rolling"
+                            ],
+                            "type": "string"
+                          },
+                          "dateField": {
+                            "properties": {
+                              "datasetId": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "guid": {
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "guid",
+                              "datasetId"
+                            ],
+                            "type": "object"
+                          },
+                          "days": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "labelMode": {
+                            "enum": [
+                              "auto",
+                              "text",
+                              "field"
+                            ],
+                            "type": "string"
+                          },
+                          "labelText": {
+                            "type": "string"
+                          },
+                          "negativeColor": {
+                            "properties": {
+                              "color": {
+                                "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                "type": "string"
+                              },
+                              "colorIndex": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "palette": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "enum": [
+                                  "positive",
+                                  "negative",
+                                  "primary",
+                                  "custom"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "type": "object"
+                          },
+                          "period": {
+                            "enum": [
+                              "day",
+                              "week",
+                              "month",
+                              "quarter",
+                              "year",
+                              "days"
+                            ],
+                            "type": "string"
+                          },
+                          "position": {
+                            "enum": [
+                              "auto",
+                              "bottom",
+                              "right"
+                            ],
+                            "type": "string"
+                          },
+                          "positiveColor": {
+                            "properties": {
+                              "color": {
+                                "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                "type": "string"
+                              },
+                              "colorIndex": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "palette": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "enum": [
+                                  "positive",
+                                  "negative",
+                                  "primary",
+                                  "custom"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "type": "object"
+                          },
+                          "valueMode": {
+                            "enum": [
+                              "relative",
+                              "absolute"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ],
+                    "type": "object"
+                  },
                   "type": {
                     "description": "Metric visualization type.",
                     "enum": [
@@ -40452,7 +41419,7 @@
                     "description": "Chart configuration.",
                     "properties": {
                       "grouping": {
-                        "description": "Table row grouping mode.",
+                        "description": "Leave grouping enabled when calculating measures such as sums or distinct counts. Both \"off\" and \"disabled\" turn grouping off for row-level detail.",
                         "enum": [
                           "on",
                           "disabled",
@@ -53413,6 +54380,126 @@
         "x-mcp-scope": "read"
       }
     },
+    "/rpc/cancelAsyncSqlQuery": {
+      "post": {
+        "description": "Requests cancellation of the specified execution and returns its status.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "connectionId": {
+                    "description": "ID of the Trino connection.",
+                    "type": "string"
+                  },
+                  "executedQueryId": {
+                    "description": "Execution ID returned by runAsyncRawSqlQuery or runAsyncSqlQuery.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "connectionId",
+                  "executedQueryId"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "databaseMessage": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "executedQueryId": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "description": "Time when the stored result expires.",
+                      "type": "string"
+                    },
+                    "failedStatementIndex": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "readyStatementCount": {
+                      "type": "integer"
+                    },
+                    "statementCount": {
+                      "type": "integer"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "running",
+                        "success",
+                        "error",
+                        "partial_success",
+                        "cancelled"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "executedQueryId",
+                    "status",
+                    "statementCount",
+                    "readyStatementCount",
+                    "failedStatementIndex",
+                    "error",
+                    "expiresAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Cancel asynchronous SQL query",
+        "tags": [
+          "SqlQueries"
+        ],
+        "x-mcp-scope": "privileged"
+      }
+    },
     "/rpc/cancelSparkJob": {
       "post": {
         "description": "Cancels a Spark job and returns an asynchronous operation.",
@@ -55431,6 +56518,301 @@
         "x-mcp-scope": "write"
       }
     },
+    "/rpc/getAsyncSqlQueryResult": {
+      "post": {
+        "description": "Returns a page of results for the specified statement.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "connectionId": {
+                    "description": "ID of the Trino connection.",
+                    "type": "string"
+                  },
+                  "executedQueryId": {
+                    "description": "Execution ID returned by runAsyncRawSqlQuery or runAsyncSqlQuery.",
+                    "type": "string"
+                  },
+                  "limit": {
+                    "description": "Maximum number of rows to return.",
+                    "exclusiveMinimum": 0,
+                    "maximum": 10000,
+                    "type": "integer"
+                  },
+                  "offset": {
+                    "description": "Number of stored rows to skip.",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "statementIndex": {
+                    "description": "Zero-based index of the statement.",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "connectionId",
+                  "executedQueryId",
+                  "statementIndex",
+                  "offset",
+                  "limit"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "affectedRows": {
+                          "description": "Number of rows affected by the statement.",
+                          "type": "number"
+                        },
+                        "columns": {
+                          "description": "Columns of the statement result. Empty for statements that return no rows.",
+                          "items": {
+                            "properties": {
+                              "name": {
+                                "description": "Name of the column.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "hasMoreRows": {
+                          "description": "Whether the statement returned more rows than included in `rows`.",
+                          "type": "boolean"
+                        },
+                        "rows": {
+                          "description": "Rows of the statement result, with values in the order of the columns.",
+                          "items": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "status": {
+                          "description": "Status of the statement.",
+                          "enum": [
+                            "success"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "columns",
+                        "rows",
+                        "hasMoreRows"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "description": "Error code.",
+                          "type": "string"
+                        },
+                        "databaseMessage": {
+                          "description": "Message returned by the database.",
+                          "type": "string"
+                        },
+                        "message": {
+                          "description": "Error message.",
+                          "type": "string"
+                        },
+                        "status": {
+                          "description": "Status of the statement.",
+                          "enum": [
+                            "error"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Get asynchronous SQL query result",
+        "tags": [
+          "SqlQueries"
+        ],
+        "x-mcp-scope": "read"
+      }
+    },
+    "/rpc/getAsyncSqlQueryStatus": {
+      "post": {
+        "description": "Returns the status of the specified execution and the number of statements with results ready to read.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "connectionId": {
+                    "description": "ID of the Trino connection.",
+                    "type": "string"
+                  },
+                  "executedQueryId": {
+                    "description": "Execution ID returned by runAsyncRawSqlQuery or runAsyncSqlQuery.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "connectionId",
+                  "executedQueryId"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "databaseMessage": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "executedQueryId": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "description": "Time when the stored result expires.",
+                      "type": "string"
+                    },
+                    "failedStatementIndex": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "readyStatementCount": {
+                      "type": "integer"
+                    },
+                    "statementCount": {
+                      "type": "integer"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "running",
+                        "success",
+                        "error",
+                        "partial_success",
+                        "cancelled"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "executedQueryId",
+                    "status",
+                    "statementCount",
+                    "readyStatementCount",
+                    "failedStatementIndex",
+                    "error",
+                    "expiresAt"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Get asynchronous SQL query status",
+        "tags": [
+          "SqlQueries"
+        ],
+        "x-mcp-scope": "read"
+      }
+    },
     "/rpc/getAuditEntriesUpdates": {
       "post": {
         "description": "Returns updated DataLens entries for audit.",
@@ -55521,7 +56903,7 @@
     },
     "/rpc/getChartData": {
       "post": {
-        "description": "Runs a saved Wizard, QL, or Editor chart with the supplied parameters and returns flat tables. Pivot tables are not supported. Editor charts require Editor.setRawData(). Large integers in Wizard results may lose precision. Limits across all results: 100000 rows, 100000 cells, 1000 tables and 100000 schema columns; up to 800 columns per table. Exceeding a limit returns HTTP 422; results are not truncated.",
+        "description": "Runs a saved Wizard, QL, or Editor chart. Use `revId` for a specific revision or `branch` for the latest saved or published revision. These parameters are mutually exclusive. Historical Editor revisions require Developer Mode access where it is enforced. When strict QL enforcement is enabled in Charts and BI, draft and historical QL revisions require additional permissions on the connection. On a source failure, `details.sources[]` contains the available `code` and `status`, with an optional user-facing `message`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ApiVersionHeader"
@@ -55973,7 +57355,7 @@
     },
     "/rpc/getDatasetData": {
       "post": {
-        "description": "Returns up to `limit` rows from the specified dataset. If `sort` is omitted, neither the row order nor the subset selected by `limit` is guaranteed and may change between requests. Every field used in `sort` must also be included in `columns`. An `offset` greater than zero requires a non-empty `sort`. For stable pagination, sorting should define a total order; add tie-breaking fields when sort values may repeat.",
+        "description": "Returns up to `limit` rows from the specified dataset. Use `revId` to select a specific revision or `branch` to select `saved` or `published`. These parameters are mutually exclusive. With `revId` or `branch: \"saved\"`, the query reads directly from the source using the specified or latest saved revision, respectively. With `branch: \"published\"` or when both selectors are omitted, the query uses the extract when available. The query uses the schema from the revision used to build the extract, so both the data and schema can lag behind the latest published revision until the extract is refreshed. If no extract is available, the query reads directly from the source using the latest published revision. If `sort` is omitted, row order and the subset selected by `limit` may change between requests. Every sort field must be in `columns`. An `offset` greater than zero requires a non-empty `sort`. For stable pagination, add tie-breaking fields when sort values may repeat.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ApiVersionHeader"
@@ -55984,7 +57366,16 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
+                "not": {
+                  "required": [
+                    "branch",
+                    "revId"
+                  ]
+                },
                 "properties": {
+                  "branch": {
+                    "$ref": "#/components/schemas/EntryBranch"
+                  },
                   "columns": {
                     "description": "Dataset field GUIDs to return.",
                     "items": {
@@ -56109,6 +57500,11 @@
                       "type": "object"
                     },
                     "type": "array"
+                  },
+                  "revId": {
+                    "description": "ID of the dataset revision to query, as returned by getRevisions.",
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "sort": {
                     "description": "Sorting rules. Use a unique tie-breaking field to make pagination deterministic.",
@@ -57257,7 +58653,7 @@
     },
     "/rpc/getTrinoCluster": {
       "post": {
-        "description": "Returns the specified Trino cluster.",
+        "description": "Returns the Trino cluster identified by its DataLens entry ID, including its coordinatorUrl. Use this URL as the base address of the native Trino API. Authenticate requests to this address with the `Authorization: Bearer <IAM_TOKEN>` header, using a Yandex Cloud IAM token. See the [Trino API reference](/trino/).",
         "parameters": [
           {
             "$ref": "#/components/parameters/ApiVersionHeader"
@@ -57689,7 +59085,7 @@
     },
     "/rpc/listCatalogs": {
       "post": {
-        "description": "Returns a list of REST catalogs available to the current DataLens tenant.",
+        "description": "Returns a list of REST catalogs available to the current DataLens tenant, including each catalog's url when available. Use this URL as the base address of the native Iceberg REST Catalog API. Authenticate requests to this address with the `Authorization: Bearer <IAM_TOKEN>` header, using a Yandex Cloud IAM token. See the [REST Catalog API reference](/restcatalog/).",
         "parameters": [
           {
             "$ref": "#/components/parameters/ApiVersionHeader"
@@ -58510,9 +59906,345 @@
         "x-mcp-scope": "write"
       }
     },
+    "/rpc/runAsyncRawSqlQuery": {
+      "post": {
+        "description": "Runs the supplied SQL text asynchronously on the specified Trino connection and returns the execution ID and status. Stores up to 100,000 rows per statement.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "connectionId": {
+                    "description": "ID of the Trino connection.",
+                    "type": "string"
+                  },
+                  "params": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "type": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "date-interval"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "enum": [
+                                    "datetime-interval"
+                                  ],
+                                  "type": "string"
+                                }
+                              ],
+                              "description": "Type of the parameter."
+                            },
+                            "value": {
+                              "description": "Value of the parameter.",
+                              "properties": {
+                                "from": {
+                                  "description": "Start of the interval.",
+                                  "type": "string"
+                                },
+                                "to": {
+                                  "description": "End of the interval.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "date"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "enum": [
+                                    "datetime"
+                                  ],
+                                  "type": "string"
+                                }
+                              ],
+                              "description": "Type of the parameter."
+                            },
+                            "value": {
+                              "description": "Value of the parameter.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "string"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "enum": [
+                                    "number"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "enum": [
+                                    "boolean"
+                                  ],
+                                  "type": "string"
+                                }
+                              ],
+                              "description": "Type of the parameter."
+                            },
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "boolean"
+                                      }
+                                    ],
+                                    "description": "Value of the parameter."
+                                  },
+                                  "type": "array"
+                                }
+                              ],
+                              "description": "Value of the parameter, or an array of values."
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "value"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "description": "Parameters of the query, keyed by name and referenced in its text as `{{name}}`. Interval parameters are referenced as `{{name_from}}` and `{{name_to}}`.",
+                    "type": "object"
+                  },
+                  "query": {
+                    "description": "Text of the SQL query. May contain several statements; each of them is executed and gets its own result.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "connectionId",
+                  "query"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "executedQueryId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "running",
+                        "success",
+                        "error",
+                        "partial_success",
+                        "cancelled"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "executedQueryId",
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Run raw SQL query asynchronously",
+        "tags": [
+          "SqlQueries"
+        ],
+        "x-mcp-scope": "privileged"
+      }
+    },
+    "/rpc/runAsyncSqlQuery": {
+      "post": {
+        "description": "Runs the specified saved SQL query asynchronously on its Trino connection and returns the connection ID, execution ID, and status.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunSqlQueryArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "connectionId": {
+                      "description": "ID of the Trino connection.",
+                      "type": "string"
+                    },
+                    "executedQueryId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "running",
+                        "success",
+                        "error",
+                        "partial_success",
+                        "cancelled"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "executedQueryId",
+                    "status",
+                    "connectionId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Run SQL query asynchronously",
+        "tags": [
+          "SqlQueries"
+        ],
+        "x-mcp-scope": "privileged"
+      }
+    },
+    "/rpc/runRawSqlQuery": {
+      "post": {
+        "description": "Runs the supplied SQL text on the specified connection and returns up to 100,000 rows per statement.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunRawSqlQueryArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSqlQueryResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Run raw SQL query",
+        "tags": [
+          "SqlQueries"
+        ],
+        "x-mcp-scope": "privileged"
+      }
+    },
     "/rpc/runSqlQuery": {
       "post": {
-        "description": "Runs the specified saved SQL query and returns its result.",
+        "description": "Runs the specified saved SQL query and returns up to 100,000 rows per statement.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ApiVersionHeader"

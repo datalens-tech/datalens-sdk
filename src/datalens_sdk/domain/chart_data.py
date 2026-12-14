@@ -44,6 +44,13 @@ class EditorChartDataColumn:
 
 
 @dataclass(frozen=True, slots=True)
+class EditorChartRawData:
+    """Chart-specific payload of an Editor chart that has no tabular result."""
+
+    data: JsonValue
+
+
+@dataclass(frozen=True, slots=True)
 class WizardChartData:
     results: tuple[ChartDataTable[WizardChartDataColumn], ...]
     chart_type: Literal["wizard"] = field(default="wizard", init=False)
@@ -57,7 +64,7 @@ class QLChartData:
 
 @dataclass(frozen=True, slots=True)
 class EditorChartData:
-    results: tuple[ChartDataTable[EditorChartDataColumn], ...]
+    results: tuple[ChartDataTable[EditorChartDataColumn] | EditorChartRawData, ...]
     chart_type: Literal["editor"] = field(default="editor", init=False)
 
 

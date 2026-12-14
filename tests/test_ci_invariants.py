@@ -514,6 +514,14 @@ def test_entry_scope_domain_literal_matches_spec_enum() -> None:
         assert set(get_args(EntryScope)) == set(cast(list[str], schemas["EntryScope"]["enum"])), spec_name
 
 
+def test_trino_cluster_domain_literals_match_yacloud_spec_enums() -> None:
+    _, schemas = _spec_schemas("yacloud")
+    properties = cast(dict[str, dict[str, object]], schemas["TrinoCluster"]["properties"])
+
+    assert set(get_args(dl.TrinoClusterStatus)) == set(cast(list[str], properties["status"]["enum"]))
+    assert set(get_args(dl.TrinoClusterHealth)) == set(cast(list[str], properties["health"]["enum"]))
+
+
 def test_sort_direction_has_one_neutral_domain_owner() -> None:
     owners = sorted(
         path.relative_to(SRC).as_posix()

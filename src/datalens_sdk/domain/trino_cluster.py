@@ -21,6 +21,7 @@ TrinoClusterHealth: TypeAlias = Literal["HEALTH_UNKNOWN", "ALIVE", "DEAD", "DEGR
 TrinoClusterStatus: TypeAlias = Literal[
     "STATUS_UNKNOWN",
     "CREATING",
+    "DELETING",
     "RUNNING",
     "ERROR",
     "STOPPING",

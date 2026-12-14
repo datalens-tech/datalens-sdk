@@ -81,7 +81,7 @@ def test_chart_data_contract_matches_public_installations_and_retains_source_typ
     assert enterprise["schemas"] == yacloud["schemas"]
     assert enterprise["roots"] == yacloud["roots"]
     assert enterprise["roots"] == ["GetChartDataArgs", "GetChartDataResult"]
-    assert set(enterprise["schemas"]) == {*enterprise["roots"], *VARIANTS.values()}
+    assert set(enterprise["schemas"]) == {*enterprise["roots"], *VARIANTS.values(), "EntryBranch"}
     wizard_type = _node(
         enterprise["schemas"],
         "GetWizardChartDataResult",
@@ -95,7 +95,12 @@ def test_chart_data_contract_matches_public_installations_and_retains_source_typ
         "type",
     )
     assert "integer" in cast(list[str], wizard_type["enum"])
-    assert set(_node(enterprise["schemas"], "GetChartDataArgs", "properties")) == {"chartId", "params"}
+    assert set(_node(enterprise["schemas"], "GetChartDataArgs", "properties")) == {
+        "branch",
+        "chartId",
+        "params",
+        "revId",
+    }
 
 
 def test_chart_data_wizard_aggregation_is_optional_generated_metadata() -> None:
@@ -289,6 +294,130 @@ def test_chart_data_does_not_silently_ignore_unknown_behavior_features(feature: 
         _contract(spec)
 
 
+def _spec_with_revision_selectors(exclusion: object) -> dict[str, object]:
+    spec = _spec()
+    args = _schemas(spec)["GetChartDataArgs"]
+    properties = _node(args, "properties")
+    properties["revId"] = {"type": "string", "minLength": 1}
+    properties["branch"] = {"type": "string", "enum": ["saved", "published"]}
+    args["not"] = exclusion
+    return spec
+
+
+def test_chart_data_request_rejects_properties_excluded_by_not_required(tmp_path: Path) -> None:
+    module = _models(_spec_with_revision_selectors({"required": ["branch", "revId"]}), tmp_path)
+    request = module.GetChartDataArgsDTO
+
+    assert request.model_validate({"chartId": "chart-1", "revId": "r1"}).to_payload() == {
+        "chartId": "chart-1",
+        "revId": "r1",
+    }
+    assert request.model_validate({"chartId": "chart-1", "branch": "saved"}).to_payload() == {
+        "chartId": "chart-1",
+        "branch": "saved",
+    }
+    assert request.model_validate({"chartId": "chart-1"}).to_payload() == {"chartId": "chart-1"}
+    with pytest.raises(ValidationError, match="branch and revId are mutually exclusive"):
+        request.model_validate({"chartId": "chart-1", "revId": "r1", "branch": "saved"})
+    with pytest.raises(ValidationError, match="branch and revId are mutually exclusive"):
+        request(chart_id="chart-1", rev_id="r1", branch="published")
+
+
+def test_chart_data_mutual_exclusion_survives_a_quoted_property_name(tmp_path: Path) -> None:
+    spec = _spec_with_revision_selectors({"required": ["branch", 'new"key']})
+    _node(_schemas(spec)["GetChartDataArgs"], "properties")['new"key'] = {"type": "string"}
+
+    request = _models(spec, tmp_path).GetChartDataArgsDTO
+
+    assert request.model_validate({"chartId": "chart-1", 'new"key': "x"}).to_payload() == {
+        "chartId": "chart-1",
+        'new"key': "x",
+    }
+    with pytest.raises(ValidationError, match='branch and new"key are mutually exclusive'):
+        request.model_validate({"chartId": "chart-1", "branch": "saved", 'new"key': "x"})
+
+
+@pytest.mark.parametrize(
+    "exclusion",
+    [
+        {"required": ["revId"]},
+        {"required": ["revId", "revId"]},
+        {"required": ["branch", "missing"]},
+        {"required": ["branch", "chartId"]},
+        {"required": ["branch", "revId"], "type": "object"},
+        {"properties": {"branch": {"type": "string"}}},
+        ["branch", "revId"],
+    ],
+)
+def test_chart_data_rejects_unrepresentable_not_constraints(exclusion: object) -> None:
+    with pytest.raises(ValueError, match=r"/schemas/GetChartDataArgs/not"):
+        _contract(_spec_with_revision_selectors(exclusion))
+
+
+def test_chart_data_editor_result_branches_have_stable_generated_names(tmp_path: Path) -> None:
+    module = _models(_spec(), tmp_path)
+    adapter: TypeAdapter[object] = TypeAdapter(cast("TypeForm[object]", module.GetChartDataResultDTO))
+
+    result = cast(
+        dto.GetEditorChartDataResultDTO,
+        adapter.validate_python(
+            {
+                "chartType": "editor",
+                "results": [
+                    {"schema": [{"name": "value"}], "rows": [[1]]},
+                    {"rawData": {"data": {"series": [1, 2]}, "future": True}},
+                    {"rawData": {"data": None}},
+                    {"schema": [], "rows": [], "future": True},
+                    {"rawData": {"data": 1}, "future": True},
+                ],
+            }
+        ),
+    )
+
+    assert [type(item).__name__ for item in result.results] == [
+        "GetEditorChartDataTableReadDTO",
+        "GetEditorChartDataRawReadDTO",
+        "GetEditorChartDataRawReadDTO",
+        "GetEditorChartDataTableReadDTO",
+        "GetEditorChartDataRawReadDTO",
+    ]
+    invalid_results: tuple[dict[str, object], ...] = (
+        {"rawData": {}},
+        {"rawData": None},
+        {"schema": [{"name": "value"}]},
+        {},
+        {"schema": [{"name": "value"}], "rows": [[1]], "rawData": {"data": 1}},
+        {"schema": [{"name": "value"}], "rawData": {"data": 1}},
+        {"rows": [[1]], "rawData": {"data": 1}},
+    )
+    for invalid in invalid_results:
+        with pytest.raises(ValidationError):
+            adapter.validate_python({"chartType": "editor", "results": [invalid]})
+
+
+@pytest.mark.parametrize("mutation", ["extra_branch", "single_branch", "unknown_branch", "name_collision"])
+def test_chart_data_rejects_unexpected_editor_result_branches(mutation: str) -> None:
+    spec = _spec()
+    schemas = _schemas(spec)
+    items = _node(schemas["GetEditorChartDataResult"], "properties", "results", "items")
+    branches = cast(list[dict[str, object]], items["anyOf"])
+    if mutation == "extra_branch":
+        branches.append({"type": "object", "properties": {"image": {"type": "string"}}, "required": ["image"]})
+    elif mutation == "single_branch":
+        branches.pop()
+    elif mutation == "unknown_branch":
+        branches[0]["required"] = ["rows"]
+    else:
+        schemas["GetEditorChartDataTable"] = {"type": "object", "properties": {}}
+        _node(schemas["GetEditorChartDataResult"], "properties")["extra"] = {
+            "$ref": "#/components/schemas/GetEditorChartDataTable"
+        }
+
+    metadata: codegen.Metadata = {"installations": {}, "chart_data": _contract(spec)}
+    with pytest.raises(ValueError, match="getChartData Editor result"):
+        codegen.emit_dto(metadata)
+
+
 @pytest.mark.parametrize(
     "params", [None, {}, {"": "", "_page": [], "revId": ["r1", "r2"], "город": "Москва & область"}]
 )
@@ -307,7 +436,10 @@ def test_chart_data_request_wire_payload(params: dict[str, object] | None) -> No
     [
         {"chartId": ""},
         {"chartId": 1},
-        {"revId": "r"},
+        {"revId": ""},
+        {"revId": 1},
+        {"branch": "draft"},
+        {"revId": "r", "branch": "saved"},
         {"limit": 500},
         {"params": None},
         {"params": {"x": 1}},

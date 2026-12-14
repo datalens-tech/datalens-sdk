@@ -372,6 +372,18 @@ def test_navigator_scoped_to_cartesian_linear() -> None:
     assert "navigator" not in _supported_method_specs("metric")
 
 
+def test_slot_alias_is_exposed_only_when_the_schema_has_its_slot() -> None:
+    structure = WIZARD_VISUALIZATION_STRUCTURE["metric"]
+    current = _wizard_slot_methods("metric", structure)
+    without_comparison = _wizard_slot_methods(
+        "metric",
+        {**structure, "slots": {"measures": structure["slots"]["measures"]}},
+    )
+
+    assert current["metric_comparison"] == "metricComparison"
+    assert without_comparison == {"y": "measures"}
+
+
 def test_shape_helpers_have_explicit_dimension_and_measure_scopes() -> None:
     assert "shapes" not in _wizard_slot_methods("line", WIZARD_VISUALIZATION_STRUCTURE["line"])
     assert "shapes" not in _wizard_slot_methods("scatter", WIZARD_VISUALIZATION_STRUCTURE["scatter"])

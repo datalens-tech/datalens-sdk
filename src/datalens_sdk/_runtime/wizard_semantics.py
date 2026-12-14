@@ -28,6 +28,7 @@ class WizardVisualizationSemantics(TypedDict):
     label_modes: NotRequired[tuple[str, ...]]
     autofix: NotRequired[WizardAutofixRule]
     slot_capacities: NotRequired[dict[str, int]]
+    measure_only_slots: NotRequired[tuple[str, ...]]
 
 
 class WizardVisualizationTransition(TypedDict):
@@ -41,7 +42,8 @@ class WizardVisualizationTransition(TypedDict):
 # referenced carrier is validated against the generated structure before use.
 WIZARD_VISUALIZATION_SEMANTICS: dict[str, WizardVisualizationSemantics] = {
     "metric": {
-        "slot_aliases": {"y": "measures"},
+        "slot_aliases": {"y": "measures", "metric_comparison": "metricComparison"},
+        "measure_only_slots": ("metricComparison",),
     },
     "line": {
         "slot_aliases": {},
