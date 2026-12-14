@@ -19,7 +19,7 @@ from datalens_sdk.converter.wizard._assemble import (
     _assert_encoding_owned_setting_keys_are_generated,
 )
 from datalens_sdk.converter.wizard._types import WizardConfigV1, WizardJsonObject
-from datalens_sdk.converter.wizard._update import _apply_update_operations, _refuse_orphaning_publish
+from datalens_sdk.converter.wizard._update import _apply_update_operations
 from datalens_sdk.domain.entry_location import (
     EntryLocation,
     key_from_location,
@@ -268,7 +268,6 @@ class WizardChartConverter:
         generated.require_available()
         chart = update.chart
         data: WizardJsonObject = copy.deepcopy(normalize_json_object(chart.data, context="Wizard V1 update snapshot"))
-        _refuse_orphaning_publish(update)
         _apply_update_operations(
             data,
             update,

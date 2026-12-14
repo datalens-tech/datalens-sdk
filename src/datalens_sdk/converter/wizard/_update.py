@@ -762,6 +762,78 @@ def _apply_encodings_and_decorations(
     )
 
 
+def _apply_field_type_changes(data: WizardJsonObject, update: WizardChartUpdate) -> bool:
+    guids = update.field_type_changes
+    if not guids:
+        return False
+    changed = False
+    operations = _sources(data).get("updates")
+    existing: dict[str, list[tuple[JsonValue, WizardJsonObject]]] = {}
+    if isinstance(operations, list):
+        for operation in operations:
+            if not isinstance(operation, dict):
+                continue
+            field = operation.get("field")
+            guid = field.get("guid") if isinstance(field, dict) else None
+            if isinstance(field, dict) and isinstance(guid, str) and guid in guids:
+                existing.setdefault(guid, []).append((operation.get("action"), field))
+
+    conflicting_guids = (
+        update.deleted_field_guids
+        | update.field_replacements.keys()
+        | update.aggregation_field_replacements.keys()
+        | update.formula_replacements.keys()
+    )
+    active: dict[str, list[dict[str, object]]] = {}
+    for location in WizardFieldReferences(data).snapshot_locations():
+        if location.guid in guids and location.guid is not None:
+            active.setdefault(location.guid, []).append(location.snapshot)
+    dataset_ids = _dataset_ids(data)
+    for guid in sorted(guids):
+        if guid in conflicting_guids:
+            raise DataLensValidationError(f"change_field_type({guid!r}) conflicts with another edit of the same field.")
+        matches = existing.get(guid, [])
+        if len(matches) != 1 or matches[0][0] != "update_field":
+            raise DataLensValidationError(f"change_field_type({guid!r}) requires one existing update_field definition.")
+        definition = matches[0][1]
+        dataset_id = definition.get("datasetId")
+        if update.dataset_replacement is not None and dataset_id == update.dataset_replacement[0]:
+            raise DataLensValidationError(f"change_field_type({guid!r}) conflicts with replacement of its dataset.")
+        if (
+            dataset_id not in dataset_ids
+            or definition.get("type") != "MEASURE"
+            or definition.get("aggregation") != "sum"
+            or definition.get("calc_mode") != "direct"
+            or definition.get("local") is True
+            or definition.get("autoaggregated") is True
+            or not definition.get("source")
+            or (definition.get("cast"), definition.get("data_type")) not in (("integer", "integer"), ("float", "float"))
+        ):
+            raise DataLensValidationError(
+                f"change_field_type({guid!r}) requires an existing update_field definition for an integer SUM measure."
+            )
+        snapshots = active.get(guid, [])
+        if not snapshots or any(snapshot.get("datasetId") not in (None, dataset_id) for snapshot in snapshots):
+            raise DataLensValidationError(
+                f"change_field_type({guid!r}) requires active references to the field's dataset."
+            )
+        if any(
+            key in snapshot and snapshot[key] not in ("integer", "float")
+            for snapshot in snapshots
+            for key in ("cast", "data_type")
+        ):
+            raise DataLensValidationError(f"change_field_type({guid!r}) found incompatible active field types.")
+        if definition.get("cast") != "float":
+            definition["cast"] = definition["data_type"] = "float"
+            changed = True
+        for snapshot in snapshots:
+            for key in ("cast", "data_type"):
+                if key in snapshot and snapshot[key] != "float":
+                    snapshot[key] = "float"
+                    changed = True
+    return changed
+
+
 def _apply_formula_replacements(data: WizardJsonObject, update: WizardChartUpdate) -> None:
     if not update.formula_replacements:
         return
@@ -996,7 +1068,7 @@ def _has_update_mutations(update: WizardChartUpdate) -> bool:
 
 
 def _refuse_orphaning_publish(update: WizardChartUpdate) -> None:
-    if update.mode_value != "publish" or _has_update_mutations(update):
+    if update.mode_value != "publish":
         return
     raw = update.chart.raw
     published_id = raw.get("publishedId")
@@ -1020,7 +1092,10 @@ def _apply_update_operations(
     visualization_structure: WizardVisualizationRegistry,
     field_structure: WizardFieldStructure,
 ) -> None:
-    mutation_requested = _has_update_mutations(update)
+    other_mutations = _has_update_mutations(update)
+    mutation_requested = other_mutations or bool(update.field_type_changes)
+    if not mutation_requested:
+        _refuse_orphaning_publish(update)
     _sources(data)
     _known_visualization(data, mutation_requested=mutation_requested)
     if not mutation_requested:
@@ -1029,6 +1104,10 @@ def _apply_update_operations(
     _apply_visualization_transition(data, update, structure=visualization_structure)
     _validate_update_structure(data, update, visualization_structure)
     _validate_update_semantic_guids(data, update)
+    cast_changed = _apply_field_type_changes(data, update)
+    if not (other_mutations or cast_changed):
+        _refuse_orphaning_publish(update)
+        return
     _validate_link_mutations(data, update, field_structure=field_structure)
     validate_measure_only_replacements(data, update, field_structure=field_structure)
     validate_date_field_replacements(data, update, field_structure=field_structure)
