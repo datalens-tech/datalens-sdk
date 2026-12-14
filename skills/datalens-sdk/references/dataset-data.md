@@ -68,6 +68,13 @@ revision loaded into the object. `rev_id` and `branch` are mutually exclusive:
 passing both, an empty `rev_id`, or an unknown `branch` raises
 `DataLensValidationError` before HTTP.
 
+`dataset.rev_id` can be `None`, and `rev_id=None` sends no selector. The read
+then behaves as it does with no selector, see the last row of the table
+below, and may use a lagging extract. Before promising rows from the loaded
+revision, check that `dataset.rev_id` is a non-empty string. If it is
+missing, take a verified ID from `dataset.get_revisions()` or stop and report
+that the revision is unknown.
+
 The selector also decides where the rows come from:
 
 | Selector | Revision | Data read from |

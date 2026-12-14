@@ -191,10 +191,12 @@ class Chart(ABC):
         rev_id: str | None = None,
         branch: EntryBranch | None = None,
     ) -> ChartData:
-        """Execute this chart by ID and return its ordered data tables.
+        """Execute this chart by ID and return its ordered results.
 
-        The loaded revision and local chart content are not sent. Pass
-        ``rev_id`` or ``branch`` to select a revision; they are mutually exclusive.
+        Wizard and QL results are tables. Each Editor result is a table or an
+        ``EditorChartRawData``. The loaded revision and local chart content are
+        not sent. Pass ``rev_id`` or ``branch`` to select a revision; they are
+        mutually exclusive, and ``rev_id=None`` sends no selector.
         ``params`` rejects revision selectors ``branch``/``revId`` and dashboard
         controls ``tab``/``state``; other names retain their chart-specific meaning.
         """

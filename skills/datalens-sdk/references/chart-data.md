@@ -61,6 +61,12 @@ runs the latest saved revision and `branch="published"` the latest published
 one. `rev_id` and `branch` are mutually exclusive: passing both, an empty
 `rev_id`, or an unknown `branch` raises `DataLensValidationError` before HTTP.
 
+`chart.rev_id` can be `None`, and `rev_id=None` sends no selector, so the
+read has no guaranteed revision. Before promising rows from the loaded
+revision, check that `chart.rev_id` is a non-empty string. If it is missing,
+take a verified ID from `chart.get_revisions()` or stop and report that the
+revision is unknown.
+
 Without a selector the API does not specify which
 saved/published revision is selected. Do not claim that returned rows belong to the loaded or
 requested revision unless the call passed that selector. The SDK rejects `revId` and
