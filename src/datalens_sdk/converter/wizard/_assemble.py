@@ -973,7 +973,10 @@ def _apply_color_encoding(
             f"color_by_{encoding.kind}() is not supported for Wizard V1 visualization {visualization_type!r}."
         )
     colors = _ensure_visualization_slot(
-        visualization, rule["slot"], settings={}, initialize_items=visualization_type == "area"
+        visualization,
+        rule["slot"],
+        settings={},
+        initialize_items=visualization_type == "area" or rule.get("implicit_from_slot") is not None,
     )
     existing_settings = colors.get("settings")
     if (
@@ -1256,9 +1259,15 @@ def _apply_implicit_dimension_colors(visualization: WizardJsonObject) -> None:
 
 
 def _remove_duplicate_donut_category(visualization: WizardJsonObject) -> None:
-    dimensions = _visualization_slot(visualization, "dimensions")
+    settings = visualization.get("chartSettings")
+    if visualization.get("type") != "donut" or not isinstance(settings, Mapping) or settings.get("totals") != "on":
+        return
+    dimensions = visualization.get("dimensions")
+    colors = visualization.get("colors")
+    if not isinstance(dimensions, dict) or not isinstance(colors, Mapping):
+        return
     dimension_items = dimensions.get("items")
-    color_items = _visualization_slot(visualization, "colors").get("items")
+    color_items = colors.get("items")
     if not isinstance(dimension_items, list) or not isinstance(color_items, list):
         return
     if len(dimension_items) != 1 or len(color_items) != 1:
@@ -1266,8 +1275,8 @@ def _remove_duplicate_donut_category(visualization: WizardJsonObject) -> None:
     dimension, color = dimension_items[0], color_items[0]
     if not isinstance(dimension, Mapping) or not isinstance(color, Mapping):
         return
-    guid = dimension.get("guid")
-    if isinstance(guid, str) and guid == color.get("guid") and dimension.get("datasetId") == color.get("datasetId"):
+    identity = _field_identity(dimension)
+    if identity is not None and identity == _field_identity(color):
         dimensions["items"] = []
 
 
@@ -1796,8 +1805,6 @@ def _assemble_wizard_data(
             spec.colors_palette,
             normalizer=normalizer,
         )
-    if visualization_type == "donut" and spec.chart_settings.get("totals") == "on":
-        _remove_duplicate_donut_category(visualization)
     if spec.shape_encoding is not None:
         _apply_shape_encoding(
             visualization,
@@ -1817,6 +1824,7 @@ def _assemble_wizard_data(
         size["settings"] = size_settings
 
     _apply_visualization_autofix(visualization)
+    _remove_duplicate_donut_category(visualization)
 
     _apply_item_mutations(
         visualization,

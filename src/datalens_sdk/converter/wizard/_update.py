@@ -32,6 +32,7 @@ from datalens_sdk.converter.wizard._assemble import (
     _project_field,
     _reconcile_area_measure_names,
     _record_field_roles,
+    _remove_duplicate_donut_category,
     _selected_layer,
     _slot_settings_structure,
     _sync_axis_modes,
@@ -761,6 +762,8 @@ def _apply_encodings_and_decorations(
             update.colors_palette,
             normalizer=normalizer,
         )
+    if update.color_encoding is not None or update.colors_palette is not None:
+        _remove_duplicate_donut_category(visualization)
     if update.shape_encoding is not None:
         _apply_shape_encoding(
             visualization,

@@ -90,13 +90,13 @@ chart = chart.update.measures([profit]).measure_format(profit, format="number").
 ## Constraints and gotchas
 
 - `x` sets the dimension field; `y` sets the required measure field.
-- When creating a donut with totals, use one binding for a shared category.
-  The SDK keeps the category in Colors if the same field is supplied for both
-  Dimensions and Colors. Distinct fields stay in their respective slots.
 - Both dimensions and measures have capacity 1.
 - When the same field defines both slices and colors, use
   `color_by_dimension(category)` alone. If a different field defines color
   groups, use `.x([category]).color_by_dimension(color_group)`.
+- With totals enabled, creating a chart or updating its palette or color field
+  keeps a shared category in Colors only. The SDK matches the dataset ID and
+  field GUID. Distinct fields stay in their respective slots.
 - Creation uses the default label placement. Calling `labels_position()` on
   an update raises `DataLensConfigurationError` immediately. Use `labels()`
   to select label fields and `label_mode()` to choose absolute or percent values.
