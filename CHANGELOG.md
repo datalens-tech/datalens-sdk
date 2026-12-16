@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.4.0 - 2026-12-16
+
 ### Added
 
 - Add the experimental Wizard update method `change_field_type()` for a
@@ -83,6 +85,7 @@
 - Preserve the configured base URL path prefix in transport error URLs and
   request logs.
 - Preserve the original HTTP status in invalid JSON response diagnostics.
+
 ### Documentation
 
 - Correct the Wizard donut example with totals to place the shared category
