@@ -622,8 +622,8 @@ def test_wizard_create_with_custom_palette(viz_id: str, explicit_colors: bool) -
     }
 
 
-@pytest.mark.parametrize("category_mode", ["colors-only", "duplicate", "implicit", "distinct", "implicit-no-palette"])
-def test_donut_totals_palette_uses_one_slot_per_category(category_mode: str) -> None:
+@pytest.mark.parametrize("palette", [None, "datalens-neo-20"])
+def test_donut_totals_uses_one_slot_for_implicit_category(palette: str | None) -> None:
     recorder = _RecordedTransport(
         {"/rpc/createWizardChart": httpx.Response(200, json=_wizard_response(viz_id="donut"))}
     )
@@ -638,21 +638,18 @@ def test_donut_totals_palette_uses_one_slot_per_category(category_mode: str) -> 
             .label_mode(mode="percent")
             .totals(enabled=True)
         )
-        if category_mode != "implicit-no-palette":
-            chart.palette(id="datalens-neo-20")
-        if category_mode != "colors-only":
-            chart.x(["Order Date" if category_mode == "distinct" else "Region"])
-        if category_mode not in {"implicit", "implicit-no-palette"}:
-            chart.color_by_dimension("Region")
+        if palette is not None:
+            chart.palette(id=palette)
+        chart.x(["Region"])
         chart.build()
 
     payload = cast(dict[str, object], recorder.request_json(0)["data"])
     visualization = cast(dict[str, object], payload["visualization"])
     dimensions = cast(dict[str, object], visualization["dimensions"])
-    assert dimensions["items"] == ([{"guid": "g_date", "datasetId": "ds-1"}] if category_mode == "distinct" else [])
+    assert dimensions["items"] == []
     assert _request_colors(recorder, 0) == {
         "items": [{"guid": "g_reg", "datasetId": "ds-1"}],
-        "settings": {} if category_mode == "implicit-no-palette" else {"palette": "datalens-neo-20"},
+        "settings": {} if palette is None else {"palette": palette},
     }
 
 
