@@ -213,15 +213,16 @@ def test_verified_cartesian_transition_rebuilds_target_named_slots(
 
 
 @pytest.mark.parametrize(
-    ("dimension_guids", "color_field", "color_guid"),
+    ("category", "color_field", "totals", "dimension_guids", "color_guid"),
     [
-        pytest.param((), "Region", "region-guid", id="colors_only"),
-        pytest.param(("region-guid",), "Date", "date-guid", id="distinct_color"),
-        pytest.param(("region-guid",), "Region", "region-guid", id="repeated_category"),
+        pytest.param(None, "Region", True, (), "region-guid", id="colors_only"),
+        pytest.param("Region", "Date", True, ("region-guid",), "date-guid", id="distinct_color"),
+        pytest.param("Region", "Region", True, (), "region-guid", id="repeated_category"),
+        pytest.param("Region", "Region", False, ("region-guid",), "region-guid", id="totals_off"),
     ],
 )
-def test_donut_totals_preserves_category_and_color_slots(
-    dimension_guids: tuple[str, ...], color_field: str, color_guid: str
+def test_donut_category_and_color_slots_round_trip(
+    category: str | None, color_field: str, totals: bool, dimension_guids: tuple[str, ...], color_guid: str
 ) -> None:
     dataset = _dataset()
     amount = dataset.fields.by_name("Amount")
@@ -239,14 +240,14 @@ def test_donut_totals_preserves_category_and_color_slots(
         builder = client.create.wizard_chart.donut(name="Donut", location=EntryLocation.path("/Charts")).dataset(
             dataset
         )
-        if dimension_guids:
-            builder.x([dataset.fields.by_name("Region")])
+        if category is not None:
+            builder.x([dataset.fields.by_name(category)])
         created = (
             builder.y([amount])
             .color_by_dimension(dataset.fields.by_name(color_field))
             .labels([amount])
             .label_mode(mode="percent")
-            .totals(enabled=True)
+            .totals(enabled=totals)
             .palette(id="datalens-neo-20")
             .build()
         )
@@ -266,7 +267,7 @@ def test_donut_totals_preserves_category_and_color_slots(
     assert visualization["labels"]["items"] == [
         {"guid": "amount-guid", "datasetId": "dataset-1", "formatting": {"labelMode": "percent"}},
     ]
-    assert visualization["chartSettings"]["totals"] == "on"
+    assert visualization["chartSettings"]["totals"] == ("on" if totals else "off")
     assert chart.data == data
 
 

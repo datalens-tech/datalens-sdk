@@ -38,7 +38,7 @@ Factory: `client.create.wizard_chart.donut(name=..., location=...)`
 | `labels()` | `fields: Sequence[Field]` | CU |
 | `label_mode()` | `*, mode: Literal['absolute', 'percent']` | CU |
 | `totals()` | `*, enabled: bool` | CU |
-| `palette()` | `*, id: PaletteId` | CU |
+| `palette()` | `*, id: PaletteId \| str` | CU |
 | `color_by_dimension()` | `field: Field` | CU |
 | `measure_format()` | `field: Field, *, format: Literal['number', 'percent'] \| None = None, precision: int \| None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] \| None = None, prefix: str \| None = None, postfix: str \| None = None, show_rank_delimiter: bool \| None = None` | CU |
 | `replace_formula()` | `field: Field, *, formula: str` | U |
@@ -94,11 +94,18 @@ chart = chart.update.measures([profit]).measure_format(profit, format="number").
 - When the same field defines both slices and colors, use
   `color_by_dimension(category)` alone. If a different field defines color
   groups, use `.x([category]).color_by_dimension(color_group)`.
-- Without an explicit color field and palette, the SDK uses the dimension as
-  the color source. When setting `palette()`, specify the color field explicitly.
+- With totals enabled, creating a chart or updating its palette or color field
+  keeps a shared category in Colors only. The SDK matches the dataset ID and
+  field GUID. Distinct fields stay in their respective slots.
 - Creation uses the default label placement. Calling `labels_position()` on
   an update raises `DataLensConfigurationError` immediately. Use `labels()`
   to select label fields and `label_mode()` to choose absolute or percent values.
+- Pass an installation's custom categorical palette ID with
+  `.palette(id=custom_palette_id)`. If you omit `color_by_dimension()`, the
+  SDK uses the dimension from `x()` as the color source.
+- `chart.update.color_by_dimension(field)` keeps a compatible saved palette.
+  It keeps manual value colors for the same dataset and field GUID. Choosing
+  a different field clears those assignments and warns if any were saved.
 - No visualization transition is supported from this visualization.
 
 ## Related references

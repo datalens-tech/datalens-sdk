@@ -308,7 +308,7 @@ class _BaseWizardChartCreate(_ChartMutationsMixin):
             self._set_slot_setting(slot_name, "gridStepValue", step)
         return self
 
-    def _palette(self, *, id: PaletteId) -> Self:
+    def _palette(self, *, id: PaletteId | str) -> Self:
         self._set_palette(id=id)
         return self
 

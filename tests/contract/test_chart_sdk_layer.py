@@ -599,6 +599,399 @@ def test_wizard_create_payload_carries_v3_field_references() -> None:
     assert set(x_items[0]) == {"guid", "datasetId"}
 
 
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+@pytest.mark.parametrize("explicit_colors", [False, True])
+def test_wizard_create_with_custom_palette(viz_id: str, explicit_colors: bool) -> None:
+    recorder = _RecordedTransport({"/rpc/createWizardChart": httpx.Response(200, json=_wizard_response(viz_id=viz_id))})
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        factory = client.create.wizard_chart
+        create = factory.pie if viz_id == "pie" else factory.donut
+        chart = create(name="Sales", location=dl.EntryLocation.path("/Users/me")).dataset(_dataset()).y(["Amount"])
+        chart.x(["Order Date" if explicit_colors else "Region"])
+        if explicit_colors:
+            chart.color_by_dimension("Region")
+        palette_id: str = "org-brand-2026"
+        chart.palette(id=palette_id).build()
+
+    assert recorder.paths() == ["/rpc/createWizardChart"]
+    assert _request_colors(recorder, 0) == {
+        "items": [{"guid": "g_reg", "datasetId": "ds-1"}],
+        "settings": {"palette": "org-brand-2026"},
+    }
+
+
+@pytest.mark.parametrize("palette", [None, "datalens-neo-20"])
+def test_donut_totals_uses_one_slot_for_implicit_category(palette: str | None) -> None:
+    recorder = _RecordedTransport(
+        {"/rpc/createWizardChart": httpx.Response(200, json=_wizard_response(viz_id="donut"))}
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = (
+            client.create.wizard_chart.donut(name="Sales", location=dl.EntryLocation.path("/Charts"))
+            .dataset(_dataset())
+            .y(["Amount"])
+            .labels(["Amount"])
+            .label_mode(mode="percent")
+            .totals(enabled=True)
+        )
+        if palette is not None:
+            chart.palette(id=palette)
+        chart.x(["Region"])
+        chart.build()
+
+    payload = cast(dict[str, object], recorder.request_json(0)["data"])
+    visualization = cast(dict[str, object], payload["visualization"])
+    dimensions = cast(dict[str, object], visualization["dimensions"])
+    assert dimensions["items"] == []
+    assert _request_colors(recorder, 0) == {
+        "items": [{"guid": "g_reg", "datasetId": "ds-1"}],
+        "settings": {} if palette is None else {"palette": palette},
+    }
+
+
+def _request_colors(recorder: _RecordedTransport, index: int) -> dict[str, object]:
+    data = cast(dict[str, object], recorder.request_json(index)["data"])
+    visualization = cast(dict[str, object], data["visualization"])
+    return cast(dict[str, object], visualization["colors"])
+
+
+def _wizard_with_custom_palette(viz_id: str) -> dict[str, object]:
+    response = _wizard_response(viz_id=viz_id)
+    entry = cast(dict[str, object], response["entry"])
+    visualization = cast(dict[str, object], cast(dict[str, object], entry["data"])["visualization"])
+    visualization["colors"] = {
+        "items": [{"guid": "g_reg", "datasetId": "ds-1"}],
+        "settings": {
+            "palette": "org-brand-2026",
+            "colorMode": "palette",
+            "fieldGuid": "g_reg",
+            "mountedColors": {"North": "#123456", "South": "1"},
+            "paletteManualValues": ["North", "South"],
+            "reversed": True,
+            "futureSetting": "kept",
+        },
+    }
+    visualization["measures"] = {"items": [{"guid": "g_amt", "datasetId": "ds-1"}]}
+    visualization["chartSettings"] = {"titleMode": "hide"}
+    return response
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+def test_wizard_update_custom_palette_keeps_manual_colors(viz_id: str) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=response),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        chart.update.palette(id="org-brand-next").execute()
+
+    assert recorder.paths() == ["/rpc/getWizardChart", "/rpc/updateWizardChart"]
+    colors = _request_colors(recorder, 1)
+    assert colors["items"] == [{"guid": "g_reg", "datasetId": "ds-1"}]
+    settings = cast(dict[str, object], colors["settings"])
+    assert settings["palette"] == "org-brand-next"
+    assert settings["mountedColors"] == {"North": "#123456", "South": "1"}
+    assert settings["paletteManualValues"] == ["North", "South"]
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+@pytest.mark.parametrize("absent_slot", ["dimensions", "colors"])
+def test_wizard_update_palette_uses_available_dimension_binding(viz_id: str, absent_slot: str) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    entry = cast(dict[str, object], response["entry"])
+    data = cast(dict[str, object], entry["data"])
+    visualization = cast(dict[str, object], data["visualization"])
+    visualization["dimensions"] = {"items": [{"guid": "g_reg", "datasetId": "ds-1"}]}
+    del visualization[absent_slot]
+    if absent_slot == "dimensions" and viz_id == "donut":
+        visualization["chartSettings"] = {"totals": "on"}
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=response),
+        }
+    )
+
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        chart.update.palette(id="org-brand-next").execute()
+
+    assert recorder.paths() == ["/rpc/getWizardChart", "/rpc/updateWizardChart"]
+    colors = _request_colors(recorder, 1)
+    assert colors["items"] == [{"guid": "g_reg", "datasetId": "ds-1"}]
+    settings = cast(dict[str, object], colors["settings"])
+    assert settings["palette"] == "org-brand-next"
+    saved_data = cast(dict[str, object], recorder.request_json(1)["data"])
+    saved_visualization = cast(dict[str, object], saved_data["visualization"])
+    if absent_slot == "dimensions":
+        assert "dimensions" not in saved_visualization
+        assert settings["mountedColors"] == {"North": "#123456", "South": "1"}
+    else:
+        assert saved_visualization["dimensions"] == {"items": [{"guid": "g_reg", "datasetId": "ds-1"}]}
+        assert settings == {"palette": "org-brand-next"}
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+@pytest.mark.parametrize("shape", ["settings-only", "compact-colors", "empty-items", "malformed", "measure"])
+def test_wizard_update_palette_with_optional_color_fields(viz_id: str, shape: str) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    entry = cast(dict[str, object], response["entry"])
+    visualization = cast(dict[str, object], cast(dict[str, object], entry["data"])["visualization"])
+    category = {"guid": "g_reg", "datasetId": "ds-1"}
+    visualization["dimensions"] = {"items": [category]}
+    shapes: dict[str, dict[str, object]] = {
+        "settings-only": {"settings": {"palette": "classic20", "reversed": True}},
+        "compact-colors": {"items": [category]},
+        "empty-items": {"items": []},
+        "malformed": {"items": None},
+        "measure": {"items": [{**category, "type": "MEASURE"}]},
+    }
+    visualization["colors"] = shapes[shape]
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=_wizard_response(viz_id=viz_id)),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        if shape in {"malformed", "measure"}:
+            with pytest.raises(dl.DataLensError):
+                chart.update.palette(id="org-brand-next").execute()
+        else:
+            chart.update.palette(id="org-brand-next").execute()
+    if shape in {"malformed", "measure"}:
+        assert recorder.paths() == ["/rpc/getWizardChart"]
+    else:
+        expected_settings: dict[str, object] = {"palette": "org-brand-next"}
+        if shape == "settings-only":
+            expected_settings["reversed"] = True
+        assert _request_colors(recorder, 1) == {"items": [category], "settings": expected_settings}
+
+
+@pytest.mark.parametrize("client_class", [dl.DataLensClientEnterprise, dl.DataLensClientYC])
+@pytest.mark.parametrize(
+    ("color_slot", "keep_dimension"),
+    [
+        pytest.param(None, False, id="missing"),
+        pytest.param({"items": []}, False, id="empty"),
+        pytest.param({"settings": {"reversed": True}}, False, id="settings-only"),
+        pytest.param({"items": [{"guid": "g_reg", "datasetId": "ds-1"}]}, False, id="same-field"),
+        pytest.param({"items": [{"guid": "g_date", "datasetId": "ds-1"}]}, True, id="other-field"),
+    ],
+)
+def test_donut_totals_update_palette(
+    client_class: type[dl.DataLensClientEnterprise | dl.DataLensClientYC],
+    color_slot: dict[str, object] | None,
+    keep_dimension: bool,
+) -> None:
+    response = _wizard_response(viz_id="donut")
+    entry = cast(dict[str, object], response["entry"])
+    data = cast(dict[str, object], entry["data"])
+    visualization = cast(dict[str, object], data["visualization"])
+    category = {"guid": "g_reg", "datasetId": "ds-1"}
+    measure = {"guid": "g_amt", "datasetId": "ds-1", "aggregation": "sum"}
+    visualization["chartSettings"] = {"totals": "on"}
+    visualization["dimensions"] = {"items": [category]}
+    visualization["measures"] = {"items": [measure]}
+    visualization["labels"] = {"items": [{**measure, "formatting": {"labelMode": "percent"}}]}
+    if color_slot is None:
+        del visualization["colors"]
+    else:
+        visualization["colors"] = color_slot
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=_wizard_response(viz_id="donut")),
+        }
+    )
+    with client_class(auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        chart.update.palette(id="datalens-neo-20").execute()
+
+    assert recorder.paths() == ["/rpc/getWizardChart", "/rpc/updateWizardChart"]
+    saved = cast(dict[str, object], recorder.request_json(1)["data"])
+    settings = cast(dict[str, object], (color_slot or {}).get("settings", {}))
+    assert saved["visualization"] == {
+        **visualization,
+        "dimensions": {"items": [category] if keep_dimension else []},
+        "colors": {
+            "items": (color_slot or {}).get("items") or [category],
+            "settings": {**settings, "palette": "datalens-neo-20"},
+        },
+    }
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+@pytest.mark.parametrize("override", [False, True])
+def test_rebind_dimension_with_saved_color_settings(viz_id: str, override: bool) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    entry = cast(dict[str, object], response["entry"])
+    visualization = cast(dict[str, object], cast(dict[str, object], entry["data"])["visualization"])
+    category = {"guid": "g_reg", "datasetId": "ds-1"}
+    visualization["dimensions"] = {"items": [category]}
+    settings = {"palette": "classic20", "reversed": True, "mountedColors": {"North": "#123456"}}
+    visualization["colors"] = {"settings": settings}
+    if viz_id == "donut":
+        visualization["chartSettings"] = {"totals": "on"}
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=_wizard_response(viz_id=viz_id)),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        update = chart.update.color_by_dimension(_dataset().fields.by_guid("g_reg"))
+        if override:
+            update.palette(id="org-brand-next")
+        update.execute()
+
+    saved = cast(dict[str, object], recorder.request_json(1)["data"])
+    assert cast(dict[str, object], saved["visualization"])["dimensions"] == {
+        "items": [] if viz_id == "donut" else [category]
+    }
+    assert _request_colors(recorder, 1) == {
+        "items": [category],
+        "settings": {**settings, "palette": "org-brand-next" if override else "classic20"},
+    }
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+def test_rebind_dimension_rejects_malformed_color_items(viz_id: str) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    entry = cast(dict[str, object], response["entry"])
+    visualization = cast(dict[str, object], cast(dict[str, object], entry["data"])["visualization"])
+    visualization["colors"] = {"items": None, "settings": {"palette": "classic20"}}
+    recorder = _RecordedTransport({"/rpc/getWizardChart": httpx.Response(200, json=response)})
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        with pytest.raises(dl.DataLensConfigurationError, match=r"colors\.items must be an array"):
+            chart.update.color_by_dimension(_dataset().fields.by_guid("g_reg")).execute()
+    assert recorder.paths() == ["/rpc/getWizardChart"]
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+def test_wizard_update_palette_without_dimension_binding_does_not_write(viz_id: str) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    entry = cast(dict[str, object], response["entry"])
+    data = cast(dict[str, object], entry["data"])
+    visualization = cast(dict[str, object], data["visualization"])
+    del visualization["dimensions"]
+    del visualization["colors"]
+    recorder = _RecordedTransport({"/rpc/getWizardChart": httpx.Response(200, json=response)})
+
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        snapshot = json.dumps(chart.data, sort_keys=True)
+        with pytest.raises(dl.DataLensConfigurationError, match="requires a field in the colors slot"):
+            chart.update.palette(id="org-brand-next").execute()
+        assert json.dumps(chart.data, sort_keys=True) == snapshot
+
+    assert recorder.paths() == ["/rpc/getWizardChart"]
+
+
+@pytest.mark.parametrize("viz_id", ["pie", "donut"])
+@pytest.mark.parametrize("same_field", [False, True])
+def test_wizard_dimension_update_preserves_compatible_palette_state(viz_id: str, same_field: bool) -> None:
+    response = _wizard_with_custom_palette(viz_id)
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getWizardChart": httpx.Response(200, json=response),
+            "/rpc/updateWizardChart": httpx.Response(200, json=response),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        chart = client.get.wizard_chart(by_id="chart-1")
+        snapshot = json.dumps(chart.data, sort_keys=True)
+        ds = _dataset()
+        field = ds.fields.by_guid("g_reg" if same_field else "g_date")
+        update = chart.update.color_by_dimension(field).mode("save")
+        if same_field:
+            update.execute()
+        else:
+            with pytest.warns(UserWarning, match="saved value colors cannot be preserved") as warning:
+                update.execute()
+            assert len(warning) == 1
+        assert json.dumps(chart.data, sort_keys=True) == snapshot
+
+    assert recorder.paths() == ["/rpc/getWizardChart", "/rpc/updateWizardChart"]
+    payload = recorder.request_json(1)
+    assert payload["chartId"] == "chart-1"
+    assert payload["mode"] == "save"
+    data = cast(dict[str, object], payload["data"])
+    assert cast(dict[str, object], data["visualization"])["chartSettings"] == {"titleMode": "hide"}
+    colors = _request_colors(recorder, 1)
+    assert colors["items"] == [{"guid": field.guid, "datasetId": "ds-1"}]
+    settings = cast(dict[str, object], colors["settings"])
+    expected: dict[str, object] = {
+        "palette": "org-brand-2026",
+        "colorMode": "palette",
+        "reversed": True,
+        "futureSetting": "kept",
+    }
+    if same_field:
+        expected.update(
+            {"mountedColors": {"North": "#123456", "South": "1"}, "paletteManualValues": ["North", "South"]}
+        )
+    assert settings == expected
+
+
+def test_wizard_custom_palette_server_rejection_preserves_api_error() -> None:
+    recorder = _RecordedTransport(
+        {
+            "/rpc/createWizardChart": httpx.Response(
+                400,
+                json={"code": "TEST_PALETTE_NOT_FOUND", "message": "Palette cannot be used"},
+                headers={"x-request-id": "palette-invalid-1"},
+            )
+        }
+    )
+    with (
+        dl.DataLensClientEnterprise(
+            auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+        ) as client,
+        pytest.raises(dl.BadRequestError) as error,
+    ):
+        (
+            client.create.wizard_chart.pie(name="Sales", location=dl.EntryLocation.path("/Users/me"))
+            .dataset(_dataset())
+            .x(["Region"])
+            .y(["Amount"])
+            .palette(id="missing-brand-palette")
+            .build()
+        )
+
+    assert recorder.paths() == ["/rpc/createWizardChart"]
+    assert (error.value.context.status_code, error.value.context.code, error.value.context.request_id) == (
+        400,
+        "TEST_PALETTE_NOT_FOUND",
+        "palette-invalid-1",
+    )
+
+
 def test_chart_create_accepts_resource_objects_and_equivalent_location_refs() -> None:
     recorder = _RecordedTransport(
         {

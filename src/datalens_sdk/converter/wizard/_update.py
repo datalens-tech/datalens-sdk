@@ -32,6 +32,7 @@ from datalens_sdk.converter.wizard._assemble import (
     _project_field,
     _reconcile_area_measure_names,
     _record_field_roles,
+    _remove_duplicate_donut_category,
     _selected_layer,
     _slot_settings_structure,
     _sync_axis_modes,
@@ -745,6 +746,7 @@ def _apply_encodings_and_decorations(
     ):
         raise DataLensConfigurationError("Layered Wizard V1 encodings must be configured by add_layer().")
     if update.color_encoding is not None:
+        previous_visualization = update.chart.data.get("visualization")
         _apply_color_encoding(
             visualization,
             update.color_encoding,
@@ -752,6 +754,7 @@ def _apply_encodings_and_decorations(
             dataset_id=dataset_id,
             palette=update.colors_palette,
             non_measure_guids=non_measure_guids,
+            previous_visualization=previous_visualization if isinstance(previous_visualization, Mapping) else None,
         )
     elif update.colors_palette is not None:
         _apply_palette_to_visualization(
@@ -759,6 +762,8 @@ def _apply_encodings_and_decorations(
             update.colors_palette,
             normalizer=normalizer,
         )
+    if update.color_encoding is not None or update.colors_palette is not None:
+        _remove_duplicate_donut_category(visualization)
     if update.shape_encoding is not None:
         _apply_shape_encoding(
             visualization,

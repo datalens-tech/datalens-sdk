@@ -39,7 +39,7 @@ Factory: `client.create.wizard_chart.funnel(name=..., location=...)`
 | `label_mode()` | `*, mode: Literal['absolute', 'percent']` | CU |
 | `tooltip_percentage_base()` | `*, mode: Literal['auto', 'first', 'previous']` | CU |
 | `shape()` | `*, value: FunnelShape` | CU |
-| `palette()` | `*, id: PaletteId` | CU |
+| `palette()` | `*, id: PaletteId \| str` | CU |
 | `color_by_dimension()` | `field: Field` | CU |
 | `measure_format()` | `field: Field, *, format: Literal['number', 'percent'] \| None = None, precision: int \| None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] \| None = None, prefix: str \| None = None, postfix: str \| None = None, show_rank_delimiter: bool \| None = None` | CU |
 | `replace_formula()` | `field: Field, *, formula: str` | U |

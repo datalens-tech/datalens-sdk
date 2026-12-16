@@ -44,7 +44,7 @@ Factory: `client.create.wizard_chart.bar_100p(name=..., location=...)`
 | `grid()` | `slot_name: Literal['x', 'y'], *, enabled: bool, step: int \| None = None` | CU |
 | `hide_labels()` | `slot_name: Literal['x', 'y'], *, enabled: bool` | CU |
 | `nulls_mode()` | `slot_name: Literal['x'], *, mode: Literal['ignore', 'connect', 'as-0', 'use-previous']` | CU |
-| `palette()` | `*, id: PaletteId` | CU |
+| `palette()` | `*, id: PaletteId \| str` | CU |
 | `color_by_dimension()` | `field: Field` | CU |
 | `measure_format()` | `field: Field, *, format: Literal['number', 'percent'] \| None = None, precision: int \| None = None, unit: Literal['auto', 'k', 'm', 'b', 't'] \| None = None, prefix: str \| None = None, postfix: str \| None = None, show_rank_delimiter: bool \| None = None` | CU |
 | `replace_formula()` | `field: Field, *, formula: str` | U |

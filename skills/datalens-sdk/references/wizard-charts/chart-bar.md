@@ -44,7 +44,7 @@ Factory: `client.create.wizard_chart.bar(name=..., location=...)`
 | `grid()` | `slot_name: Literal['x', 'y'], *, enabled: bool, step: int \| None = None` | CU |
 | `hide_labels()` | `slot_name: Literal['x', 'y'], *, enabled: bool` | CU |
 | `nulls_mode()` | `slot_name: Literal['x'], *, mode: Literal['ignore', 'connect', 'as-0', 'use-previous']` | CU |
-| `palette()` | `*, id: PaletteId` | CU |
+| `palette()` | `*, id: PaletteId \| str` | CU |
 | `color_by_dimension()` | `field: Field` | CU |
 | `color_by_measure()` | `field: Field, *, mode: Literal['2-point', '3-point'] \| None = None, palette: GradientPaletteId \| None = None, reversed: bool \| None = None` | CU |
 | `color_by_measure_name()` | `*, colors_map: Mapping[Field, str] \| None = None` | CU |
