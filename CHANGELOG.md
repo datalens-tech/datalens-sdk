@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Add `client.create.lakehouse_job(...)` on Yandex Cloud for creating a Job
+  from YAML with local files and Python modules. Use `build()` to get its
+  operation or `build_and_wait()` to get the Job and operation IDs.
+
 ## 3.4.0 - 2026-12-16
 
 ### Added

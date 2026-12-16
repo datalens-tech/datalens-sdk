@@ -47,6 +47,8 @@ from datalens_sdk import (
     HtmlPageCreate,
     HtmlPageUpdate,
     JsonValue,
+    LakehouseJobCreate,
+    LakehouseJobCreated,
     LakehouseOperation,
     LakehouseOperationError,
     LakehouseTimestamp,
@@ -1049,6 +1051,20 @@ def test_sql_query_builders_parameters_and_run_results_are_visible_to_static_too
             else:
                 assert_type(statement, SqlQueryStatementError)
                 assert_type(statement.database_message, str | None)
+
+
+def test_lakehouse_job_creation_is_typed_for_yandex_cloud() -> None:
+    with DataLensClientYC(auth=None, transport=_transport()) as client:
+        builder = client.create.lakehouse_job(
+            config="job.yaml",
+            name="Example",
+            location=EntryLocation.collection("collection-1"),
+            cloud_environment_id="environment-1",
+        )
+        assert_type(builder.description("details"), LakehouseJobCreate)
+        if TYPE_CHECKING:
+            assert_type(builder.build(), LakehouseOperation)
+            assert_type(builder.build_and_wait(), LakehouseJobCreated)
 
 
 def test_lakehouse_operation_surface_is_visible_to_static_tools() -> None:

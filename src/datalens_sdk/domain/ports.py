@@ -76,6 +76,7 @@ if TYPE_CHECKING:
         SparkResourcePreset,
         SparkResourcePresetListOptions,
     )
+    from datalens_sdk.domain.specs.lakehouse_job import LakehouseJobCreateSpec
     from datalens_sdk.domain.specs.raw_resource import (
         RawCreateSpec,
         RawReplaceSpec,
@@ -92,6 +93,17 @@ if TYPE_CHECKING:
     from datalens_sdk.domain.workbook import Workbook, WorkbookCreate, WorkbookUpdate
     from datalens_sdk.serialization.artifacts import ArtifactPath
     from datalens_sdk.serialization.json_types import JsonObject
+
+
+@runtime_checkable
+class LakehouseJobOperations(Protocol):
+    def create_lakehouse_job(
+        self,
+        spec: LakehouseJobCreateSpec,
+        *,
+        deadline: float,
+        wait: bool,
+    ) -> LakehouseOperation: ...
 
 
 @runtime_checkable

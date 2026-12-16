@@ -336,6 +336,56 @@ tell which of them use the parameters. `url()` uses `ui_base_url`, which is
 `DataLensClientEnterprise`. See the
 [dashboard state reference](skills/datalens-sdk/references/dashboard-state.md).
 
+## Create a Lakehouse Job
+
+Use `DataLensClientYC` with a collection and a cloud environment. The endpoint must
+support `parseLakehouseJobConfig`, `createLakehouseJob` and `getLakehouseOperation`.
+The first two actions are not in the bundled OpenAPI specification yet.
+
+```python
+from datalens_sdk import DataLensClientYC, EntryLocation
+
+with DataLensClientYC() as client:
+    result = (
+        client.create.lakehouse_job(
+            config="jobs/example.yaml",
+            name="Example Job",
+            location=EntryLocation.collection("<collection-id>"),
+            cloud_environment_id="<cloud-environment-id>",
+        )
+        .description("Daily import")
+        .build_and_wait(timeout=600)
+    )
+    print(result.job_id, result.operation_id)
+```
+
+The service parses the UTF-8 YAML file (up to 32 KiB). The SDK resolves declared
+inputs and Python modules relative to the YAML directory, snapshots them and
+uploads only the requested content via signed HTTPS URLs. Each prepared file
+must be smaller than 5 GiB. Distinct content can total up to 10 GiB.
+
+**Keep modules in a dedicated directory.** A module directory is zipped recursively,
+including hidden files such as `.env` and `.git`. Symlinks inside it are rejected.
+A single Python file is zipped too. Existing ZIP files are sent unchanged.
+This fragment of `jobs/example.yaml` includes the contents of `jobs/job_modules/`:
+
+```yaml
+env:
+  python:
+    local-paths:
+      - job_modules
+```
+
+`build_and_wait()` budgets 600 seconds by default for submission and polling.
+Creation retries reuse the same idempotency key, including after uploads.
+Transient transport errors, HTTP 429 and 5xx responses are retried during
+creation and polling. If waiting fails, use the operation ID to inspect the
+result with `client.get.lakehouse_operation(by_id=...)`.
+
+Use `build()` instead to receive a bound `LakehouseOperation` immediately after
+submission. Call its `wait()` and check `error` before reading `response`.
+Each call to either builder method starts a new submission with a fresh key.
+
 ## Examples
 
 Runnable Yandex Cloud examples are available in [`examples/`](examples/):
