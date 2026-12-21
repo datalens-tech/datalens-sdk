@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 import logging
@@ -39,7 +39,6 @@ _DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
         521,
     }
 )
-_MAX_JOB_UPLOAD_RESPONSE = 16 << 20
 _SCREENSHOT_OPERATIONS = frozenset({"getChartScreenshot", "getDashScreenshot"})
 
 
@@ -177,20 +176,6 @@ class HTTPClientProtocol(Protocol):
 
 
 @runtime_checkable
-class PresignedUploadClient(Protocol):
-    """Optional transport capability for uploading bytes outside the DataLens API."""
-
-    def put_presigned(
-        self,
-        url: str,
-        *,
-        headers: Mapping[str, str],
-        content: Iterable[bytes],
-        timeout: float,
-    ) -> int: ...
-
-
-@runtime_checkable
 class _JSONResponseClient(Protocol):
     def post_json_with_metadata(
         self,
@@ -214,6 +199,15 @@ def _legacy_json_response(
     return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
+@dataclass(frozen=True, slots=True)
+class HTTPConnection:
+    """Borrowed HTTP resources for clients that need streaming access."""
+
+    client: httpx.Client
+    transport: httpx.BaseTransport | None
+    error_transformer: ErrorTransformerProtocol
+
+
 class DataLensHTTPClient:
     """Thin synchronous transport shared by the DataLens API namespaces."""
 
@@ -229,7 +223,6 @@ class DataLensHTTPClient:
         event_hooks: HTTPEventHooks | None = None,
         error_transformer: ErrorTransformerProtocol = DATALENS_ERROR_TRANSFORMER,
     ) -> None:
-        self._transport = transport
         self._installation = installation
         self._error_transformer = error_transformer
         self._client = httpx.Client(
@@ -242,36 +235,7 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
-
-    def put_presigned(
-        self,
-        url: str,
-        *,
-        headers: Mapping[str, str],
-        content: Iterable[bytes],
-        timeout: float,
-    ) -> int:
-        # Bypass client authentication, cookies, hooks, redirects and HTTPX URL logging.
-        try:
-            request = httpx.Request(
-                "PUT", url, headers=headers, content=content, extensions={"timeout": httpx.Timeout(timeout).as_dict()}
-            )
-            if self._transport is not None:
-                return self._send_upload(self._transport, request)
-            with httpx.HTTPTransport() as transport:
-                return self._send_upload(transport, request)
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError, OSError):
-            raise DataLensTransportError(
-                method="PUT", url="<presigned URL>", attempts=1, reason="Cannot upload file to Object Storage"
-            ) from None
-
-    @staticmethod
-    def _send_upload(transport: httpx.BaseTransport, request: httpx.Request) -> int:
-        response = transport.handle_request(request)
-        try:
-            return response.status_code
-        finally:
-            response.close()
+        self.connection = HTTPConnection(self._client, transport, error_transformer)
 
     def close(self) -> None:
         self._client.close()
@@ -358,10 +322,6 @@ class DataLensHTTPClient:
         code = payload.get("code")
         message = payload.get("message") or payload.get("error") or response.text or "Request failed"
         details = _api_error_details(payload.get("details"))
-        # A malformed upload challenge or an unexpected status can carry signed URLs.
-        if response.request.url.path.endswith("/rpc/createLakehouseJob") and b"presignedUrl" in response.content:
-            message = "Job creation request failed"
-            details = None
         return cls._response_error(
             APIErrorContext(
                 status_code=response.status_code,
@@ -515,19 +475,6 @@ class DataLensHTTPClient:
                 attempt_timeout = next_timeout
                 continue
 
-            if (
-                operation == "createLakehouseJob"
-                and response.status_code == 400
-                and len(response.content) > _MAX_JOB_UPLOAD_RESPONSE
-            ):
-                response.close()
-                raise self._transform_api_error(
-                    self._response_error(
-                        APIErrorContext(status_code=400, code=None, message="Job upload response exceeds 16 MiB"),
-                        response,
-                        attempts=attempt,
-                    )
-                )
             if response.status_code >= 400 and accept_response is not None:
                 candidate_payload: object | None = None
                 candidate_is_decoded = not response.content

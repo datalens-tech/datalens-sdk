@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 import hashlib
 from io import BytesIO
 import json
 import logging
 from pathlib import Path
 import tempfile
+from threading import Event
+import time
 from typing import Any
 from uuid import UUID
 from zipfile import ZipFile
@@ -18,6 +20,7 @@ from datalens_sdk import (
     DataLensClientEnterprise,
     DataLensClientYC,
     DataLensError,
+    DataLensJobTimeoutError,
     DataLensOperationTimeoutError,
     DataLensValidationError,
     EntryLocation,
@@ -28,7 +31,9 @@ from datalens_sdk import (
     StaticYCIAMAuthProvider,
 )
 from datalens_sdk.api import _job_files
+from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations
 from datalens_sdk.errors import DataLensAPIError, InvalidResponseError
+from datalens_sdk.http import DEFAULT_RETRY_POLICY, DataLensHTTPClient, ResponseAcceptancePredicate, RetryPolicy
 
 _PARSE = "/rpc/parseLakehouseJobConfig"
 _CREATE = "/rpc/createLakehouseJob"
@@ -107,7 +112,7 @@ def test_upload_snapshots_and_retry_identical_create(
     creates: list[bytes] = []
     uploaded: list[bytes] = []
     sleeps: list[float] = []
-    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     caplog.set_level(logging.INFO)
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -223,7 +228,7 @@ def test_symlinks_in_modules_fail_and_snapshots_are_cleaned(config: Path, monkey
     (config.parent / "link").symlink_to(config)
     with (
         pytest.raises(DataLensValidationError, match="Symlink"),
-        _job_files.prepare_files(config.parent, {"localModules": ["."]}, float("inf")),
+        _job_files.prepare_files(config.parent, JobFileDeclarations(modules=(".",)), float("inf")),
     ):
         pytest.fail("unexpected module")
     assert not list(config.parent.glob("datalens-job-*"))
@@ -233,7 +238,7 @@ def test_stable_module_archives_and_relative_symlink_resolution(config: Path, mo
     root = config.parent
     monkeypatch.setattr(tempfile, "tempdir", str(root))
     (root / "script.py").write_bytes(b"print(1)")
-    declarations = {"localModules": ["script.py", "."]}
+    declarations = JobFileDeclarations(modules=("script.py", "."))
     with _job_files.prepare_files(root, declarations, float("inf")) as first:
         single, package = first.by_hash.values()
         with ZipFile(single.file) as archive:
@@ -247,7 +252,7 @@ def test_stable_module_archives_and_relative_symlink_resolution(config: Path, mo
     (root / "dir/child").mkdir(parents=True)
     (root / "dir/script.py").write_bytes(b"nested")
     (root / "link").symlink_to("dir/child")
-    with _job_files.prepare_files(root, {"inputFiles": ["link/../script.py"]}, float("inf")) as files:
+    with _job_files.prepare_files(root, JobFileDeclarations(inputs=("link/../script.py",)), float("inf")) as files:
         assert next(iter(files.by_hash.values())).file.read_bytes() == b"nested"
 
 
@@ -257,7 +262,7 @@ def test_file_limits_count_only_distinct_content(config: Path, monkeypatch: pyte
     root = config.parent
     (root / "a").write_bytes(b"ab")
     (root / "b").write_bytes(b"ab")
-    declarations = {"inputFiles": ["a", "b"]}
+    declarations = JobFileDeclarations(inputs=("a", "b"))
     with _job_files.prepare_files(root, declarations, float("inf")) as files:
         assert files.size == 2
         assert len(files.by_hash) == 1
@@ -348,7 +353,13 @@ def test_bad_create_response(config: Path, response: httpx.Response) -> None:
         httpx.Response(200, json={**_PENDING, "done": True, "error": {"code": 13, "message": "cloud-token"}}),
     ],
 )
-def test_wait_failure_reports_operation(config: Path, poll: httpx.Response) -> None:
+def test_wait_failure_reports_operation(
+    config: Path,
+    poll: httpx.Response,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _GET:
             return poll
@@ -371,30 +382,54 @@ def test_poll_timeout_identifies_operation(config: Path) -> None:
 
 def test_wait_retries_transient_failures_with_backoff(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     delays: list[float] = []
-    monkeypatch.setattr("datalens_sdk.http.time.sleep", delays.append)
-    statuses = iter([429, 500, 502, 503, 599, 200])
+    monkeypatch.setattr(time, "sleep", delays.append)
+    statuses = iter([429, 500, 502, 503, 599, 200, 200])
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _GET:
             assert json.loads(request.content) == {"operationId": "op"}
-            return httpx.Response(next(statuses), json=_DONE)
+            status = next(statuses)
+            return httpx.Response(status, json=_PENDING if len(delays) == 6 else _DONE)
         return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
 
     with _client(handle) as client:
         assert _builder(client, config).build_and_wait() == LakehouseJobCreated("job", "op")
-    assert delays == [1, 2, 4, 8, 10]
+    assert delays == [1, 2, 4, 8, 10, 10, 1]
 
 
-def test_short_timeout_caps_poll_attempts(config: Path) -> None:
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "sleep", advance)
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize(("timeout", "expected"), [(0.5, []), (1.5, [1.0]), (4.0, [1.0, 3.0])])
+def test_short_timeout_caps_poll_attempts(
+    config: Path,
+    timeout: float,
+    expected: list[float],
+) -> None:
+    polls = []
+
     def handle(request: httpx.Request) -> httpx.Response:
-        assert 0 < request.extensions["timeout"]["read"] <= 0.5
+        assert 0 < request.extensions["timeout"]["read"] <= timeout - time.monotonic()
         if request.url.path == _GET:
+            polls.append(time.monotonic())
             return httpx.Response(503)
         return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
 
     with _client(handle) as client, pytest.raises(DataLensOperationTimeoutError) as error:
-        _builder(client, config).build_and_wait(timeout=0.5)
+        _builder(client, config).build_and_wait(timeout=timeout)
     assert error.value.operation_id == "op"
+    assert polls == expected
+    assert time.monotonic() == timeout
 
 
 def test_timed_out_operation_can_be_refreshed(config: Path) -> None:
@@ -426,7 +461,7 @@ def test_wrong_status_never_logs_signed_urls(config: Path, caplog: pytest.LogCap
 
 
 def test_oversized_upload_challenge_keeps_http_error(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("datalens_sdk.http._MAX_JOB_UPLOAD_RESPONSE", 20)
+    monkeypatch.setattr("datalens_sdk.lakehouse_job_http._MAX_JOB_UPLOAD_RESPONSE", 20)
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _PARSE:
@@ -439,3 +474,393 @@ def test_oversized_upload_challenge_keeps_http_error(config: Path, monkeypatch: 
         _builder(client, config).build()
     assert error.value.context.status_code == 400
     assert error.value.context.request_id == "request-1"
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("status", [429, 503, None])
+def test_create_retries_until_deadline(config: Path, status: int | None) -> None:
+    attempts: list[float] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        attempts.append(time.monotonic())
+        if status is None:
+            raise httpx.ReadError("reset")
+        return httpx.Response(status)
+
+    with _client(handle) as client, pytest.raises(DataLensJobTimeoutError):
+        _builder(client, config).build(timeout=2)
+    assert attempts == [0, 1]
+    assert time.monotonic() == 2
+
+
+@pytest.mark.usefixtures("clock")
+def test_last_pending_operation_survives_timeout(config: Path) -> None:
+    polls = iter(
+        [
+            httpx.Response(200, json={**_PENDING, "metadata": {"step": 2}}),
+            httpx.Response(503),
+            httpx.Response(200, json=_DONE),
+        ]
+    )
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _GET:
+            return next(polls)
+        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+
+    with _client(handle) as client:
+        with pytest.raises(DataLensOperationTimeoutError) as error:
+            _builder(client, config).build_and_wait(timeout=3)
+        assert error.value.last_operation.metadata == {"step": 2}
+        assert error.value.last_operation.refresh().done
+
+
+def test_slow_auth_cannot_send_after_deadline(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    release = Event()
+    finished = Event()
+    calls = []
+
+    def headers(_: StaticYCIAMAuthProvider) -> dict[str, str]:
+        release.wait(5)
+        finished.set()
+        return {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(StaticYCIAMAuthProvider, "get_headers", headers)
+    with _client(handle) as client:
+        try:
+            with pytest.raises(DataLensJobTimeoutError):
+                _builder(client, config).build(timeout=0.1)
+            assert not finished.is_set()
+        finally:
+            release.set()
+        assert finished.wait(2)
+    assert not calls
+
+
+@pytest.mark.parametrize("uploads", [[], "invalid", [{"sha256": "abc"}]])
+@pytest.mark.parametrize("body_id", [None, "body-id", "bad id"])
+def test_malformed_upload_instructions_keep_http_context(
+    config: Path,
+    uploads: object,
+    body_id: str | None,
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        return httpx.Response(
+            400, headers={"x-request-id": "header-id"}, json={**_required(uploads).json(), "requestId": body_id}
+        )
+
+    with _client(handle) as client, pytest.raises(InvalidResponseError) as error:
+        _builder(client, config).build()
+    assert error.value.context.response_status_code == 400
+    assert error.value.context.request_id == ("body-id" if body_id == "body-id" else "header-id")
+    assert error.value.context.request_method == "POST"
+
+
+@pytest.mark.parametrize("path", [_PARSE, _CREATE, _GET])
+@pytest.mark.parametrize("message", [_URL, "cloud-token", "invalid\x00message"])
+@pytest.mark.usefixtures("clock")
+def test_sensitive_errors_are_sanitized(
+    config: Path,
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+    message: str,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != path:
+            return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        payload = {"message": message, "requestId": _URL, "code": "cloud-token", "details": {"presignedUrl": _URL}}
+        content = json.dumps(payload).replace("presignedUrl", r"presigned\u0055rl")
+        return httpx.Response(403, content=content, headers={"x-request-id": "cloud-token"})
+
+    with _client(handle) as client, pytest.raises(DataLensError) as error:
+        _builder(client, config).build_and_wait()
+    failure = error.value.__cause__ if path == _GET else error.value
+    assert isinstance(failure, DataLensAPIError)
+    assert failure.context.details is None
+    assert failure.context.request_id is None
+    assert failure.context.code is None
+    for secret in ("secret-value", "cloud-token", "invalid\x00message"):
+        assert secret not in str(failure)
+        assert secret not in caplog.text
+
+
+class _Stream(httpx.SyncByteStream):
+    def __init__(self, chunks: Iterator[bytes]) -> None:
+        self.chunks = chunks
+        self.closed = False
+
+    def __iter__(self) -> Iterator[bytes]:
+        return self.chunks
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("case", ["large", "length", "idle", "interrupted", "progress"])
+def test_upload_response_stream_limits(
+    config: Path,
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("datalens_sdk.lakehouse_job_http._MAX_JOB_UPLOAD_RESPONSE", 32)
+    calls = []
+
+    def chunks() -> Iterator[bytes]:
+        if case == "length":
+            pytest.fail("oversized Content-Length should prevent reading the body")
+        if case == "progress":
+            for part in (b'{"message":', b'"a   b"}'):
+                time.sleep(0.75)
+                yield part
+            return
+        yield b"x" * 16
+        if case == "interrupted":
+            raise httpx.ReadTimeout("stalled")
+        if case == "idle":
+            time.sleep(1.1)
+            yield b"x"
+        else:
+            yield b"x" * 17
+        pytest.fail("response limit should stop the stream")
+
+    stream = _Stream(chunks())
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        headers = {"x-request-id": "req"}
+        if case == "length":
+            headers["content-length"] = "33"
+        return httpx.Response(400, headers=headers, stream=stream)
+
+    with _client(handle) as client, pytest.raises(DataLensAPIError) as error:
+        _builder(client, config).build()
+    assert stream.closed
+    assert calls == [_PARSE, _CREATE]
+    assert error.value.context.status_code == 400
+    assert error.value.context.request_id == "req"
+    if case == "progress":
+        assert error.value.context.message == "a b"
+
+
+@pytest.mark.parametrize("group", ["inputFiles", "localModules"])
+def test_parent_replaced_after_resolution(
+    config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    group: str,
+) -> None:
+    base = config.parent / "jobs"
+    source = base / "src"
+    source.mkdir(parents=True)
+    (source / "script.py").write_text("original")
+    (config.parent / "script.py").write_text("outside")
+    yaml = base / "job.yaml"
+    yaml.write_bytes(config.read_bytes())
+    resolve = _job_files._resolve
+
+    def swap(root: Path, name: str) -> Path:
+        path = resolve(root, name)
+        source.rename(base / "saved")
+        source.symlink_to(config.parent)
+        return path
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == _PARSE
+        return httpx.Response(200, json={group: [{"path": "src/script.py" if group == "inputFiles" else "src"}]})
+
+    monkeypatch.setattr(_job_files, "_resolve", swap)
+    with _client(handle) as client, pytest.raises(DataLensValidationError):
+        _builder(client, yaml).build()
+
+
+def test_stalled_error_body_keeps_status_even_if_transport_ignores_timeout(config: Path) -> None:
+    released = Event()
+    calls = []
+
+    def chunks() -> Iterator[bytes]:
+        yield b"{"
+        released.wait(5)
+        yield b"}"
+
+    stream = _Stream(chunks())
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        return httpx.Response(400, headers={"x-request-id": "interrupted"}, stream=stream)
+
+    try:
+        with _client(handle) as client, pytest.raises(DataLensAPIError) as error:
+            _builder(client, config).build(timeout=2.5)
+        assert error.value.context.status_code == 400
+        assert error.value.context.request_id == "interrupted"
+        assert calls == [_PARSE, _CREATE]
+        assert stream.closed
+    finally:
+        released.set()
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_rpcs_share_the_session_and_signed_put_skips_hooks(config: Path) -> None:
+    requests: list[httpx.Request] = []
+    observed: list[str] = []
+    digest = hashlib.sha256(config.read_bytes()).hexdigest()
+    challenge = _required([{"sha256": digest, "presignedUrl": _URL}])
+    creates = iter([challenge, httpx.Response(200, json=_PENDING)])
+
+    def hook(event: httpx.Request | httpx.Response) -> None:
+        assert isinstance(event, httpx.Request)
+        observed.append(event.url.path)
+        event.headers["x-private"] = "sdk"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "PUT":
+            assert not {"x-private", "authorization", "cookie", "x-dl-api-version"}.intersection(request.headers)
+            return httpx.Response(204)
+        assert request.url.host == "storage.example"
+        assert request.headers["authorization"] == "Bearer cloud-token"
+        assert request.headers["x-private"] == "sdk"
+        assert "x-dl-api-version" in request.headers
+        if request.url.path == _PARSE:
+            return httpx.Response(
+                200, json={"inputFiles": [{"path": "job.yaml"}]}, headers={"set-cookie": "session=hidden; Path=/"}
+            )
+        assert request.headers["cookie"] == "session=hidden"
+        return next(creates) if request.url.path == _CREATE else httpx.Response(200, json=_DONE)
+
+    with DataLensClientYC(
+        auth=_AUTH,
+        base_url="https://storage.example",
+        transport=httpx.MockTransport(handler),
+        event_hooks={"request": [hook]},
+    ) as client:
+        assert _builder(client, config).build_and_wait().job_id == "job"
+        assert client.get.lakehouse_operation(by_id="op").done
+    assert observed == [_PARSE, _CREATE, _CREATE, _GET, _GET]
+    assert [r.method for r in requests] == ["POST", "POST", "PUT", "POST", "POST", "POST"]
+
+
+def test_job_does_not_close_injected_session_or_change_normal_rpc_errors(config: Path) -> None:
+    class Transport(httpx.MockTransport):
+        closed = 0
+
+        def close(self) -> None:
+            self.closed += 1
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        return httpx.Response(403, json={"message": "denied", "details": {"role": "viewer"}})
+
+    transport = Transport(handler)
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        transport=transport,
+    ) as shared:
+        with DataLensClientYC(http_client=shared) as client, pytest.raises(DataLensAPIError) as job:
+            _builder(client, config).build()
+        assert job.value.context.details is None
+        assert transport.closed == 0
+        with pytest.raises(DataLensAPIError) as other:
+            shared.post_json(_GET, {"operationId": "op"})
+        assert other.value.context.details == {"role": "viewer"}
+    assert transport.closed == 1
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_supports_custom_json_client_and_uploads(config: Path) -> None:
+    calls: list[str] = []
+    digest = hashlib.sha256(config.read_bytes()).hexdigest()
+
+    class Injected:
+        def post_json(
+            self,
+            path: str,
+            body: Mapping[str, object],
+            *,
+            retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
+            accept_response: ResponseAcceptancePredicate | None = None,
+        ) -> dict[str, object]:
+            calls.append(path)
+            assert retry_policy.max_attempts == 1
+            if path == _PARSE:
+                return {"inputFiles": [{"path": "job.yaml"}]}
+            if path == _GET:
+                assert body == {"operationId": "op"}
+                return dict(_DONE)
+            if calls.count(_CREATE) == 1:
+                raw: dict[str, object] = _required([{"sha256": digest, "presignedUrl": _URL}]).json()
+                assert accept_response is not None
+                assert accept_response(400, raw)
+                return raw
+            return dict(_PENDING)
+
+        post_json_object = post_json
+
+        def put_presigned(
+            self,
+            url: str,
+            *,
+            headers: Mapping[str, str],
+            content: Iterable[bytes],
+            timeout: float,
+        ) -> int:
+            calls.append("PUT")
+            assert url == _URL
+            assert b"".join(content) == config.read_bytes()
+            assert headers == {"content-length": str(config.stat().st_size)}
+            return 204
+
+    with DataLensClientYC(http_client=Injected()) as client:
+        assert _builder(client, config).build_and_wait().job_id == "job"
+    assert calls == [_PARSE, _CREATE, "PUT", _CREATE, _GET]
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_retries_before_applying_custom_error_transformer(config: Path) -> None:
+    failures: list[DataLensAPIError] = []
+    statuses = iter([503, 403])
+
+    class Transformer:
+        def transform(self, exception: DataLensAPIError) -> Exception:
+            failures.append(exception)
+            return DataLensError("transformed")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        return httpx.Response(next(statuses), json={"message": _URL, "requestId": "request-2"})
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://example.test",
+            transport=httpx.MockTransport(handler),
+            error_transformer=Transformer(),
+        ) as shared,
+        DataLensClientYC(http_client=shared) as client,
+        pytest.raises(DataLensError, match="transformed"),
+    ):
+        _builder(client, config).build()
+    assert len(failures) == 1
+    assert failures[0].context.attempts == 2
+    assert failures[0].context.status_code == 403
+    assert failures[0].context.request_id == "request-2"
+    assert "secret-value" not in str(failures[0])

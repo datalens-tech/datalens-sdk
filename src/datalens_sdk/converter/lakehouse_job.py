@@ -7,7 +7,12 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from datalens_sdk.domain.specs.lakehouse_job import LakehouseJobCreateSpec
+from datalens_sdk.domain.specs.lakehouse_job import (
+    JobFileDeclarations,
+    JobFileMetadata,
+    JobFilesMetadata,
+    LakehouseJobCreateSpec,
+)
 from datalens_sdk.errors import translate_invalid_response_error
 
 _UPLOAD_TYPE = "type.googleapis.com/yandex.cloud.priv.lakehouse.platform.v1.jobs.FileUploadsRequired"
@@ -34,23 +39,23 @@ class FileUpload(BaseModel):
 _UPLOADS = TypeAdapter(list[FileUpload])
 
 
-def file_declarations(raw: object) -> dict[str, list[str]]:
+def file_declarations(raw: object) -> JobFileDeclarations:
     try:
         declarations = _Declarations.model_validate(raw)
     except ValidationError:
         raise translate_invalid_response_error(
             operation="parseLakehouseJobConfig", reason="invalid Job file declarations"
         ) from None
-    return {
-        "inputFiles": [item.path for item in declarations.inputs],
-        "localModules": [item.path for item in declarations.modules],
-    }
+    return JobFileDeclarations(
+        inputs=tuple(item.path for item in declarations.inputs),
+        modules=tuple(item.path for item in declarations.modules),
+    )
 
 
 def create_payload(
     spec: LakehouseJobCreateSpec,
     config: str,
-    metadata: dict[str, list[dict[str, str]]],
+    metadata: JobFilesMetadata,
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "collectionId": spec.collection_id,
@@ -61,9 +66,17 @@ def create_payload(
     }
     if spec.description:
         payload["description"] = spec.description
-    if metadata:
-        payload["filesMetadata"] = metadata
+    if metadata.inputs or metadata.modules:
+        payload["filesMetadata"] = {
+            key: [_file_metadata(item) for item in items]
+            for key, items in (("inputFiles", metadata.inputs), ("localModules", metadata.modules))
+            if items
+        }
     return payload
+
+
+def _file_metadata(item: JobFileMetadata) -> dict[str, str]:
+    return {"path": item.path, "sha256": item.sha256, "sizeBytes": str(item.size)}
 
 
 def upload_detail(status: int, payload: object) -> Mapping[str, object] | None:

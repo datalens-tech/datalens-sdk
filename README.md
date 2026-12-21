@@ -363,6 +363,8 @@ The service parses the UTF-8 YAML file (up to 32 KiB). The SDK resolves declared
 inputs and Python modules relative to the YAML directory, snapshots them and
 uploads only the requested content via signed HTTPS URLs. Each prepared file
 must be smaller than 5 GiB. Distinct content can total up to 10 GiB.
+Local files require descriptor-relative file access and symlink protection
+(`dir_fd` and `O_NOFOLLOW`, available on Linux and macOS).
 
 **Keep modules in a dedicated directory.** A module directory is zipped recursively,
 including hidden files such as `.env` and `.git`. Symlinks inside it are rejected.
@@ -379,8 +381,13 @@ env:
 `build_and_wait()` budgets 600 seconds by default for submission and polling.
 Creation retries reuse the same idempotency key, including after uploads.
 Transient transport errors, HTTP 429 and 5xx responses are retried during
-creation and polling. If waiting fails, use the operation ID to inspect the
-result with `client.get.lakehouse_operation(by_id=...)`.
+creation and polling. The first poll runs after one second. Transient errors
+double the delay up to ten seconds. A pending response resets it to one second.
+
+If submission times out before the SDK receives an operation, it raises
+`DataLensJobTimeoutError`. A timeout while polling raises
+`DataLensOperationTimeoutError`. Use `error.last_operation.refresh()` or
+`client.get.lakehouse_operation(by_id=error.operation_id)` to check the result.
 
 Use `build()` instead to receive a bound `LakehouseOperation` immediately after
 submission. Call its `wait()` and check `error` before reading `response`.

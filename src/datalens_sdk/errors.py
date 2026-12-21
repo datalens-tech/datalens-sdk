@@ -36,6 +36,10 @@ class DataLensConfigurationError(DataLensError):
     """The client is missing configuration required for an operation."""
 
 
+class DataLensJobTimeoutError(DataLensError, TimeoutError):
+    """The Job submission deadline expired before an operation was available."""
+
+
 class DataLensOperationTimeoutError(DataLensError, TimeoutError):
     """A Lakehouse operation remained pending past the local polling deadline."""
 
