@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 import logging
@@ -201,9 +199,6 @@ def _legacy_json_response(
     return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
-_JSONSender = Callable[[Mapping[str, object]], dict[str, object]]
-
-
 @dataclass(frozen=True, slots=True)
 class HTTPConnection:
     """Borrowed HTTP resources for clients that need streaming access."""
@@ -211,22 +206,6 @@ class HTTPConnection:
     client: httpx.Client
     transport: httpx.BaseTransport | None
     error_transformer: ErrorTransformerProtocol
-    _sender: ContextVar[tuple[str, _JSONSender] | None] = field(
-        default_factory=lambda: ContextVar("json_sender", default=None), init=False, repr=False, compare=False
-    )
-
-    @contextmanager
-    def use_sender(
-        self,
-        path: str,
-        send: _JSONSender | None,
-    ) -> Iterator[None]:
-        """Keep post_json overrides in the call chain for a specialized, request-local sender."""
-        token = self._sender.set((path, send) if send is not None else None)
-        try:
-            yield
-        finally:
-            self._sender.reset(token)
 
 
 class DataLensHTTPClient:
@@ -371,11 +350,6 @@ class DataLensHTTPClient:
         retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> object | None:
-        sender = self.connection._sender.get()
-        if sender is not None and sender[0] == path:
-            # A hook may issue an unrelated request on this same connection and path.
-            with self.connection.use_sender(path, None):
-                return sender[1](body)
         return self._post_json_response(path, body, retry_policy=retry_policy, accept_response=accept_response).payload
 
     def post_json_with_metadata(

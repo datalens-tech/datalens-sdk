@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 import hashlib
+import logging
 import os
 from pathlib import Path
 import stat
@@ -16,8 +17,9 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from datalens_sdk._job_deadline import remaining
 from datalens_sdk.api._job_paths import JobSource, open_root
 from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations, JobFileMetadata, JobFilesMetadata
-from datalens_sdk.errors import DataLensValidationError
+from datalens_sdk.errors import DataLensError, DataLensValidationError
 
+_LOGGER = logging.getLogger(__name__)
 _MAX_YAML = 32 << 10
 _MAX_FILE = (5 << 30) - 1
 _MAX_TOTAL = 10 << 30
@@ -89,11 +91,11 @@ def prepare_files(
     if not declarations.inputs and not declarations.modules:
         yield files
         return
-    with TemporaryDirectory(prefix="datalens-job-") as directory:
+    with _snapshot_directory() as directory:
         try:
             base = root.resolve(strict=True)
             with open_root(base, root_info) as directory_source:
-                source = _Sources(directory_source, Path(directory).resolve(), deadline)
+                source = _Sources(directory_source, directory, deadline)
                 files.metadata = JobFilesMetadata(
                     inputs=source.prepare(files, declarations.inputs, module=False),
                     modules=source.prepare(files, declarations.modules, module=True),
@@ -103,6 +105,22 @@ def prepare_files(
         except (OSError, RuntimeError) as exc:
             raise DataLensValidationError(f"Cannot prepare Job files: {exc}") from exc
         yield files
+
+
+@contextmanager
+def _snapshot_directory() -> Iterator[Path]:
+    try:
+        directory = TemporaryDirectory(prefix="datalens-job-")
+    except OSError as exc:
+        raise DataLensError("Cannot create a temporary directory for Job files") from exc
+    try:
+        yield Path(directory.name).resolve()
+    finally:
+        try:
+            directory.cleanup()
+        except OSError:
+            # Create may already have succeeded. Retrying would use a new key.
+            _LOGGER.warning("Cannot remove temporary Job files in %s", directory.name)
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import hashlib
 from io import BytesIO
 import json
@@ -11,6 +11,7 @@ import tempfile
 from threading import Event
 import time
 from typing import IO, Any
+from unittest.mock import patch
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -20,6 +21,7 @@ import pytest
 from datalens_sdk import (
     DataLensClientEnterprise,
     DataLensClientYC,
+    DataLensConfigurationError,
     DataLensError,
     DataLensJobTimeoutError,
     DataLensOperationTimeoutError,
@@ -829,12 +831,7 @@ def test_job_does_not_close_injected_session_or_change_normal_rpc_errors(config:
     assert transport.closed == 1
 
 
-class _InjectedJobClient:
-    def __init__(self, config: Path) -> None:
-        self.calls: list[str] = []
-        self.data = config.read_bytes()
-        self.digest = hashlib.sha256(self.data).hexdigest()
-
+class _JSONOnlyClient:
     def post_json(
         self,
         path: str,
@@ -843,43 +840,17 @@ class _InjectedJobClient:
         retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> dict[str, object]:
-        self.calls.append(path)
-        assert retry_policy.max_attempts == 1
-        if path == _PARSE:
-            return {"inputFiles": [{"path": "job.yaml"}]}
-        if path == _GET:
-            assert body == {"operationId": "op"}
-            return dict(_DONE)
-        if self.calls.count(_CREATE) == 1:
-            raw: dict[str, object] = _required([{"sha256": self.digest, "presignedUrl": _URL}]).json()
-            assert accept_response is not None
-            assert accept_response(400, raw)
-            return raw
-        return dict(_PENDING)
+        assert path == _GET
+        return dict(_DONE)
 
     post_json_object = post_json
 
-    def put_presigned(
-        self,
-        url: str,
-        *,
-        headers: Mapping[str, str],
-        content: Iterable[bytes],
-        timeout: float,
-    ) -> int:
-        self.calls.append("PUT")
-        assert url == _URL
-        assert b"".join(content) == self.data
-        assert headers == {"content-length": str(len(self.data))}
-        return 204
 
-
-@pytest.mark.usefixtures("clock")
-def test_job_supports_custom_json_client_and_uploads(config: Path) -> None:
-    injected = _InjectedJobClient(config)
-    with DataLensClientYC(http_client=injected) as client:
-        assert _builder(client, config).build_and_wait().job_id == "job"
-    assert injected.calls == [_PARSE, _CREATE, "PUT", _CREATE, _GET]
+def test_json_only_client_can_use_other_apis(config: Path) -> None:
+    with DataLensClientYC(http_client=_JSONOnlyClient()) as client:
+        with pytest.raises(DataLensConfigurationError, match="transport="):
+            _builder(client, config).build()
+        assert client.get.lakehouse_operation(by_id="op").done
 
 
 class _TestTransformer:
@@ -919,25 +890,6 @@ def test_job_retries_before_applying_custom_error_transformer(config: Path) -> N
     assert failures[0].context.status_code == 403
     assert failures[0].context.request_id == "request-2"
     assert "secret-value" not in str(failures[0])
-
-
-@pytest.mark.usefixtures("clock")
-def test_deadline_is_checked_after_request_hooks(config: Path) -> None:
-    sent: list[str] = []
-
-    def pause(event: httpx.Request | httpx.Response) -> None:
-        if event.url.path == _CREATE:
-            time.sleep(2)
-
-    def send(request: httpx.Request) -> httpx.Response:
-        sent.append(request.url.path)
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _DONE)
-
-    with DataLensClientYC(auth=_AUTH, transport=httpx.MockTransport(send), event_hooks={"request": [pause]}) as client:
-        with pytest.raises(DataLensJobTimeoutError):
-            _builder(client, config).build(timeout=1)
-        assert sent == [_PARSE]
-        assert client.get.lakehouse_operation(by_id="op").done
 
 
 @pytest.mark.usefixtures("clock")
@@ -1042,7 +994,7 @@ class _WrappedClient(DataLensHTTPClient):
         return super().post_json(path, body, retry_policy=retry_policy, accept_response=accept_response)
 
 
-def test_wrapped_json_client_keeps_put_transport(config: Path) -> None:
+def test_job_bypasses_json_overrides_but_keeps_put_transport(config: Path) -> None:
     digest = hashlib.sha256(config.read_bytes()).hexdigest()
     replies = iter([_required([{"sha256": digest, "presignedUrl": _URL}]), httpx.Response(200, json=_DONE)])
     uploads = []
@@ -1059,7 +1011,7 @@ def test_wrapped_json_client_keeps_put_transport(config: Path) -> None:
     assert isinstance(shared, _WrappedClient)
     with shared, DataLensClientYC(http_client=shared) as client:
         assert _builder(client, config).build_and_wait().job_id == "job"
-        assert shared.observed == [_PARSE, _CREATE, _CREATE]
+        assert shared.observed == []
     assert uploads == [config.read_bytes()]
 
 
@@ -1115,18 +1067,21 @@ def test_subclass_uses_job_response_checks(
     assert "secret-value" not in str(error.value)
     assert "secret-value" not in caplog.text
     if isinstance(shared, _WrappedClient):
-        assert shared.observed == [_PARSE, _CREATE]
+        assert shared.observed == []
 
 
 def _shared_client(
     client_type: type[DataLensHTTPClient],
     handle: Callable[[httpx.Request], httpx.Response],
+    *,
+    request_hooks: list[Callable[[httpx.Request | httpx.Response], object]] | None = None,
 ) -> DataLensHTTPClient:
     shared = client_type(
         installation="yacloud",
         sdk_version="test",
         base_url="https://example.test",
         transport=httpx.MockTransport(handle),
+        event_hooks={"request": request_hooks or []},
     )
     if isinstance(shared, _WrappedClient):
         shared.observed = []
@@ -1134,10 +1089,11 @@ def _shared_client(
 
 
 @pytest.mark.usefixtures("clock")
-def test_hook_added_after_initialization_cannot_send_late_create(config: Path) -> None:
+@pytest.mark.parametrize("late_hook", [False, True])
+def test_deadline_is_checked_after_request_hooks(config: Path, late_hook: bool) -> None:
     sent = []
 
-    def pause(request: httpx.Request) -> None:
+    def pause(request: httpx.Request | httpx.Response) -> None:
         if request.url.path == _CREATE:
             time.sleep(2)
 
@@ -1145,9 +1101,11 @@ def test_hook_added_after_initialization_cannot_send_late_create(config: Path) -
         sent.append(request.url.path)
         return httpx.Response(200, json={} if request.url.path == _PARSE else _DONE)
 
-    with _shared_client(DataLensHTTPClient, send) as shared, DataLensClientYC(http_client=shared) as client:
+    shared = _shared_client(DataLensHTTPClient, send, request_hooks=[] if late_hook else [pause])
+    with shared, DataLensClientYC(http_client=shared) as client:
         hooks = shared.connection.client.event_hooks["request"]
-        hooks.append(pause)
+        if late_hook:
+            hooks.append(pause)
         with pytest.raises(DataLensJobTimeoutError):
             _builder(client, config).build(timeout=1)
         assert sent == [_PARSE]
@@ -1275,3 +1233,75 @@ def test_nested_call_to_same_path_uses_normal_http_client(config: Path) -> None:
     with _shared_client(DataLensHTTPClient, handle) as shared, DataLensClientYC(http_client=shared) as client:
         shared.connection.client.event_hooks["request"].append(hook)
         assert _builder(client, config).build_and_wait().job_id == "job"
+
+
+@pytest.mark.usefixtures("clock")
+def test_parse_uses_remaining_job_budget(config: Path) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            assert request.extensions["timeout"]["read"] == 90
+            time.sleep(31)
+            return httpx.Response(200, json={})
+        assert request.extensions["timeout"]["read"] <= 59
+        return httpx.Response(200, json=_DONE)
+
+    with _client(handle) as client:
+        assert _builder(client, config).build_and_wait(timeout=90).job_id == "job"
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_cleanup_failure_preserves_create_outcome(
+    config: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={"inputFiles": [{"path": "job.yaml"}]})
+        return httpx.Response(status, json=_DONE if status == 200 else {"message": "denied"})
+
+    monkeypatch.setattr(tempfile.TemporaryDirectory, "cleanup", _fail_after_cleanup)
+    with _client(handle) as client:
+        if status == 200:
+            assert _builder(client, config).build_and_wait() == LakehouseJobCreated("job", "op")
+        else:
+            with pytest.raises(DataLensAPIError) as error:
+                _builder(client, config).build()
+            assert error.value.context.status_code == status
+    assert "Cannot remove temporary Job files" in caplog.text
+
+
+_original_cleanup = tempfile.TemporaryDirectory.cleanup
+
+
+def _fail_after_cleanup(directory: tempfile.TemporaryDirectory[str]) -> None:
+    _original_cleanup(directory)
+    raise PermissionError("locked file")
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("bypass", [False, True])
+def test_upload_obeys_https_proxy_without_logging_url(
+    config: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    bypass: bool,
+) -> None:
+    proxy = "http://proxy.example:3128"
+    for key in ("https_proxy", "no_proxy", "all_proxy", "ALL_PROXY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", proxy)
+    monkeypatch.setenv("NO_PROXY", "storage.example" if bypass else "other.example")
+    caplog.set_level(logging.DEBUG)
+    probe = _SessionProbe(config)
+    with (
+        DataLensClientYC(
+            auth=_AUTH, base_url="https://storage.example", event_hooks={"request": [probe.hook]}
+        ) as client,
+        patch.object(httpx.HTTPTransport, "handle_request", side_effect=probe.handler),
+        patch("httpx.HTTPTransport", return_value=httpx.MockTransport(probe.handler)) as storage,
+    ):
+        assert _builder(client, config).build_and_wait().job_id == "job"
+    storage.assert_called_once_with(proxy=None if bypass else proxy)
+    assert "secret-value" not in caplog.text

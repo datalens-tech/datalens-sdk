@@ -11,7 +11,9 @@ from datalens_sdk.converter.lakehouse_job import (
     FileUpload,
     create_payload,
     file_declarations,
+    file_uploads,
     parse_payload,
+    upload_detail,
 )
 from datalens_sdk.converter.lakehouse_operation import LakehouseOperationConverter, LakehouseOperationDtoModule
 from datalens_sdk.domain.lakehouse_job import LakehouseJobCreationError
@@ -25,7 +27,7 @@ from datalens_sdk.errors import (
     DataLensValidationError,
     translate_invalid_response_error,
 )
-from datalens_sdk.lakehouse_job_http import LakehouseJobHTTPClient
+from datalens_sdk.lakehouse_job_http import JobRPC, LakehouseJobHTTPClient
 
 
 class LakehouseJobAPI:
@@ -37,14 +39,24 @@ class LakehouseJobAPI:
         payload: dict[str, object],
         deadline: float,
     ) -> dict[str, object]:
-        return self._client.parse(payload, deadline)
+        return self._client.call_rpc(JobRPC.PARSE, payload, deadline)
 
     def create(
         self,
         payload: dict[str, object],
         deadline: float,
     ) -> dict[str, object] | list[FileUpload]:
-        return self._client.create(payload, deadline)
+        uploads: list[FileUpload] = []
+
+        def accept_uploads(status: int, body: object) -> bool:
+            detail = upload_detail(status, body)
+            if detail is None:
+                return False
+            uploads.extend(file_uploads(detail))
+            return True
+
+        operation = self._client.call_rpc(JobRPC.CREATE, payload, deadline, accept=accept_uploads)
+        return uploads or operation
 
     def upload(
         self,
@@ -60,7 +72,7 @@ class LakehouseJobAPI:
         payload: dict[str, object],
         deadline: float,
     ) -> dict[str, object]:
-        return self._client.poll(payload, deadline)
+        return self._client.call_rpc(JobRPC.POLL, payload, deadline)
 
 
 class LakehouseJobService(LakehouseJobOperations):

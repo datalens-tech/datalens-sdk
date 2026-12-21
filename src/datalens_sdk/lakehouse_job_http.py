@@ -7,8 +7,8 @@ from dataclasses import dataclass, replace
 from enum import Enum
 import json
 import time
-from typing import Protocol, runtime_checkable
 from urllib.parse import urlsplit
+from urllib.request import getproxies, proxy_bypass
 
 import httpx
 
@@ -20,7 +20,7 @@ from datalens_sdk._job_http_limits import (
     safe_message,
     send_with_deadline,
 )
-from datalens_sdk.converter.lakehouse_job import FileUpload, file_uploads, upload_detail
+from datalens_sdk.converter.lakehouse_job import FileUpload
 from datalens_sdk.errors import (
     APIErrorContext,
     DataLensAPIError,
@@ -36,34 +36,21 @@ from datalens_sdk.http import (
     HTTPClientProtocol,
     HTTPConnection,
     ResponseAcceptancePredicate,
-    RetryPolicy,
     retry_after_seconds,
 )
 
 _MAX_JOB_UPLOAD_RESPONSE = 16 << 20
 
 
-class _JobRPC(Enum):
+class JobRPC(Enum):
     PARSE = "parseLakehouseJobConfig"
     CREATE = "createLakehouseJob"
     POLL = "getLakehouseOperation"
 
 
-@runtime_checkable
-class PresignedUploadClient(Protocol):
-    def put_presigned(
-        self,
-        url: str,
-        *,
-        headers: Mapping[str, str],
-        content: Iterable[bytes],
-        timeout: float,
-    ) -> int: ...
-
-
 @dataclass(frozen=True)
-class _Request:
-    rpc: _JobRPC
+class _JobRequest:
+    rpc: JobRPC
     payload: Mapping[str, object]
     deadline: float
     accept: ResponseAcceptancePredicate | None = None
@@ -75,24 +62,35 @@ class _Request:
 
 class LakehouseJobHTTPClient:
     def __init__(self, client: HTTPClientProtocol) -> None:
-        self._client = client
         self._connection = client.connection if isinstance(client, DataLensHTTPClient) else None
 
-    def parse(
+    @property
+    def connection(self) -> HTTPConnection:
+        if self._connection is None:
+            raise DataLensConfigurationError(
+                "Lakehouse Job creation requires DataLensHTTPClient. Pass transport= to DataLensClientYC "
+                "to customize HTTP requests."
+            )
+        return self._connection
+
+    def call_rpc(
         self,
+        rpc: JobRPC,
         payload: Mapping[str, object],
         deadline: float,
+        *,
+        accept: ResponseAcceptancePredicate | None = None,
     ) -> dict[str, object]:
-        return self._rpc(_Request(_JobRPC.PARSE, payload, deadline))
+        return self._call_with_retry(_JobRequest(rpc, payload, deadline, accept))
 
-    def _rpc(self, request: _Request) -> dict[str, object]:
-        delay = 2.0 if request.rpc is _JobRPC.POLL else 1.0
+    def _call_with_retry(self, request: _JobRequest) -> dict[str, object]:
+        delay = 2.0 if request.rpc is JobRPC.POLL else 1.0
         attempt = 1
         while True:
             try:
                 return self._attempt(request, attempt)
             except (DataLensTransportError, DataLensAPIError) as exc:
-                if request.rpc is _JobRPC.PARSE or not _retryable(exc):
+                if request.rpc is JobRPC.PARSE or not _retryable(exc):
                     raise self._failure(exc) from None
             time.sleep(min(delay, remaining(request.deadline)))
             delay = min(2 * delay, 10.0)
@@ -100,72 +98,23 @@ class LakehouseJobHTTPClient:
 
     def _attempt(
         self,
-        request: _Request,
+        request: _JobRequest,
         attempt: int,
     ) -> dict[str, object]:
         try:
-            if self._connection is None:
-                return _operation_message(self._post(request), None)
-            return self._send_rpc(self._connection, request, attempt)
+            response = _send(self.connection.client, request)
         except (httpx.TransportError, httpx.DecodingError) as exc:
             raise DataLensTransportError(
                 method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__
             ) from None
-
-    def _send_rpc(
-        self,
-        connection: HTTPConnection,
-        request: _Request,
-        attempt: int,
-    ) -> dict[str, object]:
-        response: httpx.Response | None = None
-
-        def send(body: Mapping[str, object]) -> dict[str, object]:
-            nonlocal response
-            response = _send(connection.client, replace(request, payload=body))
-            return _decode(request, response, attempt)
-
-        with connection.use_sender(request.path, send):
-            raw = self._post(request)
+        raw = _decode(request, response, attempt)
+        remaining(request.deadline)
         return _operation_message(raw, response)
 
-    def _post(self, request: _Request) -> dict[str, object]:
-        policy = RetryPolicy(total_timeout=remaining(request.deadline))
-        post = self._client.post_json if request.rpc is _JobRPC.PARSE else self._client.post_json_object
-        raw = post(request.path, request.payload, retry_policy=policy, accept_response=request.accept)
-        remaining(request.deadline)
-        if not isinstance(raw, dict):
-            raise translate_invalid_response_error(operation=request.rpc.value, reason="response root is not an object")
-        return raw
-
     def _failure(self, error: DataLensTransportError | DataLensAPIError) -> Exception:
-        if self._connection is None or isinstance(error, (InvalidResponseError, DataLensTransportError)):
+        if isinstance(error, (InvalidResponseError, DataLensTransportError)):
             return error
-        return self._connection.error_transformer.transform(error) or error
-
-    def create(
-        self,
-        payload: dict[str, object],
-        deadline: float,
-    ) -> dict[str, object] | list[FileUpload]:
-        uploads: list[FileUpload] = []
-
-        def accept_uploads(status: int, body: object) -> bool:
-            detail = upload_detail(status, body)
-            if detail is None:
-                return False
-            uploads.extend(file_uploads(detail))
-            return True
-
-        raw = self._rpc(_Request(_JobRPC.CREATE, payload, deadline, accept=accept_uploads))
-        return uploads or raw
-
-    def poll(
-        self,
-        payload: Mapping[str, object],
-        deadline: float,
-    ) -> dict[str, object]:
-        return self._rpc(_Request(_JobRPC.POLL, payload, deadline))
+        return self.connection.error_transformer.transform(error) or error
 
     def upload(
         self,
@@ -199,10 +148,6 @@ class LakehouseJobHTTPClient:
         content: Iterable[bytes],
         deadline: float,
     ) -> int:
-        if isinstance(self._client, PresignedUploadClient):
-            return self._client.put_presigned(url, headers=headers, content=content, timeout=remaining(deadline))
-        if self._connection is None:
-            raise DataLensConfigurationError("Job uploads require an HTTP client with put_presigned support")
         request = httpx.Request(
             "PUT",
             url,
@@ -210,7 +155,7 @@ class LakehouseJobHTTPClient:
             content=content,
             extensions={"timeout": httpx.Timeout(remaining(deadline)).as_dict()},
         )
-        transport = self._connection.transport
+        transport = self.connection.transport
         return run_until(deadline, lambda: _send_upload(transport, request, deadline))
 
 
@@ -223,24 +168,27 @@ def _retryable(error: DataLensTransportError | DataLensAPIError) -> bool:
     return status == 429 or 500 <= status < 600
 
 
-def _send(client: httpx.Client, request: _Request) -> httpx.Response:
+def _send(client: httpx.Client, request: _JobRequest) -> httpx.Response:
     limits = (
         ResponseLimits(request.deadline, _MAX_JOB_UPLOAD_RESPONSE)
-        if request.rpc is _JobRPC.CREATE
+        if request.rpc is JobRPC.CREATE
         else ResponseLimits(request.deadline)
     )
+    timeout = remaining(request.deadline)
+    if request.rpc is not JobRPC.PARSE:
+        timeout = min(DEFAULT_RETRY_POLICY.request_timeout, timeout)
     rpc = client.build_request(
         "POST",
         request.path,
         json=dict(request.payload),
-        timeout=min(DEFAULT_RETRY_POLICY.request_timeout, remaining(request.deadline)),
+        timeout=timeout,
         headers={"Accept-Encoding": "identity"},
     )
     return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.value)
 
 
 def _decode(
-    request: _Request,
+    request: _JobRequest,
     response: httpx.Response,
     attempt: int,
 ) -> dict[str, object]:
@@ -266,17 +214,16 @@ def _reject_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON number: {value}")
 
 
-def _operation_message(raw: dict[str, object], response: httpx.Response | None) -> dict[str, object]:
+def _operation_message(raw: dict[str, object], response: httpx.Response) -> dict[str, object]:
     error = raw.get("error")
     if not isinstance(error, dict) or not isinstance(error.get("message"), str):
         return raw
-    # Without the HTTP request we cannot exclude a reflected credential.
-    message = safe_message(response, error["message"]) if response is not None else ""
+    message = safe_message(response, error["message"])
     return {**raw, "error": {**error, "message": message}}
 
 
 def _error_response(
-    request: _Request,
+    request: _JobRequest,
     response: httpx.Response,
     raw: object,
     attempt: int,
@@ -348,7 +295,9 @@ def _send_upload(
     deadline: float,
 ) -> int:
     if transport is None:
-        with httpx.HTTPTransport() as storage:
+        # A regular Client logs the entire signed URL. Use a transport directly
+        # and resolve the environment proxy for the storage host only.
+        with httpx.HTTPTransport(proxy=_storage_proxy(request.url)) as storage:
             return _send_upload(storage, request, deadline)
     request.extensions["timeout"] = httpx.Timeout(remaining(deadline)).as_dict()
     response = transport.handle_request(request)
@@ -356,3 +305,11 @@ def _send_upload(
         return response.status_code
     finally:
         response.close()
+
+
+def _storage_proxy(url: httpx.URL) -> str | None:
+    proxies = getproxies()
+    proxy = proxies.get("https") or proxies.get("all")
+    if not proxy or proxy_bypass(url.netloc.decode("ascii")):
+        return None
+    return proxy if "://" in proxy else f"http://{proxy}"

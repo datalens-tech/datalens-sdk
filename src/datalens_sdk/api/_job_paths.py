@@ -37,18 +37,12 @@ class JobSource:
         return stat.S_ISDIR(self.info.st_mode)
 
     def names(self) -> list[str]:
-        if sys.platform == "win32":
-            return sorted(os.listdir(self.path))
-        else:
-            return sorted(os.listdir(self.file_descriptor))
+        return sorted(_list_directory(self))
 
     @contextmanager
     def child(self, name: str) -> Iterator[JobSource]:
         path = self.path / name
-        if sys.platform == "win32":
-            info = path.lstat()
-        else:
-            info = os.stat(name, dir_fd=self.file_descriptor, follow_symlinks=False)
+        info = _child_info(self, name)
         with _open(path, info, parent_descriptor=self.file_descriptor) as child:
             yield child
 
@@ -80,16 +74,6 @@ def _validate_entry(info: os.stat_result, path: Path) -> None:
         raise DataLensValidationError(f"Expected a regular Job file or directory: {path.name!r}")
 
 
-def _open_handle(path: Path, parent_descriptor: int | None) -> int:
-    if sys.platform == "win32":
-        return _windows_handle(path)
-    else:
-        flags = os.O_RDONLY | os.O_NOFOLLOW
-        if parent_descriptor is None:
-            return os.open(path, flags | os.O_DIRECTORY)
-        return os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent_descriptor)
-
-
 if sys.platform == "win32":
     # Open directories as well as files without following junctions or symlinks.
     # Omitting FILE_SHARE_DELETE keeps each parent pinned during traversal.
@@ -111,7 +95,13 @@ if sys.platform == "win32":
     _BACKUP_SEMANTICS = 0x02000000
     _OPEN_REPARSE_POINT = 0x00200000
 
-    def _windows_handle(path: Path) -> int:
+    def _list_directory(source: JobSource) -> list[str]:
+        return os.listdir(source.path)
+
+    def _child_info(parent: JobSource, name: str) -> os.stat_result:
+        return (parent.path / name).lstat()
+
+    def _open_handle(path: Path, parent_descriptor: int | None) -> int:
         handle = _create(
             str(path),
             _GENERIC_READ,
@@ -128,3 +118,17 @@ if sys.platform == "win32":
         except BaseException:
             _kernel.CloseHandle(wintypes.HANDLE(handle))
             raise
+
+else:
+
+    def _list_directory(source: JobSource) -> list[str]:
+        return os.listdir(source.file_descriptor)
+
+    def _child_info(parent: JobSource, name: str) -> os.stat_result:
+        return os.stat(name, dir_fd=parent.file_descriptor, follow_symlinks=False)
+
+    def _open_handle(path: Path, parent_descriptor: int | None) -> int:
+        flags = os.O_RDONLY | os.O_NOFOLLOW
+        if parent_descriptor is None:
+            return os.open(path, flags | os.O_DIRECTORY)
+        return os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent_descriptor)

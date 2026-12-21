@@ -92,14 +92,24 @@ class ResponseLimits:
             if not progress.headers.done():
                 wait([result, progress.headers], timeout=timeout, return_when=FIRST_COMPLETED)
                 continue
-            idle = progress.expires - time.monotonic()
-            if idle <= 0:
+            if not self._wait_for_body(result, progress, timeout):
                 response = progress.headers.result()
                 response.close()
                 return self._response(response, None, operation)
-            wait([result], timeout=min(timeout, idle))
         remaining(self.deadline)
         return result.result()
+
+    @staticmethod
+    def _wait_for_body(
+        result: Future[httpx.Response],
+        progress: _ErrorBody,
+        timeout: float,
+    ) -> bool:
+        idle = progress.expires - time.monotonic()
+        if idle <= 0:
+            return False
+        wait([result], timeout=min(timeout, idle))
+        return True
 
     def _read(
         self,
@@ -137,8 +147,7 @@ class ResponseLimits:
         limit: int,
         progress: _ErrorBody,
     ) -> bytes | None:
-        length = response.headers.get("content-length")
-        if length and (not length.isascii() or not length.isdecimal() or len(length) > 20 or int(length) > limit):
+        if _exceeds_limit(response, limit):
             return None
         data = bytearray()
         for chunk in response.iter_bytes():
@@ -159,11 +168,7 @@ class ResponseLimits:
         data: bytes | None,
         operation: str,
     ) -> httpx.Response:
-        headers = httpx.Headers(response.headers)
-        for key in ("content-encoding", "content-length", "transfer-encoding"):
-            headers.pop(key, None)
-        if "x-request-id" in headers and not safe_id(response, headers["x-request-id"]):
-            del headers["x-request-id"]
+        headers = _clean_headers(response)
         if data is None and response.is_success:
             raise translate_invalid_response_error(
                 operation=operation,
@@ -173,6 +178,22 @@ class ResponseLimits:
                 response_status_code=response.status_code,
             )
         return httpx.Response(response.status_code, headers=headers, content=data or b"", request=response.request)
+
+
+def _exceeds_limit(response: httpx.Response, limit: int) -> bool:
+    length = response.headers.get("content-length")
+    if not length:
+        return False
+    return not length.isascii() or not length.isdecimal() or len(length) > 20 or int(length) > limit
+
+
+def _clean_headers(response: httpx.Response) -> httpx.Headers:
+    headers = httpx.Headers(response.headers)
+    for key in ("content-encoding", "content-length", "transfer-encoding"):
+        headers.pop(key, None)
+    if "x-request-id" in headers and not safe_id(response, headers["x-request-id"]):
+        del headers["x-request-id"]
+    return headers
 
 
 def safe_id(response: httpx.Response, value: object) -> str | None:
