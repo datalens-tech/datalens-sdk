@@ -380,6 +380,7 @@ env:
 ```
 
 `build_and_wait()` budgets 600 seconds by default for submission and polling.
+Each RPC can use the remaining time in that budget.
 Creation retries reuse the same idempotency key, including after uploads.
 Transient transport errors, HTTP 429 and 5xx responses are retried during
 creation and polling. The first poll runs after one second. Transient errors
@@ -395,6 +396,9 @@ If submission times out before the SDK receives an operation, it raises
 Check for it before starting a new submission. A timeout while polling raises
 `DataLensOperationTimeoutError`. Use `error.last_operation.refresh()` or
 `client.get.lakehouse_operation(by_id=error.operation_id)` to check the result.
+
+If the creation response is malformed, `InvalidResponseError.operation_id`
+holds the operation ID when available. Check that operation before resubmitting.
 
 Use `build()` instead to receive a bound `LakehouseOperation` immediately after
 submission. Call its `wait()` and check `error` before reading `response`.

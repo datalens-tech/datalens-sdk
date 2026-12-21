@@ -25,6 +25,7 @@ from datalens_sdk.errors import (
     DataLensJobTimeoutError,
     DataLensOperationTimeoutError,
     DataLensValidationError,
+    InvalidResponseError,
     translate_invalid_response_error,
 )
 from datalens_sdk.lakehouse_job_http import JobRPC, LakehouseJobHTTPClient
@@ -150,20 +151,26 @@ class LakehouseJobService(LakehouseJobOperations):
         *,
         expected_id: str | None = None,
     ) -> LakehouseOperation:
-        rpc = "getLakehouseOperation" if expected_id else "createLakehouseJob"
-        try:
-            operation = LakehouseOperationConverter.to_operation(
-                raw, operations=self._operations, operation=rpc, dto_module=self._dto_module
-            )
-        except ValidationError:
-            raise translate_invalid_response_error(operation=rpc, reason="invalid operation") from None
-        if not operation.id.strip():
-            raise translate_invalid_response_error(operation=rpc, reason="missing operation ID")
-        if expected_id is not None and operation.id != expected_id:
+        rpc = JobRPC.POLL if expected_id is not None else JobRPC.CREATE
+        operation_id = raw.get("id")
+        if not isinstance(operation_id, str) or not operation_id.strip():
             raise translate_invalid_response_error(
-                operation=rpc, reason="response ID does not match requested operation ID"
+                operation=rpc.action, reason="missing operation ID", operation_id=expected_id
             )
-        return operation
+        if expected_id is not None and operation_id != expected_id:
+            raise translate_invalid_response_error(
+                operation=rpc.action,
+                reason="response ID does not match requested operation ID",
+                operation_id=expected_id,
+            )
+        try:
+            return LakehouseOperationConverter.to_operation(
+                raw, operations=self._operations, operation=rpc.action, dto_module=self._dto_module
+            )
+        except (ValidationError, InvalidResponseError):
+            raise translate_invalid_response_error(
+                operation=rpc.action, reason="invalid operation", operation_id=operation_id
+            ) from None
 
     def _wait(
         self,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from datalens_sdk.domain.specs.lakehouse_job import (
     JobFileDeclarations,
@@ -28,12 +28,22 @@ class _Declarations(BaseModel):
     inputs: list[_Declaration] = Field(default_factory=list, alias="inputFiles")
     modules: list[_Declaration] = Field(default_factory=list, alias="localModules")
 
+    @field_validator("inputs", "modules", mode="before")
+    @classmethod
+    def empty_declarations(cls, value: object) -> object:
+        return [] if value is None else value
+
 
 class FileUpload(BaseModel):
     model_config = ConfigDict(strict=True)
     sha256: str
     url: str = Field(alias="presignedUrl", repr=False)
     headers: dict[str, str] = Field(default_factory=dict, alias="requiredHeaders", repr=False)
+
+    @field_validator("headers", mode="before")
+    @classmethod
+    def empty_headers(cls, value: object) -> object:
+        return {} if value is None else value
 
 
 _UPLOADS = TypeAdapter(list[FileUpload])

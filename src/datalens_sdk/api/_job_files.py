@@ -169,6 +169,8 @@ class _Sources:
             node = self.root
             for part in source.relative_to(self.root.path).parts:
                 node = stack.enter_context(node.child(part))
+            if os.path.basename(name) in ("", ".") and not node.is_directory:
+                raise DataLensValidationError(f"Expected a directory: {name!r}")
             yield node
 
     def archive(

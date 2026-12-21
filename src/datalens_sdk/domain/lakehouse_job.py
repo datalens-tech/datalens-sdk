@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import os
 from pathlib import Path
 import time
 
@@ -41,7 +42,9 @@ class LakehouseJobCreated:
         job_id = (operation.response or {}).get("id")
         if not operation.done or not isinstance(job_id, str) or not job_id.strip():
             raise translate_invalid_response_error(
-                operation="createLakehouseJob", reason=f"operation {operation.id!r} did not return a Job ID"
+                operation="createLakehouseJob",
+                reason=f"operation {operation.id!r} did not return a Job ID",
+                operation_id=operation.id,
             )
         return cls(job_id=job_id, operation_id=operation.id)
 
@@ -81,6 +84,8 @@ class LakehouseJobCreate:
         )
         if not isinstance(config, (str, Path)) or not str(config).strip():
             raise DataLensValidationError("config must be a non-empty YAML file path")
+        if os.path.basename(config) in ("", "."):
+            raise DataLensValidationError("config must refer to a YAML file")
         self._spec = LakehouseJobCreateSpec(
             config=Path(config),
             name=_required(name, "name"),

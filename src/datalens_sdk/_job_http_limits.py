@@ -72,6 +72,7 @@ class _ErrorBody:
     # Headers wake the caller even when the stream never yields its first byte.
     headers: Future[httpx.Response] = field(default_factory=Future)
     expires: float = float("inf")
+    extend_on_progress: bool = False
 
 
 @dataclass(frozen=True)
@@ -99,18 +100,6 @@ class ResponseLimits:
         remaining(self.deadline)
         return result.result()
 
-    @staticmethod
-    def _wait_for_body(
-        result: Future[httpx.Response],
-        progress: _ErrorBody,
-        timeout: float,
-    ) -> bool:
-        idle = progress.expires - time.monotonic()
-        if idle <= 0:
-            return False
-        wait([result], timeout=min(timeout, idle))
-        return True
-
     def _read(
         self,
         response: httpx.Response,
@@ -131,7 +120,10 @@ class ResponseLimits:
         if response.is_success:
             return self._collect(response, 64 << 20, progress)
         # Once the status is known, a missing error body must not turn a 400 into a retry.
-        limit = self.upload_limit if response.status_code == 400 and self.upload_limit else 64 << 10
+        limit = 64 << 10
+        if response.status_code == 400 and self.upload_limit is not None:
+            limit = self.upload_limit
+            progress.extend_on_progress = True
         response.request.extensions["timeout"]["read"] = min(self.error_idle_timeout, remaining(self.deadline))
         progress.expires = time.monotonic() + self.error_idle_timeout
         progress.headers.set_result(response)
@@ -158,7 +150,7 @@ class ResponseLimits:
                 data.extend(chunk)
                 # Only Create 400 can carry a large upload challenge. All other
                 # errors have a fixed read budget so a slow 503 cannot starve retries.
-                if self.upload_limit is not None and response.status_code == 400:
+                if progress.extend_on_progress:
                     progress.expires = time.monotonic() + self.error_idle_timeout
         return None if time.monotonic() >= progress.expires else bytes(data)
 
@@ -178,6 +170,18 @@ class ResponseLimits:
                 response_status_code=response.status_code,
             )
         return httpx.Response(response.status_code, headers=headers, content=data or b"", request=response.request)
+
+    @staticmethod
+    def _wait_for_body(
+        result: Future[httpx.Response],
+        progress: _ErrorBody,
+        timeout: float,
+    ) -> bool:
+        idle = progress.expires - time.monotonic()
+        if idle <= 0:
+            return False
+        wait([result], timeout=min(timeout, idle))
+        return True
 
 
 def _exceeds_limit(response: httpx.Response, limit: int) -> bool:

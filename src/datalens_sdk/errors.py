@@ -164,7 +164,14 @@ class ServerError(DataLensAPIError):
 
 
 class InvalidResponseError(DataLensAPIError):
-    pass
+    def __init__(
+        self,
+        context: APIErrorContext,
+        *,
+        operation_id: str | None = None,
+    ) -> None:
+        super().__init__(context)
+        self.operation_id = operation_id
 
 
 class DTOValidationError(DataLensAPIError):
@@ -179,6 +186,7 @@ def translate_invalid_response_error(
     request_id: str | None = None,
     attempts: int = 1,
     response_status_code: int | None = None,
+    operation_id: str | None = None,
 ) -> InvalidResponseError:
     return InvalidResponseError(
         APIErrorContext(
@@ -190,7 +198,8 @@ def translate_invalid_response_error(
             request_method="POST" if request_url is not None else None,
             attempts=attempts,
             response_status_code=response_status_code,
-        )
+        ),
+        operation_id=operation_id,
     )
 
 

@@ -31,7 +31,6 @@ from datalens_sdk.errors import (
     translate_invalid_response_error,
 )
 from datalens_sdk.http import (
-    DEFAULT_RETRY_POLICY,
     DataLensHTTPClient,
     HTTPClientProtocol,
     HTTPConnection,
@@ -39,13 +38,21 @@ from datalens_sdk.http import (
     retry_after_seconds,
 )
 
-_MAX_JOB_UPLOAD_RESPONSE = 16 << 20
-
 
 class JobRPC(Enum):
-    PARSE = "parseLakehouseJobConfig"
-    CREATE = "createLakehouseJob"
-    POLL = "getLakehouseOperation"
+    PARSE = ("parseLakehouseJobConfig", None, None)
+    CREATE = ("createLakehouseJob", 1.0, 16 << 20)
+    POLL = ("getLakehouseOperation", 2.0, None)
+
+    def __init__(
+        self,
+        action: str,
+        initial_retry_delay: float | None,
+        upload_limit: int | None,
+    ) -> None:
+        self.action = action
+        self.initial_retry_delay = initial_retry_delay
+        self.upload_limit = upload_limit
 
 
 @dataclass(frozen=True)
@@ -57,7 +64,7 @@ class _JobRequest:
 
     @property
     def path(self) -> str:
-        return f"/rpc/{self.rpc.value}"
+        return f"/rpc/{self.rpc.action}"
 
 
 class LakehouseJobHTTPClient:
@@ -84,13 +91,13 @@ class LakehouseJobHTTPClient:
         return self._call_with_retry(_JobRequest(rpc, payload, deadline, accept))
 
     def _call_with_retry(self, request: _JobRequest) -> dict[str, object]:
-        delay = 2.0 if request.rpc is JobRPC.POLL else 1.0
+        delay = request.rpc.initial_retry_delay
         attempt = 1
         while True:
             try:
                 return self._attempt(request, attempt)
             except (DataLensTransportError, DataLensAPIError) as exc:
-                if request.rpc is JobRPC.PARSE or not _retryable(exc):
+                if delay is None or not _retryable(exc):
                     raise self._failure(exc) from None
             time.sleep(min(delay, remaining(request.deadline)))
             delay = min(2 * delay, 10.0)
@@ -169,22 +176,15 @@ def _retryable(error: DataLensTransportError | DataLensAPIError) -> bool:
 
 
 def _send(client: httpx.Client, request: _JobRequest) -> httpx.Response:
-    limits = (
-        ResponseLimits(request.deadline, _MAX_JOB_UPLOAD_RESPONSE)
-        if request.rpc is JobRPC.CREATE
-        else ResponseLimits(request.deadline)
-    )
-    timeout = remaining(request.deadline)
-    if request.rpc is not JobRPC.PARSE:
-        timeout = min(DEFAULT_RETRY_POLICY.request_timeout, timeout)
+    limits = ResponseLimits(request.deadline, request.rpc.upload_limit)
     rpc = client.build_request(
         "POST",
         request.path,
         json=dict(request.payload),
-        timeout=timeout,
+        timeout=remaining(request.deadline),
         headers={"Accept-Encoding": "identity"},
     )
-    return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.value)
+    return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.action)
 
 
 def _decode(
@@ -200,7 +200,7 @@ def _decode(
         return _error_response(request, response, raw, attempt)
     if not isinstance(raw, dict):
         raise translate_invalid_response_error(
-            operation=request.rpc.value,
+            operation=request.rpc.action,
             reason="expected a JSON object",
             request_url=str(response.request.url),
             request_id=response.headers.get("x-request-id"),
