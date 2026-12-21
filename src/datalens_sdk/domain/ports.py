@@ -43,6 +43,7 @@ if TYPE_CHECKING:
         HtmlPageCreate,
         HtmlPageUpdate,
     )
+    from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobListOptions
     from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
     from datalens_sdk.domain.license import License, LicenseLimits, LicenseListOptions
     from datalens_sdk.domain.navigation import (
@@ -97,6 +98,10 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class LakehouseJobOperations(Protocol):
+    def get_lakehouse_job(self, job_id: str) -> LakehouseJob: ...
+
+    def list_lakehouse_jobs(self, options: LakehouseJobListOptions) -> Pager[LakehouseJob]: ...
+
     def create_lakehouse_job(
         self,
         spec: LakehouseJobCreateSpec,

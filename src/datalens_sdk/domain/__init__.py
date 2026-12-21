@@ -122,7 +122,13 @@ from datalens_sdk.domain.html_page import (
     HtmlPagePermissions,
     HtmlPageUpdate,
 )
-from datalens_sdk.domain.lakehouse_job import LakehouseJobCreate, LakehouseJobCreated, LakehouseJobCreationError
+from datalens_sdk.domain.lakehouse_job import (
+    LakehouseJob,
+    LakehouseJobCreate,
+    LakehouseJobCreated,
+    LakehouseJobCreationError,
+    LakehouseJobFile,
+)
 from datalens_sdk.domain.lakehouse_operation import LakehouseOperation, LakehouseOperationError, LakehouseTimestamp
 from datalens_sdk.domain.license import (
     License,
@@ -400,9 +406,11 @@ __all__ = [
     "JoinCondition",
     "JoinOperator",
     "JoinType",
+    "LakehouseJob",
     "LakehouseJobCreate",
     "LakehouseJobCreated",
     "LakehouseJobCreationError",
+    "LakehouseJobFile",
     "LakehouseOperation",
     "LakehouseOperationError",
     "LakehouseTimestamp",

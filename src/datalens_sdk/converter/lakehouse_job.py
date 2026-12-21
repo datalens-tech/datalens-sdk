@@ -7,6 +7,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
+from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobFile
+from datalens_sdk.domain.lakehouse_operation import LakehouseTimestamp
+from datalens_sdk.domain.navigation import Page
+from datalens_sdk.domain.ports import LakehouseJobOperations
 from datalens_sdk.domain.specs.lakehouse_job import (
     JobFileDeclarations,
     JobFileMetadata,
@@ -113,3 +117,82 @@ def file_uploads(detail: Mapping[str, object]) -> list[FileUpload]:
     except ValidationError:
         pass
     raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid file upload instructions")
+
+
+class _FileDescriptor(BaseModel):
+    path: str = Field(min_length=1)
+    alias: str = ""
+
+
+class _JobFile(BaseModel):
+    descriptor: _FileDescriptor = Field(alias="fileDescriptor")
+    sha256: str = Field(min_length=1)
+    size_bytes: str = Field(alias="sizeBytes", default="0", pattern=r"^[0-9]+$")
+    compression_type: str = Field(alias="compressionType", default="FILE_COMPRESSION_TYPE_UNSPECIFIED")
+
+    def to_file(self) -> LakehouseJobFile:
+        return LakehouseJobFile(
+            path=self.descriptor.path,
+            alias=self.descriptor.alias,
+            sha256=self.sha256,
+            size_bytes=self.size_bytes,
+            compression_type=self.compression_type,
+        )
+
+
+class _Timestamp(BaseModel):
+    seconds: str
+    nanos: int | None = None
+
+
+class _Job(BaseModel):
+    id: str = Field(pattern=r"\S", max_length=50)
+    name: str
+    description: str = ""
+    collection_id: str = Field(alias="collectionId")
+    cloud_environment_id: str = Field(alias="cloudEnvironmentId")
+    created_by_id: str = Field(alias="createdById")
+    created_at: _Timestamp = Field(alias="createdAt")
+    yaml_config: str = Field(alias="yamlConfig", repr=False)
+    files: list[_JobFile] = Field(default_factory=list)
+
+
+class _JobPage(BaseModel):
+    jobs: list[dict[str, object]] | None = None
+    next_page_token: str | None = Field(alias="nextPageToken", default=None)
+
+
+def to_job(
+    raw: dict[str, object],
+    operations: LakehouseJobOperations,
+    *,
+    operation: str = "getLakehouseJob",
+) -> LakehouseJob:
+    try:
+        job = _Job.model_validate(raw, strict=True)
+    except ValidationError:
+        raise translate_invalid_response_error(operation=operation, reason="invalid Job") from None
+    return LakehouseJob(
+        id=job.id,
+        name=job.name,
+        description=job.description,
+        collection_id=job.collection_id,
+        cloud_environment_id=job.cloud_environment_id,
+        created_by_id=job.created_by_id,
+        created_at=LakehouseTimestamp(seconds=job.created_at.seconds, nanos=job.created_at.nanos),
+        yaml_config=job.yaml_config,
+        files=tuple(item.to_file() for item in job.files),
+        raw=raw,
+        _operations=operations,
+    )
+
+
+def to_job_page(raw: dict[str, object], operations: LakehouseJobOperations) -> Page[LakehouseJob]:
+    try:
+        page = _JobPage.model_validate(raw, strict=True)
+    except ValidationError:
+        raise translate_invalid_response_error(operation="listLakehouseJobs", reason="invalid Job page") from None
+    return Page(
+        items=tuple(to_job(item, operations, operation="listLakehouseJobs") for item in page.jobs or ()),
+        next_page_token=page.next_page_token or "",
+    )

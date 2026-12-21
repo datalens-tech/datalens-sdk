@@ -8,6 +8,9 @@
   from YAML with local files and Python modules. `build()` returns a
   `LakehouseOperation`. Use `LakehouseJobCreated.from_operation(operation.wait())`
   to obtain the Job and operation IDs.
+- Read a Yandex Cloud Job including its YAML and file metadata with
+  `client.get.lakehouse_job(by_id=...)`. Iterate over a collection with
+  `client.list.lakehouse_jobs(collection=...)` or resume from a page token.
 
 ### Fixed
 

@@ -343,8 +343,10 @@ configuration to a collection and cloud environment. The SDK packages local
 Python modules and uploads missing files. Save the returned operation ID and
 call `operation.wait()` when you need the result. Creating a Job does not run it.
 
-See [Lakehouse Jobs](skills/datalens-sdk/references/lakehouse-jobs.md) for a
-Python example, file limits, timeouts, and recovery after an interrupted wait.
+Use `client.get.lakehouse_job(by_id=...)` to retrieve a Job and its YAML, or
+`client.list.lakehouse_jobs(collection=...)` to browse a collection.
+See [Lakehouse Jobs](skills/datalens-sdk/references/lakehouse-jobs.md) for
+examples, pagination, file limits, timeouts, and recovery after an interrupted wait.
 
 ## Examples
 
