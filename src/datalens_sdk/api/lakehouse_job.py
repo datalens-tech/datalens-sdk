@@ -5,6 +5,7 @@ import time
 from pydantic import ValidationError
 
 from datalens_sdk._job_deadline import remaining
+from datalens_sdk._job_http_limits import job_credential_scope
 from datalens_sdk.api._job_files import PreparedFiles, Snapshot, prepare_files, read_config
 from datalens_sdk.api.lakehouse_operation import LakehouseOperationService
 from datalens_sdk.converter.lakehouse_job import (
@@ -95,11 +96,12 @@ class LakehouseJobService(LakehouseJobOperations):
         deadline: float,
         wait: bool,
     ) -> LakehouseOperation:
-        try:
-            operation = self._create(spec, deadline)
-        except TimeoutError:
-            raise DataLensJobTimeoutError("Lakehouse Job submission timed out") from None
-        return self._wait(operation, deadline) if wait else operation
+        with job_credential_scope():
+            try:
+                operation = self._create(spec, deadline)
+            except TimeoutError:
+                raise DataLensJobTimeoutError("Lakehouse Job submission timed out") from None
+            return self._wait(operation, deadline) if wait else operation
 
     def _create(
         self,

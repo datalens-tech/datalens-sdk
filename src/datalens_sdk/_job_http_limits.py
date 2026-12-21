@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, wait
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from copy import copy
 from dataclasses import dataclass, field
 from functools import partial
@@ -19,6 +20,19 @@ from datalens_sdk._job_deadline import remaining
 from datalens_sdk.errors import translate_invalid_response_error
 
 _T = TypeVar("_T")
+_job_credentials: ContextVar[set[str] | None] = ContextVar("job_credentials", default=None)
+
+
+@contextmanager
+def job_credential_scope() -> Iterator[None]:
+    # The HTTP workers inherit this submission's set through copy_context().
+    credentials: set[str] = set()
+    previous = _job_credentials.set(credentials)
+    try:
+        yield
+    finally:
+        _job_credentials.reset(previous)
+        credentials.clear()
 
 
 def send_with_deadline(
@@ -34,14 +48,30 @@ def send_with_deadline(
         "request": [*hooks["request"], partial(_before_send, deadline)],
         "response": hooks["response"],
     }
-    return session.send(request, stream=True)
+    try:
+        return session.send(request, stream=True)
+    finally:
+        # A custom transport may set Authorization after the request hooks.
+        _remember_credential(request)
 
 
 def _before_send(deadline: float, request: httpx.Request) -> None:
     seconds = remaining(deadline)
+    _remember_credential(request)
     limits = request.extensions.setdefault("timeout", httpx.Timeout(seconds).as_dict())
     for phase, value in limits.items():
         limits[phase] = seconds if value is None else min(seconds, value)
+
+
+def _remember_credential(request: httpx.Request) -> None:
+    credentials = _job_credentials.get()
+    if credentials is not None and (credential := _credential(request)):
+        credentials.add(credential)
+
+
+def _credential(request: httpx.Request) -> str:
+    authorization: str = request.headers.get("authorization", "")
+    return authorization.split(" ", 1)[-1].strip()
 
 
 def run_until(deadline: float, action: Callable[[], _T]) -> _T:
@@ -207,11 +237,12 @@ def safe_id(response: httpx.Response, value: object) -> str | None:
 
 
 def _safe(response: httpx.Response, value: str) -> bool:
-    auth = response.request.headers.get("authorization", "")
-    credential = auth.split(" ", 1)[-1]
-    return not (credential and credential in value) and not re.search(
-        r"://|x-amz-|(?:signature|token)=|\b(?:bearer|oauth)\s", value, re.IGNORECASE
-    )
+    credentials = _job_credentials.get()
+    if credentials is None:
+        credentials = {_credential(response.request)}
+    if any(credential and credential in value for credential in credentials):
+        return False
+    return not re.search(r"://|x-amz-|(?:signature|token)=|\b(?:bearer|oauth)\s", value, re.IGNORECASE)
 
 
 def safe_message(response: httpx.Response, value: object) -> str:

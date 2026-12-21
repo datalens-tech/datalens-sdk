@@ -11,7 +11,8 @@
 ### Fixed
 
 - Accept `null` in optional Lakehouse operation fields when calling
-  `client.get.lakehouse_operation()` or `refresh()`. A null `error.details`
+  `client.get.lakehouse_operation()` or `refresh()`, including `nanos` in
+  creation and modification timestamps. A null `error.details`
   now yields an empty tuple and preserves the server's error code and message.
   The original response remains available in `operation.raw`.
 

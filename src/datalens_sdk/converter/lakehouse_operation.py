@@ -125,8 +125,10 @@ class LakehouseOperationConverter:
             metadata = dto_input["metadata"]
             if not isinstance(metadata, Mapping):
                 raise TypeError("metadata is not an object")
-            created_at = lakehouse_timestamp_from_dto(_raw_timestamp(raw, "createdAt"), dto=validated.created_at)
-            modified_at = lakehouse_timestamp_from_dto(_raw_timestamp(raw, "modifiedAt"), dto=validated.modified_at)
+            created_at = lakehouse_timestamp_from_dto(_raw_timestamp(dto_input, "createdAt"), dto=validated.created_at)
+            modified_at = lakehouse_timestamp_from_dto(
+                _raw_timestamp(dto_input, "modifiedAt"), dto=validated.modified_at
+            )
             error_input = dto_input.get("error")
             error = None
             if error_input is not None:
@@ -168,6 +170,10 @@ def _operation_dto_input(raw: Mapping[str, object]) -> dict[str, object]:
             data.pop(field, None)
     if "metadata" in data and data["metadata"] is None:
         data["metadata"] = {}
+    for field in ("createdAt", "modifiedAt"):
+        timestamp = data.get(field)
+        if isinstance(timestamp, Mapping) and "nanos" in timestamp and timestamp["nanos"] is None:
+            data[field] = {key: value for key, value in timestamp.items() if key != "nanos"}
     error = data.get("error")
     if isinstance(error, Mapping) and "details" in error and error["details"] is None:
         data["error"] = {**error, "details": []}

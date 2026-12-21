@@ -326,6 +326,24 @@ def test_lakehouse_get_and_refresh_preserve_raw_timestamp_nanos(nanos: int | flo
         assert type(snapshot.modified_at.nanos) is type(nanos)
 
 
+def test_lakehouse_null_nanos_preserve_raw_timestamps() -> None:
+    response: dict[str, object] = {
+        "id": "operation-1",
+        "done": False,
+        "metadata": {},
+        "createdAt": {"seconds": "123", "nanos": None},
+        "modifiedAt": {"seconds": "456", "nanos": None},
+    }
+    recorder = RecordedLakehouseTransport(response, {**response, "done": True})
+    with DataLensClientYC(auth=None, transport=httpx.MockTransport(recorder.handle)) as client:
+        operation = client.get.lakehouse_operation(by_id="operation-1")
+        for snapshot in (operation, operation.refresh()):
+            assert snapshot.created_at == LakehouseTimestamp(seconds="123")
+            assert snapshot.modified_at == LakehouseTimestamp(seconds="456")
+            assert snapshot.raw["createdAt"] == response["createdAt"]
+            assert snapshot.raw["modifiedAt"] == response["modifiedAt"]
+
+
 def test_lakehouse_get_and_refresh_preserve_raw_nanos_when_injected_dto_rounds() -> None:
     class RoundedLakehouseOperationReadDTO:
         @staticmethod

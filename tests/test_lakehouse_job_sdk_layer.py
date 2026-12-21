@@ -642,31 +642,51 @@ def test_short_timeout_caps_poll_attempts(
 
 
 @pytest.mark.usefixtures("clock")
-@pytest.mark.parametrize("done", [False, True])
-def test_deadline_during_create_decode_keeps_operation(config: Path, done: bool) -> None:
+@pytest.mark.parametrize("rpc", [_CREATE, _GET])
+@pytest.mark.parametrize("result", ["pending", "success", "failure"])
+def test_deadline_during_decode_keeps_latest_operation(
+    config: Path,
+    rpc: str,
+    result: str,
+) -> None:
     decode = json.loads
     requests = []
+    latest = _operation_response(result)
 
     def slow_decode(data: str, **kwargs: Any) -> Any:
-        result = decode(data, **kwargs)
-        if result.get("id") == "op":
+        payload = decode(data, **kwargs)
+        if payload == latest:
             time.sleep(2)
-        return result
+        return payload
 
     def handle(request: httpx.Request) -> httpx.Response:
         requests.append(request.url.path)
-        return httpx.Response(200, json={_PARSE: {}, _CREATE: _DONE if done else _PENDING}[request.url.path])
+        if request.url.path == rpc:
+            return httpx.Response(200, json=latest)
+        return _pending_response(request)
 
     with _client(handle) as client, patch.object(json, "loads", slow_decode):
         builder = _builder(client, config)
-        if done:
-            assert builder.build_and_wait(timeout=1) == LakehouseJobCreated("job", "op")
+        if result == "success":
+            assert builder.build_and_wait(timeout=2) == LakehouseJobCreated("job", "op")
+        elif result == "failure":
+            with pytest.raises(LakehouseJobCreationError, match="storage failed") as failure:
+                builder.build_and_wait(timeout=2)
+            assert failure.value.operation.raw == latest
         else:
             with pytest.raises(DataLensOperationTimeoutError) as error:
-                builder.build_and_wait(timeout=1)
+                builder.build_and_wait(timeout=2)
             assert error.value.operation_id == "op"
-            assert error.value.last_operation.raw == _PENDING
-    assert requests == [_PARSE, _CREATE]
+            assert error.value.last_operation.raw == latest
+    assert requests == ([_PARSE, _CREATE] if rpc == _CREATE else [_PARSE, _CREATE, _GET])
+
+
+def _operation_response(result: str) -> dict[str, object]:
+    if result == "success":
+        return _DONE
+    if result == "failure":
+        return {**_PENDING, "done": True, "error": {"code": 13, "message": "storage failed"}}
+    return {**_PENDING, "metadata": {"step": 2}}
 
 
 def test_timed_out_operation_can_be_refreshed(config: Path) -> None:
@@ -1176,6 +1196,71 @@ def test_operation_error_keeps_only_safe_text(
     message = "Job creation failed" + (f". {expected}" if expected else "")
     assert str(error.value) == f"{message} (operation 'op')"
     assert error.value.operation_id == "op"
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("token", ["parse-key", "retry-key", "create-key", "poll-key"])
+def test_job_error_filters_rotated_credentials(config: Path, token: str) -> None:
+    headers = _auth_headers("parse-key", "retry-key", "create-key", "poll-key")
+    attempts = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.headers["authorization"])
+        if len(attempts) == 2:
+            raise httpx.ReadError("reset")
+        if request.url.path != _GET:
+            return _pending_response(request)
+        failure = {"code": 13, "message": f"Backend error: {token}"}
+        return httpx.Response(200, json={**_PENDING, "done": True, "error": failure})
+
+    with (
+        patch.object(StaticYCIAMAuthProvider, "get_headers", side_effect=headers),
+        _client(handle) as client,
+        pytest.raises(LakehouseJobCreationError) as error,
+    ):
+        _builder(client, config).build_and_wait()
+    assert attempts == [item["Authorization"] for item in headers]
+    assert token not in str(error.value)
+    assert token not in repr(error.value.operation)
+
+
+def _auth_headers(*tokens: str) -> list[dict[str, str]]:
+    return [{"Authorization": f"Bearer {token}"} for token in tokens]
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_filters_credentials_set_by_transport(config: Path) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _CREATE:
+            request.headers["authorization"] = "Bearer transport-key"
+        if request.url.path != _GET:
+            return _pending_response(request)
+        failure = {"code": 13, "message": "Backend error: transport-key"}
+        return httpx.Response(200, json={**_PENDING, "done": True, "error": failure})
+
+    with _client(handle) as client, pytest.raises(LakehouseJobCreationError) as error:
+        _builder(client, config).build_and_wait()
+    assert "transport-key" not in str(error.value)
+
+
+def test_http_error_filters_previous_credentials_only_for_current_submission(config: Path) -> None:
+    headers = _auth_headers("old-key", "new-key", "another-key", "last-key")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        return httpx.Response(403, headers={"x-request-id": "old-key"}, json={"code": "old-key", "message": "old-key"})
+
+    with patch.object(StaticYCIAMAuthProvider, "get_headers", side_effect=headers), _client(handle) as client:
+        builder = _builder(client, config)
+        with pytest.raises(DataLensAPIError) as first:
+            builder.build()
+        with pytest.raises(DataLensAPIError) as second:
+            builder.build()
+    assert "old-key" not in str(first.value)
+    assert first.value.context.request_id is None
+    assert first.value.context.code is None
+    assert second.value.context.message == "old-key"
 
 
 class _WrappedClient(DataLensHTTPClient):

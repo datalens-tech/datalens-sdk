@@ -115,9 +115,9 @@ class LakehouseJobHTTPClient:
                 method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__
             ) from None
         raw = _decode(request, response, attempt)
-        # Preserve a Create operation received before the deadline. If decoding
-        # used up the remaining time, the waiter can report its ID.
-        if request.rpc is not JobRPC.CREATE or not response.is_success:
+        # A complete operation received in time takes precedence over a timeout
+        # during decoding. The waiter checks the deadline before the next poll.
+        if request.rpc is JobRPC.PARSE or not response.is_success:
             remaining(request.deadline)
         return _operation_message(raw, response)
 
