@@ -15,11 +15,10 @@ import httpx
 from datalens_sdk._job_deadline import remaining
 from datalens_sdk._job_http_limits import (
     ResponseLimits,
-    guard_transport,
-    rpc_deadline,
     run_until,
     safe_id,
     safe_message,
+    send_with_deadline,
 )
 from datalens_sdk.converter.lakehouse_job import FileUpload, file_uploads, upload_detail
 from datalens_sdk.errors import (
@@ -35,6 +34,7 @@ from datalens_sdk.http import (
     DEFAULT_RETRY_POLICY,
     DataLensHTTPClient,
     HTTPClientProtocol,
+    HTTPConnection,
     ResponseAcceptancePredicate,
     RetryPolicy,
     retry_after_seconds,
@@ -76,11 +76,7 @@ class _Request:
 class LakehouseJobHTTPClient:
     def __init__(self, client: HTTPClientProtocol) -> None:
         self._client = client
-        # JSON overrides and access to the underlying PUT transport are independent.
         self._connection = client.connection if isinstance(client, DataLensHTTPClient) else None
-        self._streaming = self._connection if type(client) is DataLensHTTPClient else None
-        if self._connection is not None:
-            guard_transport(self._connection.client)
 
     def parse(
         self,
@@ -108,30 +104,44 @@ class LakehouseJobHTTPClient:
         attempt: int,
     ) -> dict[str, object]:
         try:
-            with rpc_deadline(request.deadline):
-                if self._streaming is None:
-                    return self._injected(request)
-                response = _send(self._streaming.client, request)
+            if self._connection is None:
+                return _operation_message(self._post(request), None)
+            return self._send_rpc(self._connection, request, attempt)
         except (httpx.TransportError, httpx.DecodingError) as exc:
             raise DataLensTransportError(
                 method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__
             ) from None
-        return _decode(request, response, attempt)
 
-    def _injected(self, request: _Request) -> dict[str, object]:
+    def _send_rpc(
+        self,
+        connection: HTTPConnection,
+        request: _Request,
+        attempt: int,
+    ) -> dict[str, object]:
+        response: httpx.Response | None = None
+
+        def send(body: Mapping[str, object]) -> dict[str, object]:
+            nonlocal response
+            response = _send(connection.client, replace(request, payload=body))
+            return _decode(request, response, attempt)
+
+        with connection.use_sender(request.path, send):
+            raw = self._post(request)
+        return _operation_message(raw, response)
+
+    def _post(self, request: _Request) -> dict[str, object]:
         policy = RetryPolicy(total_timeout=remaining(request.deadline))
         post = self._client.post_json if request.rpc is _JobRPC.PARSE else self._client.post_json_object
-        # A custom JSON client is opaque. Never leave a mutating call running in a worker.
         raw = post(request.path, request.payload, retry_policy=policy, accept_response=request.accept)
         remaining(request.deadline)
         if not isinstance(raw, dict):
             raise translate_invalid_response_error(operation=request.rpc.value, reason="response root is not an object")
-        return _operation_message(raw, None)
+        return raw
 
     def _failure(self, error: DataLensTransportError | DataLensAPIError) -> Exception:
-        if self._streaming is None or isinstance(error, (InvalidResponseError, DataLensTransportError)):
+        if self._connection is None or isinstance(error, (InvalidResponseError, DataLensTransportError)):
             return error
-        return self._streaming.error_transformer.transform(error) or error
+        return self._connection.error_transformer.transform(error) or error
 
     def create(
         self,
@@ -226,7 +236,7 @@ def _send(client: httpx.Client, request: _Request) -> httpx.Response:
         timeout=min(DEFAULT_RETRY_POLICY.request_timeout, remaining(request.deadline)),
         headers={"Accept-Encoding": "identity"},
     )
-    return limits.receive(lambda: client.send(rpc, stream=True), request.rpc.value)
+    return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.value)
 
 
 def _decode(
@@ -249,7 +259,7 @@ def _decode(
             attempts=attempt,
             response_status_code=response.status_code,
         )
-    return _operation_message(raw, response)
+    return raw
 
 
 def _reject_constant(value: str) -> None:
@@ -308,24 +318,28 @@ def _error_context(
 
 
 def _upload_headers(instruction: FileUpload, size: int) -> dict[str, str]:
+    _validate_upload_url(instruction.url)
+    headers = {key.lower(): value for key, value in instruction.headers.items()}
+    if headers.setdefault("content-length", str(size)) != str(size) or "transfer-encoding" in headers:
+        raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid signed file length")
+    return headers
+
+
+def _validate_upload_url(value: str) -> None:
     try:
-        url = urlsplit(instruction.url)
+        url = urlsplit(value)
         valid = (
             url.scheme == "https"
             and url.hostname
             and url.username is None
             and not url.fragment
             and url.port != 0
-            and not any(c.isspace() for c in instruction.url)
+            and not any(c.isspace() for c in value)
         )
     except ValueError:
         valid = False
     if not valid:
         raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid HTTPS upload URL")
-    headers = {key.lower(): value for key, value in instruction.headers.items()}
-    if headers.setdefault("content-length", str(size)) != str(size) or "transfer-encoding" in headers:
-        raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid signed file length")
-    return headers
 
 
 def _send_upload(

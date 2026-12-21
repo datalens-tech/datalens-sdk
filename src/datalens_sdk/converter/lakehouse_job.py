@@ -39,6 +39,10 @@ class FileUpload(BaseModel):
 _UPLOADS = TypeAdapter(list[FileUpload])
 
 
+def parse_payload(config: str) -> dict[str, object]:
+    return {"yamlConfig": config}
+
+
 def file_declarations(raw: object) -> JobFileDeclarations:
     try:
         declarations = _Declarations.model_validate(raw)

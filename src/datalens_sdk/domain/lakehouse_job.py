@@ -25,8 +25,19 @@ class LakehouseJobCreated:
 
     @classmethod
     def from_operation(cls, operation: LakehouseOperation) -> Self:
+        return cls._result(operation, include_detail=False)
+
+    @classmethod
+    def _result(
+        cls,
+        operation: LakehouseOperation,
+        *,
+        include_detail: bool,
+    ) -> Self:
         if operation.error is not None:
-            raise LakehouseJobCreationError(operation, "Job creation failed")
+            detail = operation.error.message if include_detail else ""
+            message = f"Job creation failed. {detail}" if detail else "Job creation failed"
+            raise LakehouseJobCreationError(operation, message)
         job_id = (operation.response or {}).get("id")
         if not operation.done or not isinstance(job_id, str) or not job_id.strip():
             raise translate_invalid_response_error(
@@ -101,4 +112,5 @@ class LakehouseJobCreate:
 
     def build_and_wait(self, *, timeout: float = 600.0) -> LakehouseJobCreated:
         """Submit and wait with a single time budget for file preparation, RPCs and uploads."""
-        return LakehouseJobCreated.from_operation(self._submit(timeout, wait=True))
+        # Only the Job HTTP client filters the server message against request credentials.
+        return LakehouseJobCreated._result(self._submit(timeout, wait=True), include_detail=True)

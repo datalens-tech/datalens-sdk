@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
 import time
 
 from pydantic import ValidationError
@@ -12,12 +11,13 @@ from datalens_sdk.converter.lakehouse_job import (
     FileUpload,
     create_payload,
     file_declarations,
+    parse_payload,
 )
 from datalens_sdk.converter.lakehouse_operation import LakehouseOperationConverter, LakehouseOperationDtoModule
 from datalens_sdk.domain.lakehouse_job import LakehouseJobCreationError
 from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
 from datalens_sdk.domain.ports import LakehouseJobOperations
-from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations, LakehouseJobCreateSpec
+from datalens_sdk.domain.specs.lakehouse_job import LakehouseJobCreateSpec
 from datalens_sdk.errors import (
     DataLensError,
     DataLensJobTimeoutError,
@@ -34,39 +34,26 @@ class LakehouseJobAPI:
 
     def parse(
         self,
-        config: str,
+        payload: dict[str, object],
         deadline: float,
-    ) -> JobFileDeclarations:
-        return file_declarations(self._client.parse({"yamlConfig": config}, deadline))
+    ) -> dict[str, object]:
+        return self._client.parse(payload, deadline)
 
     def create(
         self,
         payload: dict[str, object],
-        files: PreparedFiles,
         deadline: float,
-    ) -> dict[str, object]:
-        result = self._client.create(payload, deadline)
-        if isinstance(result, dict):
-            return result
-        for instruction in result:
-            self._upload(instruction, files, deadline)
-        result = self._client.create(payload, deadline)
-        if isinstance(result, list):
-            raise DataLensError("Lakehouse still requires files after upload")
-        return result
+    ) -> dict[str, object] | list[FileUpload]:
+        return self._client.create(payload, deadline)
 
-    def _upload(
+    def upload(
         self,
         instruction: FileUpload,
-        files: PreparedFiles,
+        snapshot: Snapshot,
         deadline: float,
     ) -> None:
-        snapshot = files.by_hash.get(instruction.sha256.lower())
-        if snapshot is None:
-            raise translate_invalid_response_error(operation="createLakehouseJob", reason="unknown file SHA-256")
-        self._client.upload(
-            instruction, name=snapshot.name, size=snapshot.size, content=_chunks(snapshot, deadline), deadline=deadline
-        )
+        with snapshot.open_chunks(deadline) as chunks:
+            self._client.upload(instruction, name=snapshot.name, size=snapshot.size, content=chunks, deadline=deadline)
 
     def poll(
         self,
@@ -74,13 +61,6 @@ class LakehouseJobAPI:
         deadline: float,
     ) -> dict[str, object]:
         return self._client.poll(payload, deadline)
-
-
-def _chunks(snapshot: Snapshot, deadline: float) -> Iterator[bytes]:
-    with snapshot.file.open("rb") as source:
-        while chunk := source.read(1 << 20):
-            remaining(deadline)
-            yield chunk
 
 
 class LakehouseJobService(LakehouseJobOperations):
@@ -119,11 +99,38 @@ class LakehouseJobService(LakehouseJobOperations):
         except OSError as exc:
             raise DataLensValidationError("Cannot access the YAML directory") from exc
         config = read_config(spec.config)
-        declarations = self._api.parse(config, deadline)
+        declarations = file_declarations(self._api.parse(parse_payload(config), deadline))
         with prepare_files(spec.config.parent, declarations, deadline, root_info=root_info) as files:
             payload = create_payload(spec, config, files.metadata)
-            raw = self._api.create(payload, files, deadline)
+            raw = self._submit(payload, files, deadline)
         return self._operation(raw)
+
+    def _submit(
+        self,
+        payload: dict[str, object],
+        files: PreparedFiles,
+        deadline: float,
+    ) -> dict[str, object]:
+        result = self._api.create(payload, deadline)
+        if isinstance(result, dict):
+            return result
+        for instruction in result:
+            self._upload(instruction, files, deadline)
+        result = self._api.create(payload, deadline)
+        if isinstance(result, list):
+            raise DataLensError("Lakehouse still requires files after upload")
+        return result
+
+    def _upload(
+        self,
+        instruction: FileUpload,
+        files: PreparedFiles,
+        deadline: float,
+    ) -> None:
+        snapshot = files.by_hash.get(instruction.sha256.lower())
+        if snapshot is None:
+            raise translate_invalid_response_error(operation="createLakehouseJob", reason="unknown file SHA-256")
+        self._api.upload(instruction, snapshot, deadline)
 
     def _operation(
         self,
@@ -160,12 +167,9 @@ class LakehouseJobService(LakehouseJobOperations):
             raise DataLensOperationTimeoutError(
                 operation_id=operation.id, timeout=timeout, last_operation=operation
             ) from exc
-        except DataLensError as exc:
+        except Exception as exc:
+            # Custom error transformers may return exceptions outside the SDK hierarchy.
             raise LakehouseJobCreationError(operation, "Cannot check Job creation") from exc
-        if operation.error is not None:
-            detail = operation.error.message
-            message = f"Job creation failed. {detail}" if detail else "Job creation failed"
-            raise LakehouseJobCreationError(operation, message)
         return operation
 
     def _poll(

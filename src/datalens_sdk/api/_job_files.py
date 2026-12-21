@@ -46,6 +46,19 @@ class Snapshot:
     size: int
     sha256: str
 
+    @contextmanager
+    def open_chunks(self, deadline: float) -> Iterator[Iterator[bytes]]:
+        # The submitting thread owns the file even when a transport abandons
+        # its iterator or stalls with the last chunk still in flight.
+        with self.file.open("rb") as source:
+            yield _chunks(source, deadline)
+
+
+def _chunks(source: BinaryIO, deadline: float) -> Iterator[bytes]:
+    while chunk := source.read(_CHUNK):
+        remaining(deadline)
+        yield chunk
+
 
 @dataclass
 class PreparedFiles:
@@ -125,7 +138,7 @@ class _Sources:
             if module and (source.is_directory or Path(name).suffix.lower() != ".zip"):
                 self.archive(source, Path(os.path.normpath(name)).name, writer)
             else:
-                _copy(source.fd, writer.write, self.deadline)
+                _copy(source.file_descriptor, writer.write, self.deadline)
         return Snapshot(name, target, writer.size, writer.digest.hexdigest())
 
     @contextmanager
@@ -158,7 +171,7 @@ class _Sources:
     ) -> None:
         remaining(self.deadline)
         if not source.is_directory:
-            _add_member(archive, source.fd, name, self.deadline)
+            _add_member(archive, source.file_descriptor, name, self.deadline)
         elif not os.path.samestat(source.info, excluded):
             for part in source.names():
                 with source.child(part) as child:
@@ -203,7 +216,7 @@ class _SnapshotWriter:
 
 def _add_member(
     archive: ZipFile,
-    path: int,
+    file_descriptor: int,
     name: str,
     deadline: float,
 ) -> None:
@@ -211,21 +224,21 @@ def _add_member(
     info.create_system = 3
     info.external_attr = (stat.S_IFREG | 0o644) << 16
     info.compress_type = ZIP_DEFLATED
-    info.file_size = os.fstat(path).st_size
+    info.file_size = os.fstat(file_descriptor).st_size
     with archive.open(info, "w") as entry:
-        _copy(path, entry.write, deadline)
+        _copy(file_descriptor, entry.write, deadline)
 
 
 def _copy(
-    source: int,
+    file_descriptor: int,
     write: Callable[[bytes], int],
     deadline: float,
 ) -> None:
-    info = os.fstat(source)
+    info = os.fstat(file_descriptor)
     if not stat.S_ISREG(info.st_mode):
         raise DataLensValidationError("Expected a regular Job file")
     if info.st_size > _MAX_FILE:
         raise DataLensValidationError("Job file must be smaller than 5 GiB")
-    while chunk := os.read(source, _CHUNK):
+    while chunk := os.read(file_descriptor, _CHUNK):
         remaining(deadline)
         write(chunk)

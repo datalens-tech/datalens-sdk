@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, wait
-from contextlib import contextmanager
-from contextvars import ContextVar, copy_context
+from contextvars import copy_context
+from copy import copy
 from dataclasses import dataclass, field
+from functools import partial
 import re
 from threading import TIMEOUT_MAX, Thread
 import time
@@ -20,34 +21,27 @@ from datalens_sdk.errors import translate_invalid_response_error
 _T = TypeVar("_T")
 
 
-_rpc_deadline: ContextVar[float | None] = ContextVar("job_rpc_deadline", default=None)
+def send_with_deadline(
+    client: httpx.Client,
+    request: httpx.Request,
+    deadline: float,
+) -> httpx.Response:
+    # Borrow the session's pool, cookies and auth. Only the hook lists are
+    # private to this send, so the final deadline check always runs last.
+    session = copy(client)
+    hooks = client.event_hooks
+    session.event_hooks = {
+        "request": [*hooks["request"], partial(_before_send, deadline)],
+        "response": hooks["response"],
+    }
+    return session.send(request, stream=True)
 
 
-def guard_transport(client: httpx.Client) -> None:
-    """Check the Job budget after auth and user hooks, immediately before dispatch."""
-    hooks = client.event_hooks["request"]
-    if _before_send not in hooks:
-        hooks.append(_before_send)
-
-
-def _before_send(request: httpx.Request) -> None:
-    deadline = _rpc_deadline.get()
-    if deadline is None:
-        return
+def _before_send(deadline: float, request: httpx.Request) -> None:
     seconds = remaining(deadline)
     limits = request.extensions.setdefault("timeout", httpx.Timeout(seconds).as_dict())
     for phase, value in limits.items():
         limits[phase] = seconds if value is None else min(seconds, value)
-
-
-@contextmanager
-def rpc_deadline(deadline: float) -> Iterator[None]:
-    remaining(deadline)
-    token = _rpc_deadline.set(deadline)
-    try:
-        yield
-    finally:
-        _rpc_deadline.reset(token)
 
 
 def run_until(deadline: float, action: Callable[[], _T]) -> _T:

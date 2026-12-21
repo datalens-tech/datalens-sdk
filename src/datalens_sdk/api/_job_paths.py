@@ -29,7 +29,7 @@ def open_root(root: Path, expected: os.stat_result | None) -> Iterator[JobSource
 @dataclass(frozen=True, slots=True)
 class JobSource:
     path: Path
-    fd: int
+    file_descriptor: int
     info: os.stat_result
 
     @property
@@ -40,7 +40,7 @@ class JobSource:
         if sys.platform == "win32":
             return sorted(os.listdir(self.path))
         else:
-            return sorted(os.listdir(self.fd))
+            return sorted(os.listdir(self.file_descriptor))
 
     @contextmanager
     def child(self, name: str) -> Iterator[JobSource]:
@@ -48,8 +48,8 @@ class JobSource:
         if sys.platform == "win32":
             info = path.lstat()
         else:
-            info = os.stat(name, dir_fd=self.fd, follow_symlinks=False)
-        with _open(path, info, parent=self.fd) as child:
+            info = os.stat(name, dir_fd=self.file_descriptor, follow_symlinks=False)
+        with _open(path, info, parent_descriptor=self.file_descriptor) as child:
             yield child
 
 
@@ -58,18 +58,18 @@ def _open(
     path: Path,
     expected: os.stat_result,
     *,
-    parent: int | None = None,
+    parent_descriptor: int | None = None,
 ) -> Iterator[JobSource]:
     _validate_entry(expected, path)
-    fd = _open_handle(path, parent)
+    file_descriptor = _open_handle(path, parent_descriptor)
     try:
-        actual = os.fstat(fd)
+        actual = os.fstat(file_descriptor)
         _validate_entry(actual, path)
         if not os.path.samestat(expected, actual):
             raise DataLensValidationError(f"Job file changed while opening: {path.name!r}")
-        yield JobSource(path, fd, actual)
+        yield JobSource(path, file_descriptor, actual)
     finally:
-        os.close(fd)
+        os.close(file_descriptor)
 
 
 def _validate_entry(info: os.stat_result, path: Path) -> None:
@@ -80,14 +80,14 @@ def _validate_entry(info: os.stat_result, path: Path) -> None:
         raise DataLensValidationError(f"Expected a regular Job file or directory: {path.name!r}")
 
 
-def _open_handle(path: Path, parent: int | None) -> int:
+def _open_handle(path: Path, parent_descriptor: int | None) -> int:
     if sys.platform == "win32":
         return _windows_handle(path)
     else:
         flags = os.O_RDONLY | os.O_NOFOLLOW
-        if parent is None:
+        if parent_descriptor is None:
             return os.open(path, flags | os.O_DIRECTORY)
-        return os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent)
+        return os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent_descriptor)
 
 
 if sys.platform == "win32":

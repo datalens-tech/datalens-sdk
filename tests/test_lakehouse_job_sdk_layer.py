@@ -10,7 +10,7 @@ import sys
 import tempfile
 from threading import Event
 import time
-from typing import Any
+from typing import IO, Any
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -29,11 +29,12 @@ from datalens_sdk import (
     LakehouseJobCreated,
     LakehouseJobCreationError,
     LakehouseOperation,
+    LakehouseOperationError,
     StaticYCIAMAuthProvider,
 )
 from datalens_sdk.api import _job_files, _job_paths
 from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations
-from datalens_sdk.errors import DataLensAPIError, InvalidResponseError
+from datalens_sdk.errors import DataLensAPIError, DataLensTransportError, InvalidResponseError
 from datalens_sdk.http import DEFAULT_RETRY_POLICY, DataLensHTTPClient, ResponseAcceptancePredicate, RetryPolicy
 
 _PARSE = "/rpc/parseLakehouseJobConfig"
@@ -823,7 +824,7 @@ def test_job_does_not_close_injected_session_or_change_normal_rpc_errors(config:
         assert job.value.context.details is None
         assert transport.closed == 0
         with pytest.raises(DataLensAPIError) as other:
-            shared.post_json(_GET, {"operationId": "op"})
+            shared.post_json(_CREATE, {})
         assert other.value.context.details == {"role": "viewer"}
     assert transport.closed == 1
 
@@ -1054,13 +1055,8 @@ def test_wrapped_json_client_keeps_put_transport(config: Path) -> None:
             return httpx.Response(200, json={"inputFiles": [{"path": "job.yaml"}]})
         return next(replies)
 
-    shared = _WrappedClient(
-        installation="yacloud",
-        sdk_version="test",
-        base_url="https://example.test",
-        transport=httpx.MockTransport(handle),
-    )
-    shared.observed = []
+    shared = _shared_client(_WrappedClient, handle)
+    assert isinstance(shared, _WrappedClient)
     with shared, DataLensClientYC(http_client=shared) as client:
         assert _builder(client, config).build_and_wait().job_id == "job"
         assert shared.observed == [_PARSE, _CREATE, _CREATE]
@@ -1091,3 +1087,191 @@ def test_windows_rejects_alternate_data_streams(config: Path) -> None:
         ),
     ):
         pytest.fail("accepted alternate stream")
+
+
+class _DerivedClient(DataLensHTTPClient):
+    pass
+
+
+@pytest.mark.parametrize("client_type", [_DerivedClient, _WrappedClient])
+@pytest.mark.parametrize("status", [200, 412])
+def test_subclass_uses_job_response_checks(
+    config: Path,
+    caplog: pytest.LogCaptureFixture,
+    client_type: type[DataLensHTTPClient],
+    status: int,
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        if status == 200:
+            return httpx.Response(200, content=json.dumps(_DONE).encode("utf-16"))
+        return _required([{"presignedUrl": _URL}], status=status)
+
+    shared = _shared_client(client_type, handle)
+    with shared, DataLensClientYC(http_client=shared) as client, pytest.raises(DataLensAPIError) as error:
+        _builder(client, config).build()
+    assert error.value.context.status_code == (502 if status == 200 else 412)
+    assert "secret-value" not in str(error.value)
+    assert "secret-value" not in caplog.text
+    if isinstance(shared, _WrappedClient):
+        assert shared.observed == [_PARSE, _CREATE]
+
+
+def _shared_client(
+    client_type: type[DataLensHTTPClient],
+    handle: Callable[[httpx.Request], httpx.Response],
+) -> DataLensHTTPClient:
+    shared = client_type(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        transport=httpx.MockTransport(handle),
+    )
+    if isinstance(shared, _WrappedClient):
+        shared.observed = []
+    return shared
+
+
+@pytest.mark.usefixtures("clock")
+def test_hook_added_after_initialization_cannot_send_late_create(config: Path) -> None:
+    sent = []
+
+    def pause(request: httpx.Request) -> None:
+        if request.url.path == _CREATE:
+            time.sleep(2)
+
+    def send(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return httpx.Response(200, json={} if request.url.path == _PARSE else _DONE)
+
+    with _shared_client(DataLensHTTPClient, send) as shared, DataLensClientYC(http_client=shared) as client:
+        hooks = shared.connection.client.event_hooks["request"]
+        hooks.append(pause)
+        with pytest.raises(DataLensJobTimeoutError):
+            _builder(client, config).build(timeout=1)
+        assert sent == [_PARSE]
+        assert hooks == [pause]
+        assert client.get.lakehouse_operation(by_id="op").done
+
+
+class _RuntimeTransformer:
+    def transform(self, exception: DataLensAPIError) -> RuntimeError:
+        return RuntimeError("custom error")
+
+
+@pytest.mark.usefixtures("clock")
+def test_poll_preserves_operation_on_transformed_exception(config: Path) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _GET:
+            return httpx.Response(403)
+        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://example.test",
+            transport=httpx.MockTransport(handle),
+            error_transformer=_RuntimeTransformer(),
+        ) as shared,
+        DataLensClientYC(http_client=shared) as client,
+        pytest.raises(LakehouseJobCreationError) as error,
+    ):
+        _builder(client, config).build_and_wait()
+    assert error.value.operation_id == "op"
+    assert isinstance(error.value.__cause__, RuntimeError)
+
+
+class _InterruptedUpload(httpx.BaseTransport):
+    def __init__(
+        self,
+        config: Path,
+        stall: bool,
+    ) -> None:
+        self.digest = hashlib.sha256(config.read_bytes()).hexdigest()
+        self.stall = stall
+        self.release = Event()
+        self.started = Event()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={"inputFiles": [{"path": "job.yaml"}]})
+        if request.url.path == _CREATE:
+            return _required([{"sha256": self.digest, "presignedUrl": _URL}])
+        assert request.method == "PUT"
+        assert isinstance(request.stream, httpx.SyncByteStream)
+        stream = iter(request.stream)
+        assert next(stream)
+        self.started.set()
+        if self.stall:
+            self.release.wait(5)
+        raise httpx.WriteError("disconnected")
+
+
+@pytest.mark.parametrize("stall", [False, True])
+def test_interrupted_upload_closes_snapshot_before_cleanup(
+    config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stall: bool,
+) -> None:
+    opened = _track_snapshots(monkeypatch)
+    transport = _InterruptedUpload(config, stall)
+    expected = DataLensJobTimeoutError if stall else DataLensTransportError
+    try:
+        with DataLensClientYC(auth=_AUTH, transport=transport) as client, pytest.raises(expected) as error:
+            _builder(client, config).build(timeout=0.5)
+        assert transport.started.is_set()
+        assert isinstance(error.value, expected)
+        assert opened
+        assert all(file.closed and not Path(file.name).exists() for file in opened)
+    finally:
+        transport.release.set()
+
+
+def _track_snapshots(monkeypatch: pytest.MonkeyPatch) -> list[IO[Any]]:
+    opened: list[IO[Any]] = []
+    original = Path.open
+
+    def track(
+        path: Path,
+        mode: str = "r",
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        file = original(path, mode, *args, **kwargs)
+        if path.parent.name.startswith("datalens-job-") and mode == "rb":
+            opened.append(file)
+        return file
+
+    monkeypatch.setattr(Path, "open", track)
+    return opened
+
+
+def test_unfiltered_operation_message_is_not_displayed() -> None:
+    operation = LakehouseOperation(
+        id="op", done=True, metadata={}, error=LakehouseOperationError(code=13, message=_URL)
+    )
+    with pytest.raises(LakehouseJobCreationError) as error:
+        LakehouseJobCreated.from_operation(operation)
+    assert "secret-value" not in str(error.value)
+    assert error.value.operation_id == "op"
+
+
+def test_nested_call_to_same_path_uses_normal_http_client(config: Path) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        if json.loads(request.content) == {"nested": True}:
+            return httpx.Response(403, json={"message": "denied", "details": {"role": "viewer"}})
+        return httpx.Response(200, json=_DONE)
+
+    def hook(request: httpx.Request) -> None:
+        if request.url.path == _CREATE and "idempotencyKey" in json.loads(request.content):
+            with pytest.raises(DataLensAPIError) as error:
+                shared.post_json(_CREATE, {"nested": True})
+            assert error.value.context.details == {"role": "viewer"}
+
+    with _shared_client(DataLensHTTPClient, handle) as shared, DataLensClientYC(http_client=shared) as client:
+        shared.connection.client.event_hooks["request"].append(hook)
+        assert _builder(client, config).build_and_wait().job_id == "job"
