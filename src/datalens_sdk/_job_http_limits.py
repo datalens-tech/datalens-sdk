@@ -83,7 +83,12 @@ def run_until(deadline: float, action: Callable[[], _T]) -> _T:
     return result.result()
 
 
-def _start(deadline: float | None, action: Callable[[], _T]) -> Future[_T]:
+def _start(
+    deadline: float | None,
+    action: Callable[[], _T],
+    *,
+    cleanup: Callable[[], None] | None = None,
+) -> Future[_T]:
     result: Future[_T] = Future()
 
     def run() -> None:
@@ -93,6 +98,9 @@ def _start(deadline: float | None, action: Callable[[], _T]) -> Future[_T]:
             result.set_result(action())
         except BaseException as exc:
             result.set_exception(exc)
+        finally:
+            if cleanup is not None:
+                cleanup()
 
     Thread(target=copy_context().run, args=(run,), daemon=True).start()
     return result
@@ -111,10 +119,14 @@ class _ResponseProgress:
     expires: float = float("inf")
     extend_on_progress: bool = False
 
+    def close(self) -> None:
+        if self.headers.done():
+            close_response(self.headers.result())
+
     def close_in_background(self) -> None:
         # Some transports block in close() until the stalled read finishes.
         if self.headers.done():
-            _start(None, partial(close_response, self.headers.result()))
+            _start(None, self.close)
 
 
 @dataclass(frozen=True)
@@ -129,7 +141,7 @@ class ResponseLimits:
         operation: str,
     ) -> httpx.Response:
         progress = _ResponseProgress()
-        result = _start(self.deadline, lambda: self._read(send(), operation, progress))
+        result = _start(self.deadline, lambda: self._read(send(), operation, progress), cleanup=progress.close)
         while True:
             timeout = min(TIMEOUT_MAX, self.deadline - time.monotonic())
             if result.done():
@@ -149,11 +161,8 @@ class ResponseLimits:
         operation: str,
         progress: _ResponseProgress,
     ) -> httpx.Response:
-        try:
-            data = self._body(response, progress)
-        finally:
-            close_response(response)
-        # The caller may resume after the deadline even when the worker finished in time.
+        data = self._body(response, progress)
+        # Publish a timely response before the worker releases the connection.
         remaining(self.deadline)
         return self._response(response, data, operation)
 
@@ -162,8 +171,10 @@ class ResponseLimits:
         response: httpx.Response,
         progress: _ResponseProgress,
     ) -> bytes | None:
-        limit = self._body_limit(response, progress)
-        progress.headers.set_result(response)
+        try:
+            limit = self._body_limit(response, progress)
+        finally:
+            progress.headers.set_result(response)
         # If the caller timed out before headers arrived, never enter a blocking read.
         remaining(self.deadline)
         try:
@@ -248,12 +259,17 @@ def _exceeds_limit(response: httpx.Response, limit: int) -> bool:
 
 
 def _response_chunks(response: httpx.Response) -> Iterator[bytes]:
-    try:
-        yield from response.iter_bytes()
-    except (httpx.CloseError, OSError):
-        # HTTPX auto-closes at EOF. Only ignore failures from that close.
-        if not response.is_closed:
-            raise
+    if response.is_stream_consumed or not isinstance(response.stream, httpx.SyncByteStream):
+        return response.iter_bytes()
+    # HTTPX closes its stream at EOF, before the decoder flushes. Give the
+    # decoder a borrowed iterator so only the worker closes the real response.
+    reader = httpx.Response(
+        response.status_code,
+        headers=response.headers,
+        content=iter(response.stream),
+        request=response.request,
+    )
+    return reader.iter_bytes()
 
 
 def _clean_headers(response: httpx.Response) -> httpx.Headers:

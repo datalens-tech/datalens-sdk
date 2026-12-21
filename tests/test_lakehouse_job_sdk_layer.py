@@ -693,9 +693,14 @@ def _delay_after_read(delay: str, rpc: str) -> Iterator[None]:
     decode = json.loads
     target_ready = False
 
-    def delayed_caller(deadline: float | None, action: Callable[[], httpx.Response]) -> Future[httpx.Response]:
+    def delayed_caller(
+        deadline: float | None,
+        action: Callable[[], httpx.Response],
+        *,
+        cleanup: Callable[[], None] | None = None,
+    ) -> Future[httpx.Response]:
         nonlocal target_ready
-        result = start(deadline, action)
+        result = start(deadline, action, cleanup=cleanup)
         # Advance the clock only after the worker has published the complete response.
         target_ready = result.result(timeout=2).request.url.path == rpc
         if target_ready and delay == "wakeup":
@@ -909,6 +914,36 @@ class _Stream(httpx.SyncByteStream):
         self.closed.set()
 
 
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("rpc", [_CREATE, _GET])
+def test_completed_operation_does_not_wait_for_stream_close(config: Path, rpc: str) -> None:
+    closing = Event()
+    release = Event()
+
+    class SlowCloseStream(_Stream):
+        def close(self) -> None:
+            closing.set()
+            time.sleep(3)
+            release.wait(5)
+            super().close()
+
+    stream = SlowCloseStream(iter([json.dumps(_DONE).encode()]))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == rpc:
+            return httpx.Response(200, stream=stream)
+        return _pending_response(request)
+
+    with _client(handle) as client:
+        try:
+            assert _builder(client, config).build_and_wait(timeout=2) == LakehouseJobCreated("job", "op")
+            assert closing.wait(1)
+            assert not stream.closed.is_set()
+        finally:
+            release.set()
+    assert stream.closed.wait(1)
+
+
 class _FailingCloseStream(_Stream):
     def close(self) -> None:
         super().close()
@@ -930,7 +965,7 @@ def test_oversized_400_is_not_retried_on_close_error(config: Path) -> None:
 
     with _client(handle) as client, pytest.raises(DataLensAPIError) as error:
         _builder(client, config).build()
-    assert stream.closed.is_set()
+    assert stream.closed.wait(1)
     assert error.value.context.status_code == 400
     assert error.value.context.request_id == "req"
 
