@@ -88,10 +88,6 @@ class LakehouseJobCreate:
         """Submit a new Job, uploading missing files, and return its operation."""
         return self._submit(timeout, wait=False)
 
-    def build_and_wait(self, *, timeout: float = 600.0) -> LakehouseJobCreated:
-        """Submit and wait with a single time budget for file preparation, RPCs and uploads."""
-        return LakehouseJobCreated.from_operation(self._submit(timeout, wait=True))
-
     def _submit(
         self,
         timeout: float,
@@ -102,3 +98,7 @@ class LakehouseJobCreate:
             raise DataLensConfigurationError("Lakehouse Job creation is not bound to client operations")
         seconds = _finite_number(timeout, name="timeout", allow_zero=False)
         return self._operations.create_lakehouse_job(self._spec, deadline=time.monotonic() + seconds, wait=wait)
+
+    def build_and_wait(self, *, timeout: float = 600.0) -> LakehouseJobCreated:
+        """Submit and wait with a single time budget for file preparation, RPCs and uploads."""
+        return LakehouseJobCreated.from_operation(self._submit(timeout, wait=True))

@@ -5,7 +5,8 @@ import time
 
 from pydantic import ValidationError
 
-from datalens_sdk.api._job_files import PreparedFiles, Snapshot, prepare_files, read_config, remaining_time
+from datalens_sdk._job_deadline import remaining
+from datalens_sdk.api._job_files import PreparedFiles, Snapshot, prepare_files, read_config
 from datalens_sdk.api.lakehouse_operation import LakehouseOperationService
 from datalens_sdk.converter.lakehouse_job import (
     FileUpload,
@@ -63,7 +64,9 @@ class LakehouseJobAPI:
         snapshot = files.by_hash.get(instruction.sha256.lower())
         if snapshot is None:
             raise translate_invalid_response_error(operation="createLakehouseJob", reason="unknown file SHA-256")
-        self._client.upload(instruction, size=snapshot.size, content=_chunks(snapshot, deadline), deadline=deadline)
+        self._client.upload(
+            instruction, name=snapshot.name, size=snapshot.size, content=_chunks(snapshot, deadline), deadline=deadline
+        )
 
     def poll(
         self,
@@ -76,7 +79,7 @@ class LakehouseJobAPI:
 def _chunks(snapshot: Snapshot, deadline: float) -> Iterator[bytes]:
     with snapshot.file.open("rb") as source:
         while chunk := source.read(1 << 20):
-            remaining_time(deadline)
+            remaining(deadline)
             yield chunk
 
 
@@ -110,7 +113,7 @@ class LakehouseJobService(LakehouseJobOperations):
         spec: LakehouseJobCreateSpec,
         deadline: float,
     ) -> LakehouseOperation:
-        remaining_time(deadline)
+        remaining(deadline)
         try:
             root_info = spec.config.parent.stat()
         except OSError as exc:
@@ -151,15 +154,19 @@ class LakehouseJobService(LakehouseJobOperations):
         timeout = max(0.0, deadline - time.monotonic())
         try:
             while not operation.done:
-                time.sleep(min(1.0, remaining_time(deadline)))
+                time.sleep(min(1.0, remaining(deadline)))
                 operation = self._poll(operation.id, deadline)
-            return operation
         except TimeoutError as exc:
             raise DataLensOperationTimeoutError(
                 operation_id=operation.id, timeout=timeout, last_operation=operation
             ) from exc
         except DataLensError as exc:
             raise LakehouseJobCreationError(operation, "Cannot check Job creation") from exc
+        if operation.error is not None:
+            detail = operation.error.message
+            message = f"Job creation failed. {detail}" if detail else "Job creation failed"
+            raise LakehouseJobCreationError(operation, message)
+        return operation
 
     def _poll(
         self,

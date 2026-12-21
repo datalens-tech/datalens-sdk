@@ -10,24 +10,18 @@ import os
 from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
-import time
 from typing import BinaryIO
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from datalens_sdk._job_deadline import remaining
+from datalens_sdk.api._job_paths import JobSource, open_root
 from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations, JobFileMetadata, JobFilesMetadata
-from datalens_sdk.errors import DataLensJobTimeoutError, DataLensValidationError
+from datalens_sdk.errors import DataLensValidationError
 
 _MAX_YAML = 32 << 10
 _MAX_FILE = (5 << 30) - 1
 _MAX_TOTAL = 10 << 30
 _CHUNK = 1 << 20
-
-
-def remaining_time(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise DataLensJobTimeoutError("Lakehouse Job submission timed out")
-    return remaining
 
 
 def read_config(path: Path) -> str:
@@ -47,6 +41,7 @@ def read_config(path: Path) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
+    name: str
     file: Path
     size: int
     sha256: str
@@ -58,11 +53,7 @@ class PreparedFiles:
     by_hash: dict[str, Snapshot] = field(default_factory=dict)
     size: int = 0
 
-    def add(
-        self,
-        path: str,
-        snapshot: Snapshot,
-    ) -> JobFileMetadata:
+    def add(self, snapshot: Snapshot) -> JobFileMetadata:
         if snapshot.sha256 in self.by_hash:
             snapshot.file.unlink()
         else:
@@ -70,7 +61,7 @@ class PreparedFiles:
             if self.size > _MAX_TOTAL:
                 raise DataLensValidationError("Unique Job file content must fit within 10 GiB")
             self.by_hash[snapshot.sha256] = snapshot
-        return JobFileMetadata(path, snapshot.sha256, snapshot.size)
+        return JobFileMetadata(snapshot.name, snapshot.sha256, snapshot.size)
 
 
 @contextmanager
@@ -88,8 +79,8 @@ def prepare_files(
     with TemporaryDirectory(prefix="datalens-job-") as directory:
         try:
             base = root.resolve(strict=True)
-            with _open_root(base, root_info) as fd:
-                source = _Sources(base, fd, Path(directory).resolve(), deadline)
+            with open_root(base, root_info) as directory_source:
+                source = _Sources(directory_source, Path(directory).resolve(), deadline)
                 files.metadata = JobFilesMetadata(
                     inputs=source.prepare(files, declarations.inputs, module=False),
                     modules=source.prepare(files, declarations.modules, module=True),
@@ -101,23 +92,9 @@ def prepare_files(
         yield files
 
 
-@contextmanager
-def _open_root(root: Path, expected: os.stat_result | None) -> Iterator[int]:
-    if os.open not in os.supports_dir_fd or os.listdir not in os.supports_fd or not hasattr(os, "O_NOFOLLOW"):
-        raise DataLensValidationError("Local Job files require descriptor-relative filesystem access")
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        if expected is not None and not os.path.samestat(expected, os.fstat(fd)):
-            raise DataLensValidationError("The YAML directory changed during Job preparation")
-        yield fd
-    finally:
-        os.close(fd)
-
-
 @dataclass(frozen=True)
 class _Sources:
-    root: Path
-    fd: int
+    root: JobSource
     snapshots: Path
     deadline: float
 
@@ -130,32 +107,42 @@ class _Sources:
     ) -> tuple[JobFileMetadata, ...]:
         result = []
         for name in dict.fromkeys(names):
-            remaining_time(self.deadline)
+            remaining(self.deadline)
             target = self.snapshots / str(len(files.by_hash))
-            with self.open_source(name) as source, target.open("xb") as file:
-                writer = _SnapshotWriter(file)
-                if module and (stat.S_ISDIR(os.fstat(source).st_mode) or Path(name).suffix.lower() != ".zip"):
-                    self.archive(source, Path(os.path.normpath(name)).name, writer)
-                else:
-                    _copy(source, writer.write, self.deadline)
-                result.append(files.add(name, Snapshot(target, writer.size, writer.digest.hexdigest())))
+            snapshot = self.snapshot(name, target, module=module)
+            result.append(files.add(snapshot))
         return tuple(result)
 
+    def snapshot(
+        self,
+        name: str,
+        target: Path,
+        *,
+        module: bool,
+    ) -> Snapshot:
+        with self.open_source(name) as source, target.open("xb") as file:
+            writer = _SnapshotWriter(file)
+            if module and (source.is_directory or Path(name).suffix.lower() != ".zip"):
+                self.archive(source, Path(os.path.normpath(name)).name, writer)
+            else:
+                _copy(source.fd, writer.write, self.deadline)
+        return Snapshot(name, target, writer.size, writer.digest.hexdigest())
+
     @contextmanager
-    def open_source(self, name: str) -> Iterator[int]:
+    def open_source(self, name: str) -> Iterator[JobSource]:
         # Resolve allowed aliases first, then reopen every component under the pinned root.
-        source = _resolve(self.root, name)
+        source = _resolve(self.root.path, name)
         if source.is_relative_to(self.snapshots):
             raise DataLensValidationError("Job files cannot refer to temporary snapshots")
         with ExitStack() as stack:
-            fd = self.fd
-            for part in source.relative_to(self.root).parts:
-                fd = stack.enter_context(_open_child(fd, part))
-            yield fd
+            node = self.root
+            for part in source.relative_to(self.root.path).parts:
+                node = stack.enter_context(node.child(part))
+            yield node
 
     def archive(
         self,
-        source: int,
+        source: JobSource,
         prefix: str,
         writer: _SnapshotWriter,
     ) -> None:
@@ -165,40 +152,25 @@ class _Sources:
     def add_tree(
         self,
         archive: ZipFile,
-        source: int,
+        source: JobSource,
         name: str,
         excluded: os.stat_result,
     ) -> None:
-        remaining_time(self.deadline)
-        info = os.fstat(source)
-        if not stat.S_ISDIR(info.st_mode):
-            _add_member(archive, source, name, self.deadline)
-        elif not os.path.samestat(info, excluded):
-            for part in sorted(os.listdir(source)):
-                with _open_child(source, part) as child:
+        remaining(self.deadline)
+        if not source.is_directory:
+            _add_member(archive, source.fd, name, self.deadline)
+        elif not os.path.samestat(source.info, excluded):
+            for part in source.names():
+                with source.child(part) as child:
                     self.add_tree(archive, child, f"{name}/{part}" if name else part, excluded)
-
-
-@contextmanager
-def _open_child(parent: int, name: str) -> Iterator[int]:
-    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    if stat.S_ISLNK(info.st_mode):
-        raise DataLensValidationError(f"Symlink inside Job module or changed path: {name!r}")
-    if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
-        raise DataLensValidationError(f"Expected a regular Job file or directory: {name!r}")
-    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-    try:
-        if not os.path.samestat(info, os.fstat(fd)):
-            raise DataLensValidationError(f"Job file changed while opening: {name!r}")
-        yield fd
-    finally:
-        os.close(fd)
 
 
 def _resolve(root: Path, name: str) -> Path:
     path = Path(name)
     if not name.strip() or path.anchor or "\x00" in name or ".." in Path(os.path.normpath(name)).parts:
         raise DataLensValidationError(f"Expected a path relative to the YAML directory: {name!r}")
+    if os.name == "nt" and ":" in name:
+        raise DataLensValidationError("Job paths cannot name Windows alternate data streams")
     current = root
     for part in path.parts:
         current = (current / part).resolve(strict=True)
@@ -255,5 +227,5 @@ def _copy(
     if info.st_size > _MAX_FILE:
         raise DataLensValidationError("Job file must be smaller than 5 GiB")
     while chunk := os.read(source, _CHUNK):
-        remaining_time(deadline)
+        remaining(deadline)
         write(chunk)

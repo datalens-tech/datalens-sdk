@@ -363,8 +363,9 @@ The service parses the UTF-8 YAML file (up to 32 KiB). The SDK resolves declared
 inputs and Python modules relative to the YAML directory, snapshots them and
 uploads only the requested content via signed HTTPS URLs. Each prepared file
 must be smaller than 5 GiB. Distinct content can total up to 10 GiB.
-Local files require descriptor-relative file access and symlink protection
-(`dir_fd` and `O_NOFOLLOW`, available on Linux and macOS).
+The SDK checks each opened file against its directory entry. On Windows it
+keeps parent directories open while copying and rejects junctions and other
+reparse points inside module directories.
 
 **Keep modules in a dedicated directory.** A module directory is zipped recursively,
 including hidden files such as `.env` and `.git`. Symlinks inside it are rejected.
@@ -384,8 +385,10 @@ Transient transport errors, HTTP 429 and 5xx responses are retried during
 creation and polling. The first poll runs after one second. Transient errors
 double the delay up to ten seconds. A pending response resets it to one second.
 
+A custom HTTP client must honor the timeouts supplied by the SDK.
 If submission times out before the SDK receives an operation, it raises
-`DataLensJobTimeoutError`. A timeout while polling raises
+`DataLensJobTimeoutError`. A request already sent may still create a Job.
+Check for it before starting a new submission. A timeout while polling raises
 `DataLensOperationTimeoutError`. Use `error.last_operation.refresh()` or
 `client.get.lakehouse_operation(by_id=error.operation_id)` to check the result.
 

@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 import logging
 from pathlib import Path
+import sys
 import tempfile
 from threading import Event
 import time
@@ -30,7 +31,7 @@ from datalens_sdk import (
     LakehouseOperation,
     StaticYCIAMAuthProvider,
 )
-from datalens_sdk.api import _job_files
+from datalens_sdk.api import _job_files, _job_paths
 from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations
 from datalens_sdk.errors import DataLensAPIError, InvalidResponseError
 from datalens_sdk.http import DEFAULT_RETRY_POLICY, DataLensHTTPClient, ResponseAcceptancePredicate, RetryPolicy
@@ -96,26 +97,23 @@ def test_create_without_files_returns_bound_operation(config: Path) -> None:
     assert json.loads(requests[2].content) == {"operationId": "op"}
 
 
-def test_upload_snapshots_and_retry_identical_create(
-    config: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    root = config.parent
-    (root / "pkg").mkdir()
-    (root / "pkg/z.py").write_bytes(b"z")
-    (root / "pkg/a.py").write_bytes(b"a")
-    (root / "pkg/.hidden").write_bytes(b"hidden")
-    (root / "ready.ZIP").write_bytes(b"already zipped")
-    for name in ("source", "duplicate"):
-        (root / name).write_bytes(b"original")
-    creates: list[bytes] = []
-    uploaded: list[bytes] = []
-    sleeps: list[float] = []
-    monkeypatch.setattr(time, "sleep", sleeps.append)
-    caplog.set_level(logging.INFO)
+class _UploadScenario:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.creates: list[bytes] = []
+        self.uploaded: list[bytes] = []
+        (root / "pkg").mkdir()
+        for path, data in [
+            ("pkg/z.py", b"z"),
+            ("pkg/a.py", b"a"),
+            ("pkg/.hidden", b"hidden"),
+            ("ready.ZIP", b"already zipped"),
+            ("source", b"original"),
+            ("duplicate", b"original"),
+        ]:
+            (root / path).write_bytes(data)
 
-    def handle(request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == _PARSE:
             return httpx.Response(
                 200,
@@ -129,26 +127,35 @@ def test_upload_snapshots_and_retry_identical_create(
                 },
             )
         if request.url.path == _CREATE:
-            creates.append(request.content)
-            if len(creates) == 1:
-                raise httpx.ReadError("reset")
-            if len(creates) == 2:
-                (root / "source").write_bytes(b"changed")
-                (root / "pkg/a.py").unlink()
-                metadata = json.loads(request.content)["filesMetadata"]
-                return _required(
-                    [
-                        {
-                            "sha256": metadata[group][0]["sha256"].upper(),
-                            "presignedUrl": _URL,
-                            "requiredHeaders": {"x-amz-meta-key": "signed", "Host": "signed.example"},
-                        }
-                        for group in ("inputFiles", "localModules")
-                    ]
-                )
-            if len(creates) == 3:
-                return httpx.Response(429)
-            return httpx.Response(200, json=_DONE)
+            return self.create(request.content)
+        return self.upload(request)
+
+    def create(self, content: bytes) -> httpx.Response:
+        self.creates.append(content)
+        if len(self.creates) == 1:
+            raise httpx.ReadError("reset")
+        if len(self.creates) == 2:
+            (self.root / "source").write_bytes(b"changed")
+            (self.root / "pkg/a.py").unlink()
+            return self.challenge(json.loads(content)["filesMetadata"])
+        if len(self.creates) == 3:
+            return httpx.Response(429)
+        return httpx.Response(200, json=_DONE)
+
+    @staticmethod
+    def challenge(metadata: dict[str, list[dict[str, str]]]) -> httpx.Response:
+        return _required(
+            [
+                {
+                    "sha256": metadata[group][0]["sha256"].upper(),
+                    "presignedUrl": _URL,
+                    "requiredHeaders": {"x-amz-meta-key": "signed", "Host": "signed.example"},
+                }
+                for group in ("inputFiles", "localModules")
+            ]
+        )
+
+    def upload(self, request: httpx.Request) -> httpx.Response:
         assert request.method == "PUT"
         assert str(request.url) == _URL
         assert not {"authorization", "cookie", "x-dl-org-id", "x-dl-api-version", "transfer-encoding"}.intersection(
@@ -157,24 +164,49 @@ def test_upload_snapshots_and_retry_identical_create(
         assert request.headers["host"] == "signed.example"
         assert request.headers["x-amz-meta-key"] == "signed"
         assert int(request.headers["content-length"]) == len(request.content)
-        uploaded.append(request.content)
+        self.uploaded.append(request.content)
         return httpx.Response(204)
 
-    with _client(handle) as client:
+
+@pytest.fixture
+def uploads(config: Path, monkeypatch: pytest.MonkeyPatch) -> _UploadScenario:
+    scenario = _UploadScenario(config.parent)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    with _client(scenario.handle) as client:
         assert _builder(client, config).build_and_wait() == LakehouseJobCreated("job", "op")
+    return scenario
+
+
+def test_retries_reuse_create_before_and_after_upload(
+    config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    scenario = _UploadScenario(config.parent)
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    caplog.set_level(logging.INFO)
+    with _client(scenario.handle) as client:
+        _builder(client, config).build()
     assert sleeps == [1, 1]
-    assert len(creates) == 4
-    assert len(set(creates)) == 1
+    assert len(scenario.creates) == 4
+    assert len(set(scenario.creates)) == 1
     assert "secret-value" not in caplog.text
-    payload = json.loads(creates[0])
+
+
+def test_upload_preserves_snapshots_and_deduplicates_content(uploads: _UploadScenario) -> None:
+    payload = json.loads(uploads.creates[0])
     assert "description" not in payload
-    assert len(uploaded) == 2
-    assert uploaded[0] == b"original"
+    source, module = uploads.uploaded
+    assert source == b"original"
     assert payload["filesMetadata"] == {
-        "inputFiles": [_metadata(name, uploaded[0]) for name in ("source", "duplicate")],
-        "localModules": [_metadata("pkg", uploaded[1]), _metadata("ready.ZIP", b"already zipped")],
+        "inputFiles": [_metadata(name, source) for name in ("source", "duplicate")],
+        "localModules": [_metadata("pkg", module), _metadata("ready.ZIP", b"already zipped")],
     }
-    with ZipFile(BytesIO(uploaded[1])) as archive:
+
+
+def test_module_zip_includes_hidden_files_in_stable_order(uploads: _UploadScenario) -> None:
+    with ZipFile(BytesIO(uploads.uploaded[1])) as archive:
         assert archive.namelist() == ["pkg/.hidden", "pkg/a.py", "pkg/z.py"]
         assert archive.read("pkg/a.py") == b"a"
 
@@ -212,8 +244,8 @@ def test_job_creation_is_cloud_only() -> None:
 def test_reject_unsafe_or_missing_inputs(config: Path, name: str) -> None:
     root = config.parent
     (root / "inside").mkdir()
-    (root / "escape").symlink_to(root.parent)
-    (root / "inside/link").symlink_to(root.parent)
+    if name in {"escape", "inside/link"}:
+        (root / name).symlink_to(root.parent, target_is_directory=True)
 
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.path == _PARSE
@@ -234,7 +266,7 @@ def test_symlinks_in_modules_fail_and_snapshots_are_cleaned(config: Path, monkey
     assert not list(config.parent.glob("datalens-job-*"))
 
 
-def test_stable_module_archives_and_relative_symlink_resolution(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stable_module_archives(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = config.parent
     monkeypatch.setattr(tempfile, "tempdir", str(root))
     (root / "script.py").write_bytes(b"print(1)")
@@ -249,6 +281,11 @@ def test_stable_module_archives_and_relative_symlink_resolution(config: Path, mo
     monkeypatch.chdir(root)
     with _job_files.prepare_files(Path(), declarations, float("inf")) as second:
         assert first.metadata == second.metadata
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix symlink traversal through ..")
+def test_relative_symlink_resolution(config: Path) -> None:
+    root = config.parent
     (root / "dir/child").mkdir(parents=True)
     (root / "dir/script.py").write_bytes(b"nested")
     (root / "link").symlink_to("dir/child")
@@ -319,6 +356,8 @@ def test_upload_failure_no_redirect_or_second_upload(config: Path, status: int) 
     with _client(handle) as client, pytest.raises(DataLensError) as error:
         _builder(client, config).build()
     assert calls == [_PARSE, _CREATE, "/file"] + ([_CREATE] if status == 204 else [])
+    if status != 204:
+        assert "'empty'" in str(error.value)
     assert "secret-value" not in str(error.value)
 
 
@@ -616,25 +655,7 @@ def test_upload_response_stream_limits(
     monkeypatch.setattr("datalens_sdk.lakehouse_job_http._MAX_JOB_UPLOAD_RESPONSE", 32)
     calls = []
 
-    def chunks() -> Iterator[bytes]:
-        if case == "length":
-            pytest.fail("oversized Content-Length should prevent reading the body")
-        if case == "progress":
-            for part in (b'{"message":', b'"a   b"}'):
-                time.sleep(0.75)
-                yield part
-            return
-        yield b"x" * 16
-        if case == "interrupted":
-            raise httpx.ReadTimeout("stalled")
-        if case == "idle":
-            time.sleep(1.1)
-            yield b"x"
-        else:
-            yield b"x" * 17
-        pytest.fail("response limit should stop the stream")
-
-    stream = _Stream(chunks())
+    stream = _Stream(_response_chunks(case))
 
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
@@ -655,6 +676,25 @@ def test_upload_response_stream_limits(
         assert error.value.context.message == "a b"
 
 
+def _response_chunks(case: str) -> Iterator[bytes]:
+    if case == "length":
+        pytest.fail("oversized Content-Length should prevent reading the body")
+    if case == "progress":
+        for part in (b'{"message":', b'"a   b"}'):
+            time.sleep(0.75)
+            yield part
+        return
+    yield b"x" * 16
+    if case == "interrupted":
+        raise httpx.ReadTimeout("stalled")
+    if case == "idle":
+        time.sleep(1.1)
+        yield b"x"
+    else:
+        yield b"x" * 17
+    pytest.fail("response limit should stop the stream")
+
+
 @pytest.mark.parametrize("group", ["inputFiles", "localModules"])
 def test_parent_replaced_after_resolution(
     config: Path,
@@ -673,7 +713,7 @@ def test_parent_replaced_after_resolution(
     def swap(root: Path, name: str) -> Path:
         path = resolve(root, name)
         source.rename(base / "saved")
-        source.symlink_to(config.parent)
+        source.symlink_to(config.parent, target_is_directory=True)
         return path
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -713,21 +753,21 @@ def test_stalled_error_body_keeps_status_even_if_transport_ignores_timeout(confi
         released.set()
 
 
-@pytest.mark.usefixtures("clock")
-def test_job_rpcs_share_the_session_and_signed_put_skips_hooks(config: Path) -> None:
-    requests: list[httpx.Request] = []
-    observed: list[str] = []
-    digest = hashlib.sha256(config.read_bytes()).hexdigest()
-    challenge = _required([{"sha256": digest, "presignedUrl": _URL}])
-    creates = iter([challenge, httpx.Response(200, json=_PENDING)])
+class _SessionProbe:
+    def __init__(self, config: Path) -> None:
+        self.requests: list[httpx.Request] = []
+        self.observed: list[str] = []
+        digest = hashlib.sha256(config.read_bytes()).hexdigest()
+        challenge = _required([{"sha256": digest, "presignedUrl": _URL}])
+        self.creates = iter([challenge, httpx.Response(200, json=_PENDING)])
 
-    def hook(event: httpx.Request | httpx.Response) -> None:
+    def hook(self, event: httpx.Request | httpx.Response) -> None:
         assert isinstance(event, httpx.Request)
-        observed.append(event.url.path)
+        self.observed.append(event.url.path)
         event.headers["x-private"] = "sdk"
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
         if request.method == "PUT":
             assert not {"x-private", "authorization", "cookie", "x-dl-api-version"}.intersection(request.headers)
             return httpx.Response(204)
@@ -740,33 +780,38 @@ def test_job_rpcs_share_the_session_and_signed_put_skips_hooks(config: Path) -> 
                 200, json={"inputFiles": [{"path": "job.yaml"}]}, headers={"set-cookie": "session=hidden; Path=/"}
             )
         assert request.headers["cookie"] == "session=hidden"
-        return next(creates) if request.url.path == _CREATE else httpx.Response(200, json=_DONE)
+        return next(self.creates) if request.url.path == _CREATE else httpx.Response(200, json=_DONE)
 
+
+@pytest.mark.usefixtures("clock")
+def test_job_rpcs_share_the_session_and_signed_put_skips_hooks(config: Path) -> None:
+    probe = _SessionProbe(config)
     with DataLensClientYC(
         auth=_AUTH,
         base_url="https://storage.example",
-        transport=httpx.MockTransport(handler),
-        event_hooks={"request": [hook]},
+        transport=httpx.MockTransport(probe.handler),
+        event_hooks={"request": [probe.hook]},
     ) as client:
         assert _builder(client, config).build_and_wait().job_id == "job"
         assert client.get.lakehouse_operation(by_id="op").done
-    assert observed == [_PARSE, _CREATE, _CREATE, _GET, _GET]
-    assert [r.method for r in requests] == ["POST", "POST", "PUT", "POST", "POST", "POST"]
+    assert probe.observed == [_PARSE, _CREATE, _CREATE, _GET, _GET]
+    assert [r.method for r in probe.requests] == ["POST", "POST", "PUT", "POST", "POST", "POST"]
+
+
+class _CountingTransport(httpx.MockTransport):
+    closed = 0
+
+    def close(self) -> None:
+        self.closed += 1
 
 
 def test_job_does_not_close_injected_session_or_change_normal_rpc_errors(config: Path) -> None:
-    class Transport(httpx.MockTransport):
-        closed = 0
-
-        def close(self) -> None:
-            self.closed += 1
-
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == _PARSE:
             return httpx.Response(200, json={})
         return httpx.Response(403, json={"message": "denied", "details": {"role": "viewer"}})
 
-    transport = Transport(handler)
+    transport = _CountingTransport(handler)
     with DataLensHTTPClient(
         installation="yacloud",
         sdk_version="test",
@@ -783,64 +828,72 @@ def test_job_does_not_close_injected_session_or_change_normal_rpc_errors(config:
     assert transport.closed == 1
 
 
+class _InjectedJobClient:
+    def __init__(self, config: Path) -> None:
+        self.calls: list[str] = []
+        self.data = config.read_bytes()
+        self.digest = hashlib.sha256(self.data).hexdigest()
+
+    def post_json(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
+        accept_response: ResponseAcceptancePredicate | None = None,
+    ) -> dict[str, object]:
+        self.calls.append(path)
+        assert retry_policy.max_attempts == 1
+        if path == _PARSE:
+            return {"inputFiles": [{"path": "job.yaml"}]}
+        if path == _GET:
+            assert body == {"operationId": "op"}
+            return dict(_DONE)
+        if self.calls.count(_CREATE) == 1:
+            raw: dict[str, object] = _required([{"sha256": self.digest, "presignedUrl": _URL}]).json()
+            assert accept_response is not None
+            assert accept_response(400, raw)
+            return raw
+        return dict(_PENDING)
+
+    post_json_object = post_json
+
+    def put_presigned(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        content: Iterable[bytes],
+        timeout: float,
+    ) -> int:
+        self.calls.append("PUT")
+        assert url == _URL
+        assert b"".join(content) == self.data
+        assert headers == {"content-length": str(len(self.data))}
+        return 204
+
+
 @pytest.mark.usefixtures("clock")
 def test_job_supports_custom_json_client_and_uploads(config: Path) -> None:
-    calls: list[str] = []
-    digest = hashlib.sha256(config.read_bytes()).hexdigest()
-
-    class Injected:
-        def post_json(
-            self,
-            path: str,
-            body: Mapping[str, object],
-            *,
-            retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
-            accept_response: ResponseAcceptancePredicate | None = None,
-        ) -> dict[str, object]:
-            calls.append(path)
-            assert retry_policy.max_attempts == 1
-            if path == _PARSE:
-                return {"inputFiles": [{"path": "job.yaml"}]}
-            if path == _GET:
-                assert body == {"operationId": "op"}
-                return dict(_DONE)
-            if calls.count(_CREATE) == 1:
-                raw: dict[str, object] = _required([{"sha256": digest, "presignedUrl": _URL}]).json()
-                assert accept_response is not None
-                assert accept_response(400, raw)
-                return raw
-            return dict(_PENDING)
-
-        post_json_object = post_json
-
-        def put_presigned(
-            self,
-            url: str,
-            *,
-            headers: Mapping[str, str],
-            content: Iterable[bytes],
-            timeout: float,
-        ) -> int:
-            calls.append("PUT")
-            assert url == _URL
-            assert b"".join(content) == config.read_bytes()
-            assert headers == {"content-length": str(config.stat().st_size)}
-            return 204
-
-    with DataLensClientYC(http_client=Injected()) as client:
+    injected = _InjectedJobClient(config)
+    with DataLensClientYC(http_client=injected) as client:
         assert _builder(client, config).build_and_wait().job_id == "job"
-    assert calls == [_PARSE, _CREATE, "PUT", _CREATE, _GET]
+    assert injected.calls == [_PARSE, _CREATE, "PUT", _CREATE, _GET]
+
+
+class _TestTransformer:
+    def __init__(self) -> None:
+        self.failures: list[DataLensAPIError] = []
+
+    def transform(self, exception: DataLensAPIError) -> Exception:
+        self.failures.append(exception)
+        return DataLensError("transformed")
 
 
 @pytest.mark.usefixtures("clock")
 def test_job_retries_before_applying_custom_error_transformer(config: Path) -> None:
-    failures: list[DataLensAPIError] = []
+    transformer = _TestTransformer()
     statuses = iter([503, 403])
-
-    class Transformer:
-        def transform(self, exception: DataLensAPIError) -> Exception:
-            failures.append(exception)
-            return DataLensError("transformed")
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == _PARSE:
@@ -853,14 +906,188 @@ def test_job_retries_before_applying_custom_error_transformer(config: Path) -> N
             sdk_version="test",
             base_url="https://example.test",
             transport=httpx.MockTransport(handler),
-            error_transformer=Transformer(),
+            error_transformer=transformer,
         ) as shared,
         DataLensClientYC(http_client=shared) as client,
         pytest.raises(DataLensError, match="transformed"),
     ):
         _builder(client, config).build()
+    failures = transformer.failures
     assert len(failures) == 1
     assert failures[0].context.attempts == 2
     assert failures[0].context.status_code == 403
     assert failures[0].context.request_id == "request-2"
     assert "secret-value" not in str(failures[0])
+
+
+@pytest.mark.usefixtures("clock")
+def test_deadline_is_checked_after_request_hooks(config: Path) -> None:
+    sent: list[str] = []
+
+    def pause(event: httpx.Request | httpx.Response) -> None:
+        if event.url.path == _CREATE:
+            time.sleep(2)
+
+    def send(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.path)
+        return httpx.Response(200, json={} if request.url.path == _PARSE else _DONE)
+
+    with DataLensClientYC(auth=_AUTH, transport=httpx.MockTransport(send), event_hooks={"request": [pause]}) as client:
+        with pytest.raises(DataLensJobTimeoutError):
+            _builder(client, config).build(timeout=1)
+        assert sent == [_PARSE]
+        assert client.get.lakehouse_operation(by_id="op").done
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("rpc", [_CREATE, _GET])
+def test_slow_503_cannot_consume_retry_budget(config: Path, rpc: str) -> None:
+    attempts = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != rpc:
+            return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        attempts.append(time.monotonic())
+        if len(attempts) == 1:
+            return httpx.Response(503, stream=_Stream(_trickle()))
+        return httpx.Response(200, json=_DONE)
+
+    with _client(handle) as client:
+        assert _builder(client, config).build_and_wait(timeout=6).job_id == "job"
+    assert len(attempts) == 2
+
+
+def _trickle() -> Iterator[bytes]:
+    for _ in range(12):
+        time.sleep(0.8)
+        yield b" "
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32", "NaN", "Infinity", "-Infinity"])
+@pytest.mark.parametrize("status", [200, 400])
+def test_invalid_wire_json_never_triggers_upload(
+    config: Path,
+    encoding: str,
+    status: int,
+) -> None:
+    body = _invalid_body(config, encoding, status)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={"inputFiles": [{"path": "job.yaml"}]})
+        return httpx.Response(status, content=body, headers={"x-request-id": "wire-id"})
+
+    with _client(handle) as client, pytest.raises(DataLensAPIError) as error:
+        _builder(client, config).build()
+    assert error.value.context.request_id == "wire-id"
+    assert error.value.context.status_code == (502 if status == 200 else 400)
+
+
+def _invalid_body(
+    config: Path,
+    encoding: str,
+    status: int,
+) -> bytes:
+    instruction = {"sha256": hashlib.sha256(config.read_bytes()).hexdigest(), "presignedUrl": _URL}
+    data = json.dumps(_DONE if status == 200 else _required([instruction]).json())
+    if encoding.startswith("utf-"):
+        return data.encode(encoding)
+    return (data[:-1] + ',"invalid":' + encoding + "}").encode()
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        ("  Jobs storage\nfailed.\t", "Jobs storage failed."),
+        ("Backend error: cloud-token", ""),
+        ("Backend error\x1b", ""),
+        (_URL, ""),
+        ("я" * 520, "я" * 512 + "…"),
+    ],
+)
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("rpc", [_CREATE, _GET])
+def test_operation_error_keeps_only_safe_text(
+    config: Path,
+    detail: str,
+    expected: str,
+    rpc: str,
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path != rpc:
+            return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return httpx.Response(200, json={**_PENDING, "done": True, "error": {"code": 13, "message": detail}})
+
+    with _client(handle) as client, pytest.raises(LakehouseJobCreationError) as error:
+        _builder(client, config).build_and_wait()
+    message = "Job creation failed" + (f". {expected}" if expected else "")
+    assert str(error.value) == f"{message} (operation 'op')"
+    assert error.value.operation_id == "op"
+
+
+class _WrappedClient(DataLensHTTPClient):
+    observed: list[str]
+
+    def post_json(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        *,
+        retry_policy: RetryPolicy = DEFAULT_RETRY_POLICY,
+        accept_response: ResponseAcceptancePredicate | None = None,
+    ) -> object | None:
+        self.observed.append(path)
+        return super().post_json(path, body, retry_policy=retry_policy, accept_response=accept_response)
+
+
+def test_wrapped_json_client_keeps_put_transport(config: Path) -> None:
+    digest = hashlib.sha256(config.read_bytes()).hexdigest()
+    replies = iter([_required([{"sha256": digest, "presignedUrl": _URL}]), httpx.Response(200, json=_DONE)])
+    uploads = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            uploads.append(request.content)
+            return httpx.Response(204)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={"inputFiles": [{"path": "job.yaml"}]})
+        return next(replies)
+
+    shared = _WrappedClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        transport=httpx.MockTransport(handle),
+    )
+    shared.observed = []
+    with shared, DataLensClientYC(http_client=shared) as client:
+        assert _builder(client, config).build_and_wait().job_id == "job"
+        assert shared.observed == [_PARSE, _CREATE, _CREATE]
+    assert uploads == [config.read_bytes()]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows handle sharing")
+def test_windows_pins_module_directory_while_open(config: Path) -> None:
+    root = config.parent
+    package = root / "pkg"
+    package.mkdir()
+    with _job_paths.open_root(root, root.stat()) as source, source.child("pkg") as child:
+        assert child.is_directory
+        with pytest.raises(PermissionError):
+            package.rename(root / "moved")
+    package.rename(root / "released")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows alternate data streams")
+def test_windows_rejects_alternate_data_streams(config: Path) -> None:
+    declarations = JobFileDeclarations(inputs=("job.yaml:hidden",))
+    with (
+        pytest.raises(DataLensValidationError, match="alternate data streams"),
+        _job_files.prepare_files(
+            config.parent,
+            declarations,
+            float("inf"),
+        ),
+    ):
+        pytest.fail("accepted alternate stream")

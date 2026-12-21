@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, wait
-from contextvars import copy_context
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 import re
 from threading import TIMEOUT_MAX, Thread
@@ -13,16 +14,40 @@ from typing import TypeVar
 
 import httpx
 
+from datalens_sdk._job_deadline import remaining
 from datalens_sdk.errors import translate_invalid_response_error
 
 _T = TypeVar("_T")
 
 
-def remaining(deadline: float) -> float:
-    seconds = deadline - time.monotonic()
-    if seconds <= 0:
-        raise TimeoutError("Request deadline exceeded")
-    return seconds
+_rpc_deadline: ContextVar[float | None] = ContextVar("job_rpc_deadline", default=None)
+
+
+def guard_transport(client: httpx.Client) -> None:
+    """Check the Job budget after auth and user hooks, immediately before dispatch."""
+    hooks = client.event_hooks["request"]
+    if _before_send not in hooks:
+        hooks.append(_before_send)
+
+
+def _before_send(request: httpx.Request) -> None:
+    deadline = _rpc_deadline.get()
+    if deadline is None:
+        return
+    seconds = remaining(deadline)
+    limits = request.extensions.setdefault("timeout", httpx.Timeout(seconds).as_dict())
+    for phase, value in limits.items():
+        limits[phase] = seconds if value is None else min(seconds, value)
+
+
+@contextmanager
+def rpc_deadline(deadline: float) -> Iterator[None]:
+    remaining(deadline)
+    token = _rpc_deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _rpc_deadline.reset(token)
 
 
 def run_until(deadline: float, action: Callable[[], _T]) -> _T:
@@ -48,34 +73,6 @@ def _start(deadline: float, action: Callable[[], _T]) -> Future[_T]:
     return result
 
 
-class DeadlineAuth(httpx.Auth):
-    """Apply the remaining Job budget after auth without modifying shared HTTPX hooks."""
-
-    def __init__(
-        self,
-        auth: httpx.Auth | None,
-        deadline: float,
-    ) -> None:
-        self._auth = auth or httpx.Auth()
-        self._deadline = deadline
-
-    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        flow = self._auth.sync_auth_flow(request)
-        try:
-            outgoing = next(flow)
-            while True:
-                seconds = remaining(self._deadline)
-                limits = outgoing.extensions.setdefault("timeout", httpx.Timeout(seconds).as_dict())
-                for phase, value in limits.items():
-                    limits[phase] = seconds if value is None else min(seconds, value)
-                response = yield outgoing
-                outgoing = flow.send(response)
-        except StopIteration:
-            return
-        finally:
-            flow.close()
-
-
 @dataclass
 class _ErrorBody:
     # Headers wake the caller even when the stream never yields its first byte.
@@ -86,7 +83,7 @@ class _ErrorBody:
 @dataclass(frozen=True)
 class ResponseLimits:
     deadline: float
-    max_bad_request_bytes: int = 64 << 10
+    upload_limit: int | None = None
     error_idle_timeout: float = 1.0
 
     def receive(
@@ -122,27 +119,6 @@ class ResponseLimits:
             response.close()
         return self._response(response, data, operation)
 
-    @staticmethod
-    def _response(
-        response: httpx.Response,
-        data: bytes | None,
-        operation: str,
-    ) -> httpx.Response:
-        headers = httpx.Headers(response.headers)
-        for key in ("content-encoding", "content-length", "transfer-encoding"):
-            headers.pop(key, None)
-        if "x-request-id" in headers and not safe_id(response, headers["x-request-id"]):
-            del headers["x-request-id"]
-        if data is None and response.is_success:
-            raise translate_invalid_response_error(
-                operation=operation,
-                reason="response exceeds size limit",
-                request_url=str(response.request.url),
-                request_id=headers.get("x-request-id"),
-                response_status_code=response.status_code,
-            )
-        return httpx.Response(response.status_code, headers=headers, content=data or b"", request=response.request)
-
     def _body(
         self,
         response: httpx.Response,
@@ -151,7 +127,7 @@ class ResponseLimits:
         if response.is_success:
             return self._collect(response, 64 << 20, progress)
         # Once the status is known, a missing error body must not turn a 400 into a retry.
-        limit = self.max_bad_request_bytes if response.status_code == 400 else 64 << 10
+        limit = self.upload_limit if response.status_code == 400 and self.upload_limit else 64 << 10
         response.request.extensions["timeout"]["read"] = min(self.error_idle_timeout, remaining(self.deadline))
         progress.expires = time.monotonic() + self.error_idle_timeout
         progress.headers.set_result(response)
@@ -177,9 +153,32 @@ class ResponseLimits:
                 return None
             if chunk:
                 data.extend(chunk)
-                if not response.is_success:
+                # Only Create 400 can carry a large upload challenge. All other
+                # errors have a fixed read budget so a slow 503 cannot starve retries.
+                if self.upload_limit is not None and response.status_code == 400:
                     progress.expires = time.monotonic() + self.error_idle_timeout
         return None if time.monotonic() >= progress.expires else bytes(data)
+
+    @staticmethod
+    def _response(
+        response: httpx.Response,
+        data: bytes | None,
+        operation: str,
+    ) -> httpx.Response:
+        headers = httpx.Headers(response.headers)
+        for key in ("content-encoding", "content-length", "transfer-encoding"):
+            headers.pop(key, None)
+        if "x-request-id" in headers and not safe_id(response, headers["x-request-id"]):
+            del headers["x-request-id"]
+        if data is None and response.is_success:
+            raise translate_invalid_response_error(
+                operation=operation,
+                reason="response exceeds size limit",
+                request_url=str(response.request.url),
+                request_id=headers.get("x-request-id"),
+                response_status_code=response.status_code,
+            )
+        return httpx.Response(response.status_code, headers=headers, content=data or b"", request=response.request)
 
 
 def safe_id(response: httpx.Response, value: object) -> str | None:
@@ -201,4 +200,4 @@ def safe_message(response: httpx.Response, value: object) -> str:
         message = " ".join(value.split())
         if message and message.isprintable() and _safe(response, message):
             return message[:512] + ("…" if len(message) > 512 else "")
-    return "Request failed"
+    return ""
