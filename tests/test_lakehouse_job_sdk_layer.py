@@ -909,6 +909,50 @@ class _Stream(httpx.SyncByteStream):
         self.closed.set()
 
 
+class _FailingCloseStream(_Stream):
+    def close(self) -> None:
+        super().close()
+        raise httpx.CloseError("connection already closed")
+
+
+@pytest.mark.usefixtures("clock")
+def test_oversized_400_is_not_retried_on_close_error(config: Path) -> None:
+    stream = _FailingCloseStream(_response_chunks("length"))
+    calls = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        assert calls == [_PARSE, _CREATE]
+        headers = {"content-length": str((16 << 20) + 1), "x-request-id": "req"}
+        return httpx.Response(400, headers=headers, stream=stream)
+
+    with _client(handle) as client, pytest.raises(DataLensAPIError) as error:
+        _builder(client, config).build()
+    assert stream.closed.is_set()
+    assert error.value.context.status_code == 400
+    assert error.value.context.request_id == "req"
+
+
+@pytest.mark.usefixtures("clock")
+def test_close_errors_preserve_upload_challenge_put_and_operation(config: Path) -> None:
+    challenge = _required([_upload_instruction(config.read_bytes())])
+    replies = iter([(400, challenge.content), (204, b""), (200, json.dumps(_DONE).encode())])
+    calls = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={"inputFiles": [{"path": config.name}]})
+        calls.append((request.method, request.url.path))
+        status, content = next(replies)
+        return httpx.Response(status, stream=_FailingCloseStream(iter([content])))
+
+    with _client(handle) as client:
+        assert _builder(client, config).build_and_wait() == LakehouseJobCreated("job", "op")
+    assert calls == [("POST", _CREATE), ("PUT", "/file"), ("POST", _CREATE)]
+
+
 @pytest.mark.usefixtures("clock")
 @pytest.mark.parametrize("case", ["large", "length", "idle", "interrupted", "progress"])
 def test_upload_response_stream_limits(
@@ -987,6 +1031,32 @@ def test_parent_replaced_after_resolution(
     monkeypatch.setattr(_job_files, "_resolve", swap)
     with _client(handle) as client, pytest.raises(DataLensValidationError):
         _builder(client, yaml).build()
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_deadline_closes_stalled_response(config: Path, status: int) -> None:
+    started = Event()
+
+    def chunks() -> Iterator[bytes]:
+        started.set()
+        stream.closed.wait(5)
+        yield b"{}"
+
+    stream = _Stream(chunks())
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        return httpx.Response(status, stream=stream)
+
+    with _client(handle) as client:
+        try:
+            with pytest.raises(DataLensJobTimeoutError):
+                _builder(client, config).build(timeout=0.25)
+            assert started.is_set()
+            assert stream.closed.wait(1)
+        finally:
+            stream.close()
 
 
 def test_stalled_error_body_keeps_status_even_if_transport_ignores_timeout(config: Path) -> None:

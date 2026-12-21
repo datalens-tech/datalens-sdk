@@ -154,7 +154,22 @@ class LakehouseJobService(LakehouseJobOperations):
         expected_id: str | None = None,
     ) -> LakehouseOperation:
         rpc = JobRPC.POLL if expected_id is not None else JobRPC.CREATE
-        operation_id = raw.get("id")
+        operation_id = self._validate_operation_id(raw.get("id"), expected_id, rpc)
+        try:
+            return LakehouseOperationConverter.to_operation(
+                raw, operations=self._operations, operation=rpc.action, dto_module=self._dto_module
+            )
+        except (ValidationError, InvalidResponseError):
+            raise translate_invalid_response_error(
+                operation=rpc.action, reason="invalid operation", operation_id=operation_id
+            ) from None
+
+    @staticmethod
+    def _validate_operation_id(
+        operation_id: object,
+        expected_id: str | None,
+        rpc: JobRPC,
+    ) -> str:
         if not isinstance(operation_id, str) or not operation_id.strip():
             raise translate_invalid_response_error(
                 operation=rpc.action, reason="missing operation ID", operation_id=expected_id
@@ -165,14 +180,7 @@ class LakehouseJobService(LakehouseJobOperations):
                 reason="response ID does not match requested operation ID",
                 operation_id=expected_id,
             )
-        try:
-            return LakehouseOperationConverter.to_operation(
-                raw, operations=self._operations, operation=rpc.action, dto_module=self._dto_module
-            )
-        except (ValidationError, InvalidResponseError):
-            raise translate_invalid_response_error(
-                operation=rpc.action, reason="invalid operation", operation_id=operation_id
-            ) from None
+        return operation_id
 
     def _wait(
         self,

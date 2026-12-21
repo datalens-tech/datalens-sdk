@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar, copy_context
 from copy import copy
 from dataclasses import dataclass, field
@@ -98,12 +98,23 @@ def _start(deadline: float | None, action: Callable[[], _T]) -> Future[_T]:
     return result
 
 
+def close_response(response: httpx.Response) -> None:
+    # Cleanup must not replace the HTTP status or an earlier read error.
+    with suppress(httpx.TransportError, OSError):
+        response.close()
+
+
 @dataclass
-class _ErrorBody:
+class _ResponseProgress:
     # Headers wake the caller even when the stream never yields its first byte.
     headers: Future[httpx.Response] = field(default_factory=Future)
     expires: float = float("inf")
     extend_on_progress: bool = False
+
+    def close_in_background(self) -> None:
+        # Some transports block in close() until the stalled read finishes.
+        if self.headers.done():
+            _start(None, partial(close_response, self.headers.result()))
 
 
 @dataclass(frozen=True)
@@ -117,32 +128,31 @@ class ResponseLimits:
         send: Callable[[], httpx.Response],
         operation: str,
     ) -> httpx.Response:
-        progress = _ErrorBody()
+        progress = _ResponseProgress()
         result = _start(self.deadline, lambda: self._read(send(), operation, progress))
         while True:
             timeout = min(TIMEOUT_MAX, self.deadline - time.monotonic())
             if result.done():
                 return result.result()
             if timeout <= 0:
+                progress.close_in_background()
                 raise TimeoutError("Lakehouse Job deadline exceeded")
             if not progress.headers.done():
                 wait([result, progress.headers], timeout=timeout, return_when=FIRST_COMPLETED)
             elif not self._wait_for_body(result, progress, timeout):
-                response = progress.headers.result()
-                # A transport may block in close() until the stalled read finishes.
-                _start(None, response.close)
-                return self._response(response, None, operation)
+                progress.close_in_background()
+                return self._response(progress.headers.result(), None, operation)
 
     def _read(
         self,
         response: httpx.Response,
         operation: str,
-        progress: _ErrorBody,
+        progress: _ResponseProgress,
     ) -> httpx.Response:
         try:
             data = self._body(response, progress)
         finally:
-            response.close()
+            close_response(response)
         # The caller may resume after the deadline even when the worker finished in time.
         remaining(self.deadline)
         return self._response(response, data, operation)
@@ -150,34 +160,45 @@ class ResponseLimits:
     def _body(
         self,
         response: httpx.Response,
-        progress: _ErrorBody,
+        progress: _ResponseProgress,
     ) -> bytes | None:
-        if response.is_success:
-            return self._collect(response, 64 << 20, progress)
-        # Once the status is known, a missing error body must not turn a 400 into a retry.
-        limit = 64 << 10
-        if response.status_code == 400 and self.upload_challenge_max_bytes is not None:
-            limit = self.upload_challenge_max_bytes
-            progress.extend_on_progress = True
-        response.request.extensions["timeout"]["read"] = min(self.error_idle_timeout, remaining(self.deadline))
-        progress.expires = time.monotonic() + self.error_idle_timeout
+        limit = self._body_limit(response, progress)
         progress.headers.set_result(response)
+        # If the caller timed out before headers arrived, never enter a blocking read.
+        remaining(self.deadline)
         try:
             return self._collect(response, limit, progress)
         except (httpx.HTTPError, OSError):
+            if response.is_success:
+                raise
+            # A missing error body must not turn a known 400 into a retry.
             remaining(self.deadline)
             return None
+
+    def _body_limit(
+        self,
+        response: httpx.Response,
+        progress: _ResponseProgress,
+    ) -> int:
+        if response.is_success:
+            return 64 << 20
+        response.request.extensions["timeout"]["read"] = min(self.error_idle_timeout, remaining(self.deadline))
+        progress.expires = time.monotonic() + self.error_idle_timeout
+        if response.status_code == 400 and self.upload_challenge_max_bytes is not None:
+            progress.extend_on_progress = True
+            return self.upload_challenge_max_bytes
+        return 64 << 10
 
     def _collect(
         self,
         response: httpx.Response,
         limit: int,
-        progress: _ErrorBody,
+        progress: _ResponseProgress,
     ) -> bytes | None:
         if _exceeds_limit(response, limit):
             return None
         data = bytearray()
-        for chunk in response.iter_bytes():
+        for chunk in _response_chunks(response):
             remaining(self.deadline)
             if len(data) + len(chunk) > limit or time.monotonic() >= progress.expires:
                 return None
@@ -209,7 +230,7 @@ class ResponseLimits:
     @staticmethod
     def _wait_for_body(
         result: Future[httpx.Response],
-        progress: _ErrorBody,
+        progress: _ResponseProgress,
         timeout: float,
     ) -> bool:
         idle = progress.expires - time.monotonic()
@@ -224,6 +245,15 @@ def _exceeds_limit(response: httpx.Response, limit: int) -> bool:
     if not length:
         return False
     return not length.isascii() or not length.isdecimal() or len(length) > 20 or int(length) > limit
+
+
+def _response_chunks(response: httpx.Response) -> Iterator[bytes]:
+    try:
+        yield from response.iter_bytes()
+    except (httpx.CloseError, OSError):
+        # HTTPX auto-closes at EOF. Only ignore failures from that close.
+        if not response.is_closed:
+            raise
 
 
 def _clean_headers(response: httpx.Response) -> httpx.Headers:

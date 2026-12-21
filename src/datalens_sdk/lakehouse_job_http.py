@@ -15,6 +15,7 @@ import httpx
 from datalens_sdk._job_deadline import remaining
 from datalens_sdk._job_http_limits import (
     ResponseLimits,
+    close_response,
     run_until,
     safe_id,
     safe_message,
@@ -97,7 +98,7 @@ class LakehouseJobHTTPClient:
             try:
                 return self._attempt(request, attempt)
             except (DataLensTransportError, DataLensAPIError) as exc:
-                if delay is None or not _retryable(exc):
+                if delay is None or not self._retryable(exc):
                     raise self._failure(exc) from None
             time.sleep(min(delay, remaining(request.deadline)))
             delay = min(2 * delay, 10.0)
@@ -109,17 +110,115 @@ class LakehouseJobHTTPClient:
         attempt: int,
     ) -> dict[str, object]:
         try:
-            response = _send(self.connection.client, request)
+            response = self._send(request)
         except (httpx.TransportError, httpx.DecodingError) as exc:
             raise DataLensTransportError(
                 method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__
             ) from None
-        raw = _decode(request, response, attempt)
+        raw = self._decode(request, response, attempt)
         # A complete operation received in time takes precedence over a timeout
         # during decoding. The waiter checks the deadline before the next poll.
         if request.rpc is JobRPC.PARSE or not response.is_success:
             remaining(request.deadline)
-        return _operation_message(raw, response)
+        return self._operation_message(raw, response)
+
+    def _send(self, request: _JobRequest) -> httpx.Response:
+        client = self.connection.client
+        limits = ResponseLimits(request.deadline, request.rpc.upload_challenge_max_bytes)
+        rpc = client.build_request(
+            "POST",
+            request.path,
+            json=dict(request.payload),
+            timeout=remaining(request.deadline),
+            headers={"Accept-Encoding": "identity"},
+        )
+        return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.action)
+
+    def _decode(
+        self,
+        request: _JobRequest,
+        response: httpx.Response,
+        attempt: int,
+    ) -> dict[str, object]:
+        try:
+            raw = json.loads(response.content.decode("utf-8"), parse_constant=self._reject_constant)
+        except (ValueError, RecursionError):
+            raw = None
+        if not response.is_success:
+            return self._error_response(request, response, raw, attempt)
+        if not isinstance(raw, dict):
+            raise translate_invalid_response_error(
+                operation=request.rpc.action,
+                reason="expected a JSON object",
+                request_url=str(response.request.url),
+                request_id=response.headers.get("x-request-id"),
+                attempts=attempt,
+                response_status_code=response.status_code,
+            )
+        return raw
+
+    @staticmethod
+    def _reject_constant(value: str) -> None:
+        raise ValueError(f"Invalid JSON number: {value}")
+
+    def _error_response(
+        self,
+        request: _JobRequest,
+        response: httpx.Response,
+        raw: object,
+        attempt: int,
+    ) -> dict[str, object]:
+        body = raw if isinstance(raw, dict) else {}
+        context = self._error_context(response, body, attempt)
+        if request.accept is not None:
+            try:
+                if request.accept(response.status_code, body):
+                    return body
+            except InvalidResponseError as exc:
+                raise InvalidResponseError(
+                    replace(
+                        context,
+                        status_code=exc.context.status_code,
+                        code=exc.context.code,
+                        message=exc.context.message,
+                        response_status_code=response.status_code,
+                    )
+                ) from None
+        raise DataLensAPIError(context)
+
+    @staticmethod
+    def _error_context(
+        response: httpx.Response,
+        body: Mapping[str, object],
+        attempt: int,
+    ) -> APIErrorContext:
+        return APIErrorContext(
+            status_code=response.status_code,
+            code=safe_id(response, body.get("code")),
+            message=safe_message(response, body.get("message")) or "Request failed",
+            request_id=safe_id(response, body.get("requestId")) or response.headers.get("x-request-id"),
+            request_method="POST",
+            request_url=str(response.request.url),
+            attempts=attempt,
+            retry_after=retry_after_seconds(response.headers.get("retry-after")),
+        )
+
+    @staticmethod
+    def _operation_message(raw: dict[str, object], response: httpx.Response) -> dict[str, object]:
+        error = raw.get("error")
+        if not isinstance(error, dict) or not isinstance(error.get("message"), str):
+            return raw
+        message = safe_message(response, error["message"])
+        return {**raw, "error": {**error, "message": message}}
+
+    @staticmethod
+    def _retryable(error: DataLensTransportError | DataLensAPIError) -> bool:
+        if isinstance(error, DataLensTransportError):
+            return True
+        if isinstance(error, InvalidResponseError):
+            return False
+        status = error.context.status_code
+        return status == 429 or 500 <= status < 600
 
     def _failure(self, error: DataLensTransportError | DataLensAPIError) -> Exception:
         if isinstance(error, (InvalidResponseError, DataLensTransportError)):
@@ -135,7 +234,7 @@ class LakehouseJobHTTPClient:
         content: Iterable[bytes],
         deadline: float,
     ) -> None:
-        headers = _upload_headers(instruction, size)
+        headers = self._upload_headers(instruction, size)
         try:
             status = self._put(instruction.url, headers, content, deadline)
             remaining(deadline)
@@ -150,6 +249,39 @@ class LakehouseJobHTTPClient:
             ) from None
         if not 200 <= status < 300:
             raise DataLensError(f"Cannot upload Job file {name!r}: HTTP {status}")
+
+    def _upload_headers(
+        self,
+        instruction: FileUpload,
+        size: int,
+    ) -> dict[str, str]:
+        self._validate_upload_url(instruction.url)
+        headers = {"content-length": str(size)}
+        for key, value in instruction.headers.items():
+            name = key.lower()
+            if name == "transfer-encoding" or (name == "content-length" and value != headers["content-length"]):
+                raise translate_invalid_response_error(
+                    operation="createLakehouseJob", reason="invalid signed file length"
+                )
+            headers[name] = value
+        return headers
+
+    @staticmethod
+    def _validate_upload_url(value: str) -> None:
+        try:
+            url = urlsplit(value)
+            valid = (
+                url.scheme == "https"
+                and url.hostname
+                and url.username is None
+                and not url.fragment
+                and url.port != 0
+                and not any(c.isspace() for c in value)
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid HTTPS upload URL")
 
     def _put(
         self,
@@ -169,132 +301,6 @@ class LakehouseJobHTTPClient:
         return run_until(deadline, lambda: _send_upload(transport, request, deadline))
 
 
-def _retryable(error: DataLensTransportError | DataLensAPIError) -> bool:
-    if isinstance(error, DataLensTransportError):
-        return True
-    if isinstance(error, InvalidResponseError):
-        return False
-    status = error.context.status_code
-    return status == 429 or 500 <= status < 600
-
-
-def _send(client: httpx.Client, request: _JobRequest) -> httpx.Response:
-    limits = ResponseLimits(request.deadline, request.rpc.upload_challenge_max_bytes)
-    rpc = client.build_request(
-        "POST",
-        request.path,
-        json=dict(request.payload),
-        timeout=remaining(request.deadline),
-        headers={"Accept-Encoding": "identity"},
-    )
-    return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.action)
-
-
-def _decode(
-    request: _JobRequest,
-    response: httpx.Response,
-    attempt: int,
-) -> dict[str, object]:
-    try:
-        raw = json.loads(response.content.decode("utf-8"), parse_constant=_reject_constant)
-    except (ValueError, RecursionError):
-        raw = None
-    if not response.is_success:
-        return _error_response(request, response, raw, attempt)
-    if not isinstance(raw, dict):
-        raise translate_invalid_response_error(
-            operation=request.rpc.action,
-            reason="expected a JSON object",
-            request_url=str(response.request.url),
-            request_id=response.headers.get("x-request-id"),
-            attempts=attempt,
-            response_status_code=response.status_code,
-        )
-    return raw
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"Invalid JSON number: {value}")
-
-
-def _error_response(
-    request: _JobRequest,
-    response: httpx.Response,
-    raw: object,
-    attempt: int,
-) -> dict[str, object]:
-    body = raw if isinstance(raw, dict) else {}
-    context = _error_context(response, body, attempt)
-    if request.accept is not None:
-        try:
-            if request.accept(response.status_code, body):
-                return body
-        except InvalidResponseError as exc:
-            raise InvalidResponseError(
-                replace(
-                    context,
-                    status_code=exc.context.status_code,
-                    code=exc.context.code,
-                    message=exc.context.message,
-                    response_status_code=response.status_code,
-                )
-            ) from None
-    raise DataLensAPIError(context)
-
-
-def _error_context(
-    response: httpx.Response,
-    body: Mapping[str, object],
-    attempt: int,
-) -> APIErrorContext:
-    return APIErrorContext(
-        status_code=response.status_code,
-        code=safe_id(response, body.get("code")),
-        message=safe_message(response, body.get("message")) or "Request failed",
-        request_id=safe_id(response, body.get("requestId")) or response.headers.get("x-request-id"),
-        request_method="POST",
-        request_url=str(response.request.url),
-        attempts=attempt,
-        retry_after=retry_after_seconds(response.headers.get("retry-after")),
-    )
-
-
-def _operation_message(raw: dict[str, object], response: httpx.Response) -> dict[str, object]:
-    error = raw.get("error")
-    if not isinstance(error, dict) or not isinstance(error.get("message"), str):
-        return raw
-    message = safe_message(response, error["message"])
-    return {**raw, "error": {**error, "message": message}}
-
-
-def _upload_headers(instruction: FileUpload, size: int) -> dict[str, str]:
-    _validate_upload_url(instruction.url)
-    headers = {"content-length": str(size)}
-    for key, value in instruction.headers.items():
-        name = key.lower()
-        if name == "transfer-encoding" or (name == "content-length" and value != headers["content-length"]):
-            raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid signed file length")
-        headers[name] = value
-    return headers
-
-
-def _validate_upload_url(value: str) -> None:
-    try:
-        url = urlsplit(value)
-        valid = (
-            url.scheme == "https"
-            and url.hostname
-            and url.username is None
-            and not url.fragment
-            and url.port != 0
-            and not any(c.isspace() for c in value)
-        )
-    except ValueError:
-        valid = False
-    if not valid:
-        raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid HTTPS upload URL")
-
-
 def _send_upload(
     transport: httpx.BaseTransport | None,
     request: httpx.Request,
@@ -310,7 +316,7 @@ def _send_upload(
     try:
         return response.status_code
     finally:
-        response.close()
+        close_response(response)
 
 
 def _storage_proxy(url: httpx.URL) -> str | None:
