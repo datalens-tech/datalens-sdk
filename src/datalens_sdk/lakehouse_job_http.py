@@ -115,7 +115,10 @@ class LakehouseJobHTTPClient:
                 method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__
             ) from None
         raw = _decode(request, response, attempt)
-        remaining(request.deadline)
+        # Preserve a Create operation received before the deadline. If decoding
+        # used up the remaining time, the waiter can report its ID.
+        if request.rpc is not JobRPC.CREATE or not response.is_success:
+            remaining(request.deadline)
         return _operation_message(raw, response)
 
     def _failure(self, error: DataLensTransportError | DataLensAPIError) -> Exception:

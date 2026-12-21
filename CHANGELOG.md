@@ -8,6 +8,13 @@
   from YAML with local files and Python modules. Use `build()` to get its
   operation or `build_and_wait()` to get the Job and operation IDs.
 
+### Fixed
+
+- Accept `null` in optional Lakehouse operation fields when calling
+  `client.get.lakehouse_operation()` or `refresh()`. A null `error.details`
+  now yields an empty tuple and preserves the server's error code and message.
+  The original response remains available in `operation.raw`.
+
 ## 3.4.0 - 2026-12-16
 
 ### Added

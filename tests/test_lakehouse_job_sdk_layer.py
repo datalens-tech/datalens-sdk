@@ -500,6 +500,24 @@ def test_null_operation_fields_allow_job_creation(config: Path, poll: bool) -> N
         assert _builder(client, config).build_and_wait() == LakehouseJobCreated("job", "op")
 
 
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("rpc", [_CREATE, _GET])
+def test_null_error_details_keep_job_failure(config: Path, rpc: str) -> None:
+    failure = {"code": 13, "message": "storage failed", "details": None}
+    failed = {**_PENDING, "done": True, "error": failure}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == rpc:
+            return httpx.Response(200, json=failed)
+        return _pending_response(request)
+
+    with _client(handle) as client, pytest.raises(LakehouseJobCreationError, match="storage failed") as error:
+        _builder(client, config).build_and_wait()
+    assert error.value.operation_id == "op"
+    assert error.value.operation.error == LakehouseOperationError(code=13, message="storage failed")
+    assert error.value.operation.raw == failed
+
+
 def test_null_operation_fields_preserve_raw_on_refresh(config: Path) -> None:
     pending = {**_PENDING, "response": None}
     done = {**_DONE, "error": None}
@@ -621,6 +639,34 @@ def test_short_timeout_caps_poll_attempts(
     assert error.value.operation_id == "op"
     assert polls == expected
     assert time.monotonic() == timeout
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("done", [False, True])
+def test_deadline_during_create_decode_keeps_operation(config: Path, done: bool) -> None:
+    decode = json.loads
+    requests = []
+
+    def slow_decode(data: str, **kwargs: Any) -> Any:
+        result = decode(data, **kwargs)
+        if result.get("id") == "op":
+            time.sleep(2)
+        return result
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        return httpx.Response(200, json={_PARSE: {}, _CREATE: _DONE if done else _PENDING}[request.url.path])
+
+    with _client(handle) as client, patch.object(json, "loads", slow_decode):
+        builder = _builder(client, config)
+        if done:
+            assert builder.build_and_wait(timeout=1) == LakehouseJobCreated("job", "op")
+        else:
+            with pytest.raises(DataLensOperationTimeoutError) as error:
+                builder.build_and_wait(timeout=1)
+            assert error.value.operation_id == "op"
+            assert error.value.last_operation.raw == _PENDING
+    assert requests == [_PARSE, _CREATE]
 
 
 def test_timed_out_operation_can_be_refreshed(config: Path) -> None:
