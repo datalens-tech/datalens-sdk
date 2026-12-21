@@ -76,6 +76,10 @@ def _client(handler: Callable[[httpx.Request], httpx.Response]) -> DataLensClien
     return DataLensClientYC(auth=_AUTH, transport=httpx.MockTransport(handler))
 
 
+def _pending_response(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={_PARSE: {}, _CREATE: _PENDING, _GET: _PENDING}[request.url.path])
+
+
 def test_create_without_files_returns_bound_operation(config: Path) -> None:
     requests: list[httpx.Request] = []
 
@@ -292,8 +296,10 @@ def test_null_declarations_are_empty(config: Path) -> None:
         assert _builder(client, config).build_and_wait().job_id == "job"
 
 
-def test_null_required_headers_are_empty(config: Path) -> None:
-    instruction = {**_upload_instruction(config.read_bytes()), "requiredHeaders": None}
+@pytest.mark.parametrize("headers", [None, {"Content-Length": "3", "content-length": "3"}])
+def test_upload_sends_one_content_length(config: Path, headers: dict[str, str] | None) -> None:
+    config.write_bytes(b"abc")
+    instruction = {**_upload_instruction(config.read_bytes()), "requiredHeaders": headers}
     replies = iter([_required([instruction]), httpx.Response(200, json=_DONE)])
     uploads = []
 
@@ -302,6 +308,7 @@ def test_null_required_headers_are_empty(config: Path) -> None:
             return httpx.Response(200, json={"inputFiles": [{"path": config.name}], "localModules": None})
         if request.url.path == _CREATE:
             return next(replies)
+        assert request.headers.get_list("content-length") == ["3"]
         uploads.append(request.read())
         return httpx.Response(200)
 
@@ -348,6 +355,42 @@ def test_relative_symlink_resolution(config: Path) -> None:
         assert next(iter(files.by_hash.values())).file.read_bytes() == b"nested"
 
 
+@pytest.mark.parametrize("name", ["job.yaml/../job.yaml", "absolute", "indirect", "loop", "outside", "via-file"])
+def test_invalid_path_components(config: Path, name: str) -> None:
+    root = config.parent
+    (root / "absolute").symlink_to(config)
+    (root / "indirect").symlink_to("absolute")
+    (root / "loop").symlink_to("loop")
+    (root / "outside").symlink_to(f"../{root.name}/job.yaml")
+    (root / "via-file").symlink_to("job.yaml/../job.yaml")
+    with (
+        pytest.raises(DataLensValidationError),
+        _job_files.prepare_files(root, JobFileDeclarations(inputs=(name,)), float("inf")),
+    ):
+        pytest.fail("accepted invalid path")
+
+
+def test_relative_symlink_chain_within_yaml_directory(config: Path) -> None:
+    root = config.parent
+    (root / "sub").mkdir()
+    (root / "sub/link").symlink_to("../job.yaml")
+    (root / "alias").symlink_to("sub/link")
+    declarations = JobFileDeclarations(inputs=("alias",))
+    with _job_files.prepare_files(root, declarations, float("inf")) as files:
+        assert files.metadata.inputs[0].path == "alias"
+        assert next(iter(files.by_hash.values())).file.read_bytes() == config.read_bytes()
+
+
+@pytest.mark.parametrize("name", [".zip", ".ZIP", "module.Zip"])
+def test_zip_module_is_not_repacked(config: Path, name: str) -> None:
+    module = config.parent / name
+    with ZipFile(module, "w") as archive:
+        archive.writestr("script.py", "print(1)")
+    declarations = JobFileDeclarations(modules=(name,))
+    with _job_files.prepare_files(config.parent, declarations, float("inf")) as files:
+        assert next(iter(files.by_hash.values())).file.read_bytes() == module.read_bytes()
+
+
 def test_file_limits_count_only_distinct_content(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_job_files, "_MAX_TOTAL", 2)
     monkeypatch.setattr(_job_files, "_MAX_FILE", 2)
@@ -374,12 +417,16 @@ def test_file_limits_count_only_distinct_content(config: Path, monkeypatch: pyte
         {"presignedUrl": "http://example/file"},
         {"presignedUrl": "https://user@host/file"},
         {"presignedUrl": "https://host/file#secret"},
-        {"requiredHeaders": {"Content-Length": "3"}},
+        {"requiredHeaders": {"Content-Length": "4"}},
+        {"requiredHeaders": {"Content-Length": "4", "content-length": "3"}},
+        {"requiredHeaders": {"Content-Length": "3", "content-length": "4"}},
         {"requiredHeaders": {"Transfer-Encoding": "chunked"}},
         {"requiredHeaders": {"invalid": 2}},
     ],
 )
 def test_invalid_instructions_never_upload(config: Path, change: dict[str, object]) -> None:
+    config.write_bytes(b"abc")
+
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _PARSE:
             return httpx.Response(200, json={"inputFiles": [{"path": "job.yaml"}]})
@@ -440,6 +487,33 @@ def test_bad_create_response(config: Path, response: httpx.Response) -> None:
 
 
 @pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("poll", [True, False])
+def test_null_operation_fields_allow_job_creation(config: Path, poll: bool) -> None:
+    done = {**_DONE, "error": None}
+    pending = {**_PENDING, "response": None, "error": None}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        replies = {_PARSE: {}, _CREATE: pending if poll else done, _GET: done}
+        return httpx.Response(200, json=replies[request.url.path])
+
+    with _client(handle) as client:
+        assert _builder(client, config).build_and_wait() == LakehouseJobCreated("job", "op")
+
+
+def test_null_operation_fields_preserve_raw_on_refresh(config: Path) -> None:
+    pending = {**_PENDING, "response": None}
+    done = {**_DONE, "error": None}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={_PARSE: {}, _CREATE: pending, _GET: done}[request.url.path])
+
+    with _client(handle) as client:
+        operation = _builder(client, config).build()
+        assert operation.raw == pending
+        assert operation.refresh().raw == done
+
+
+@pytest.mark.usefixtures("clock")
 @pytest.mark.parametrize(
     ("rpc", "invalid"),
     [
@@ -457,7 +531,7 @@ def test_invalid_operation_keeps_known_id(
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == rpc:
             return httpx.Response(200, json=invalid)
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return _pending_response(request)
 
     with _client(handle) as client, pytest.raises(InvalidResponseError) as error:
         _builder(client, config).build_and_wait()
@@ -483,7 +557,7 @@ def test_wait_failure_reports_operation(
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _GET:
             return poll
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return _pending_response(request)
 
     with _client(handle) as client, pytest.raises(LakehouseJobCreationError) as error:
         _builder(client, config).build_and_wait()
@@ -492,10 +566,7 @@ def test_wait_failure_reports_operation(
 
 
 def test_poll_timeout_identifies_operation(config: Path) -> None:
-    def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
-
-    with _client(handle) as client, pytest.raises(DataLensOperationTimeoutError) as error:
+    with _client(_pending_response) as client, pytest.raises(DataLensOperationTimeoutError) as error:
         _builder(client, config).build_and_wait(timeout=0.1)
     assert error.value.operation_id == "op"
 
@@ -510,7 +581,7 @@ def test_wait_retries_transient_failures_with_backoff(config: Path, monkeypatch:
             assert json.loads(request.content) == {"operationId": "op"}
             status = next(statuses)
             return httpx.Response(status, json=_PENDING if len(delays) == 6 else _DONE)
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return _pending_response(request)
 
     with _client(handle) as client:
         assert _builder(client, config).build_and_wait() == LakehouseJobCreated("job", "op")
@@ -543,7 +614,7 @@ def test_short_timeout_caps_poll_attempts(
         if request.url.path == _GET:
             polls.append(time.monotonic())
             return httpx.Response(503)
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return _pending_response(request)
 
     with _client(handle) as client, pytest.raises(DataLensOperationTimeoutError) as error:
         _builder(client, config).build_and_wait(timeout=timeout)
@@ -558,7 +629,7 @@ def test_timed_out_operation_can_be_refreshed(config: Path) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _GET and finished:
             return httpx.Response(200, json=_DONE)
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return _pending_response(request)
 
     with _client(handle) as client:
         with pytest.raises(DataLensOperationTimeoutError) as error:
@@ -586,7 +657,7 @@ def test_oversized_upload_challenge_keeps_http_error(
     monkeypatch: pytest.MonkeyPatch,
     limit: int,
 ) -> None:
-    monkeypatch.setattr(JobRPC.CREATE, "upload_limit", limit)
+    monkeypatch.setattr(JobRPC.CREATE, "upload_challenge_max_bytes", limit)
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _PARSE:
@@ -633,7 +704,7 @@ def test_last_pending_operation_survives_timeout(config: Path) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _GET:
             return next(polls)
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return _pending_response(request)
 
     with _client(handle) as client:
         with pytest.raises(DataLensOperationTimeoutError) as error:
@@ -702,7 +773,7 @@ def test_sensitive_errors_are_sanitized(
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path != path:
-            return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+            return _pending_response(request)
         payload = {"message": message, "requestId": _URL, "code": "cloud-token", "details": {"presignedUrl": _URL}}
         content = json.dumps(payload).replace("presignedUrl", r"presigned\u0055rl")
         return httpx.Response(403, content=content, headers={"x-request-id": "cloud-token"})
@@ -738,7 +809,7 @@ def test_upload_response_stream_limits(
     case: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(JobRPC.CREATE, "upload_limit", 32)
+    monkeypatch.setattr(JobRPC.CREATE, "upload_challenge_max_bytes", 32)
     calls = []
 
     stream = _Stream(_response_chunks(case))
@@ -981,7 +1052,7 @@ def test_slow_503_cannot_consume_retry_budget(config: Path, rpc: str) -> None:
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path != rpc:
-            return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+            return _pending_response(request)
         attempts.append(time.monotonic())
         if len(attempts) == 1:
             return httpx.Response(503, stream=_Stream(_trickle()))
@@ -1051,7 +1122,7 @@ def test_operation_error_keeps_only_safe_text(
 ) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path != rpc:
-            return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+            return _pending_response(request)
         return httpx.Response(200, json={**_PENDING, "done": True, "error": {"code": 13, "message": detail}})
 
     with _client(handle) as client, pytest.raises(LakehouseJobCreationError) as error:
@@ -1204,7 +1275,7 @@ def test_poll_preserves_operation_on_transformed_exception(config: Path) -> None
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == _GET:
             return httpx.Response(403)
-        return httpx.Response(200, json={} if request.url.path == _PARSE else _PENDING)
+        return _pending_response(request)
 
     with (
         DataLensHTTPClient(

@@ -78,7 +78,7 @@ class _ErrorBody:
 @dataclass(frozen=True)
 class ResponseLimits:
     deadline: float
-    upload_limit: int | None = None
+    upload_challenge_max_bytes: int | None = None
     error_idle_timeout: float = 1.0
 
     def receive(
@@ -121,8 +121,8 @@ class ResponseLimits:
             return self._collect(response, 64 << 20, progress)
         # Once the status is known, a missing error body must not turn a 400 into a retry.
         limit = 64 << 10
-        if response.status_code == 400 and self.upload_limit is not None:
-            limit = self.upload_limit
+        if response.status_code == 400 and self.upload_challenge_max_bytes is not None:
+            limit = self.upload_challenge_max_bytes
             progress.extend_on_progress = True
         response.request.extensions["timeout"]["read"] = min(self.error_idle_timeout, remaining(self.deadline))
         progress.expires = time.monotonic() + self.error_idle_timeout

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ _MAX_YAML = 32 << 10
 _MAX_FILE = (5 << 30) - 1
 _MAX_TOTAL = 10 << 30
 _CHUNK = 1 << 20
+_MAX_SYMLINKS = 8  # Match os.Root in the CLI.
 
 
 def read_config(path: Path) -> str:
@@ -77,6 +79,9 @@ class PreparedFiles:
                 raise DataLensValidationError("Unique Job file content must fit within 10 GiB")
             self.by_hash[snapshot.sha256] = snapshot
         return JobFileMetadata(snapshot.name, snapshot.sha256, snapshot.size)
+
+    def find_by_sha256(self, sha256: str) -> Snapshot | None:
+        return self.by_hash.get(sha256.lower())
 
 
 @contextmanager
@@ -153,7 +158,7 @@ class _Sources:
     ) -> Snapshot:
         with self.open_source(name) as source, target.open("xb") as file:
             writer = _SnapshotWriter(file)
-            if module and (source.is_directory or Path(name).suffix.lower() != ".zip"):
+            if module and (source.is_directory or not name.lower().endswith(".zip")):
                 self.archive(source, Path(os.path.normpath(name)).name, writer)
             else:
                 _copy(source.file_descriptor, writer.write, self.deadline)
@@ -169,8 +174,6 @@ class _Sources:
             node = self.root
             for part in source.relative_to(self.root.path).parts:
                 node = stack.enter_context(node.child(part))
-            if os.path.basename(name) in ("", ".") and not node.is_directory:
-                raise DataLensValidationError(f"Expected a directory: {name!r}")
             yield node
 
     def archive(
@@ -199,17 +202,49 @@ class _Sources:
 
 
 def _resolve(root: Path, name: str) -> Path:
-    path = Path(name)
-    if not name.strip() or path.anchor or "\x00" in name or ".." in Path(os.path.normpath(name)).parts:
+    if not name.strip() or ".." in Path(os.path.normpath(name)).parts:
+        raise DataLensValidationError(f"Expected a path relative to the YAML directory: {name!r}")
+    pending = deque(_relative_parts(name))
+    current = root
+    symlink_count = 0
+    while pending:
+        candidate = _next_path(root, current, pending.popleft())
+        info = candidate.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            symlink_count += 1
+            if symlink_count > _MAX_SYMLINKS:
+                raise DataLensValidationError(f"Too many symbolic links in Job path: {name!r}")
+            pending.extendleft(reversed(_relative_parts(os.readlink(candidate))))
+        else:
+            if pending and not stat.S_ISDIR(info.st_mode):
+                raise DataLensValidationError(f"Expected a directory: {candidate.name!r}")
+            current = candidate
+    return current
+
+
+def _relative_parts(name: str) -> list[str]:
+    if Path(name).anchor or "\x00" in name:
         raise DataLensValidationError(f"Expected a path relative to the YAML directory: {name!r}")
     if os.name == "nt" and ":" in name:
         raise DataLensValidationError("Job paths cannot name Windows alternate data streams")
-    current = root
-    for part in path.parts:
-        current = (current / part).resolve(strict=True)
-        if not current.is_relative_to(root):
-            raise DataLensValidationError(f"Job file leaves the YAML directory: {name!r}")
-    return current
+    # Keep trailing separators and dots. Even before '..' a component must be a directory.
+    if os.altsep:
+        name = name.replace(os.altsep, os.sep)
+    return name.split(os.sep)
+
+
+def _next_path(
+    root: Path,
+    current: Path,
+    part: str,
+) -> Path:
+    if part in ("", "."):
+        return current
+    if part != "..":
+        return current / part
+    if current == root:
+        raise DataLensValidationError("Job file leaves the YAML directory")
+    return current.parent
 
 
 class _SnapshotWriter:

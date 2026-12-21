@@ -118,6 +118,10 @@ class LakehouseOperationConverter:
             raise ValueError("operation context must be a non-empty string")
         generated = _dto_module(dto_module)
         dto_input = dict(raw)
+        # The gateway may send null for the absent arm of the operation result.
+        for field in ("error", "response"):
+            if dto_input.get(field) is None:
+                dto_input.pop(field, None)
         if "metadata" in dto_input and dto_input["metadata"] is None:
             dto_input["metadata"] = {}
         validated = cast(

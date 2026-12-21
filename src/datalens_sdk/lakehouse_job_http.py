@@ -48,11 +48,11 @@ class JobRPC(Enum):
         self,
         action: str,
         initial_retry_delay: float | None,
-        upload_limit: int | None,
+        upload_challenge_max_bytes: int | None,
     ) -> None:
         self.action = action
         self.initial_retry_delay = initial_retry_delay
-        self.upload_limit = upload_limit
+        self.upload_challenge_max_bytes = upload_challenge_max_bytes
 
 
 @dataclass(frozen=True)
@@ -176,7 +176,7 @@ def _retryable(error: DataLensTransportError | DataLensAPIError) -> bool:
 
 
 def _send(client: httpx.Client, request: _JobRequest) -> httpx.Response:
-    limits = ResponseLimits(request.deadline, request.rpc.upload_limit)
+    limits = ResponseLimits(request.deadline, request.rpc.upload_challenge_max_bytes)
     rpc = client.build_request(
         "POST",
         request.path,
@@ -212,14 +212,6 @@ def _decode(
 
 def _reject_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON number: {value}")
-
-
-def _operation_message(raw: dict[str, object], response: httpx.Response) -> dict[str, object]:
-    error = raw.get("error")
-    if not isinstance(error, dict) or not isinstance(error.get("message"), str):
-        return raw
-    message = safe_message(response, error["message"])
-    return {**raw, "error": {**error, "message": message}}
 
 
 def _error_response(
@@ -264,11 +256,22 @@ def _error_context(
     )
 
 
+def _operation_message(raw: dict[str, object], response: httpx.Response) -> dict[str, object]:
+    error = raw.get("error")
+    if not isinstance(error, dict) or not isinstance(error.get("message"), str):
+        return raw
+    message = safe_message(response, error["message"])
+    return {**raw, "error": {**error, "message": message}}
+
+
 def _upload_headers(instruction: FileUpload, size: int) -> dict[str, str]:
     _validate_upload_url(instruction.url)
-    headers = {key.lower(): value for key, value in instruction.headers.items()}
-    if headers.setdefault("content-length", str(size)) != str(size) or "transfer-encoding" in headers:
-        raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid signed file length")
+    headers = {"content-length": str(size)}
+    for key, value in instruction.headers.items():
+        name = key.lower()
+        if name == "transfer-encoding" or (name == "content-length" and value != headers["content-length"]):
+            raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid signed file length")
+        headers[name] = value
     return headers
 
 

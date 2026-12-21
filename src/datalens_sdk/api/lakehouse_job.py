@@ -140,7 +140,7 @@ class LakehouseJobService(LakehouseJobOperations):
         files: PreparedFiles,
         deadline: float,
     ) -> None:
-        snapshot = files.by_hash.get(instruction.sha256.lower())
+        snapshot = files.find_by_sha256(instruction.sha256)
         if snapshot is None:
             raise translate_invalid_response_error(operation="createLakehouseJob", reason="unknown file SHA-256")
         self._api.upload(instruction, snapshot, deadline)
