@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future
+from contextlib import contextmanager
 import hashlib
 from io import BytesIO
 import json
@@ -33,6 +35,7 @@ from datalens_sdk import (
     LakehouseOperation,
     LakehouseOperationError,
     StaticYCIAMAuthProvider,
+    _job_http_limits,
 )
 from datalens_sdk.api import _job_files, _job_paths
 from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations
@@ -644,20 +647,15 @@ def test_short_timeout_caps_poll_attempts(
 @pytest.mark.usefixtures("clock")
 @pytest.mark.parametrize("rpc", [_CREATE, _GET])
 @pytest.mark.parametrize("result", ["pending", "success", "failure"])
-def test_deadline_during_decode_keeps_latest_operation(
+@pytest.mark.parametrize("delay", ["wakeup", "decode"])
+def test_deadline_after_read_keeps_latest_operation(
     config: Path,
     rpc: str,
     result: str,
+    delay: str,
 ) -> None:
-    decode = json.loads
     requests = []
     latest = _operation_response(result)
-
-    def slow_decode(data: str, **kwargs: Any) -> Any:
-        payload = decode(data, **kwargs)
-        if payload == latest:
-            time.sleep(2)
-        return payload
 
     def handle(request: httpx.Request) -> httpx.Response:
         requests.append(request.url.path)
@@ -665,7 +663,7 @@ def test_deadline_during_decode_keeps_latest_operation(
             return httpx.Response(200, json=latest)
         return _pending_response(request)
 
-    with _client(handle) as client, patch.object(json, "loads", slow_decode):
+    with _client(handle) as client, _delay_after_read(delay, rpc):
         builder = _builder(client, config)
         if result == "success":
             assert builder.build_and_wait(timeout=2) == LakehouseJobCreated("job", "op")
@@ -687,6 +685,49 @@ def _operation_response(result: str) -> dict[str, object]:
     if result == "failure":
         return {**_PENDING, "done": True, "error": {"code": 13, "message": "storage failed"}}
     return {**_PENDING, "metadata": {"step": 2}}
+
+
+@contextmanager
+def _delay_after_read(delay: str, rpc: str) -> Iterator[None]:
+    start = _job_http_limits._start
+    decode = json.loads
+    target_ready = False
+
+    def delayed_caller(deadline: float | None, action: Callable[[], httpx.Response]) -> Future[httpx.Response]:
+        nonlocal target_ready
+        result = start(deadline, action)
+        # Advance the clock only after the worker has published the complete response.
+        target_ready = result.result(timeout=2).request.url.path == rpc
+        if target_ready and delay == "wakeup":
+            time.sleep(2)
+        return result
+
+    def slow_decode(data: str, **kwargs: Any) -> Any:
+        if target_ready and delay == "decode":
+            time.sleep(2)
+        return decode(data, **kwargs)
+
+    with patch.object(_job_http_limits, "_start", delayed_caller), patch.object(json, "loads", slow_decode):
+        yield
+
+
+@pytest.mark.usefixtures("clock")
+def test_deadline_before_end_of_stream_rejects_late_create(config: Path) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield json.dumps(_DONE).encode()
+        time.sleep(3)
+
+    stream = _Stream(chunks())
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        assert request.url.path == _CREATE
+        return httpx.Response(200, stream=stream)
+
+    with _client(handle) as client, pytest.raises(DataLensJobTimeoutError):
+        _builder(client, config).build_and_wait(timeout=2)
+    assert stream.closed.wait(1)
 
 
 def test_timed_out_operation_can_be_refreshed(config: Path) -> None:
@@ -859,13 +900,13 @@ def test_sensitive_errors_are_sanitized(
 class _Stream(httpx.SyncByteStream):
     def __init__(self, chunks: Iterator[bytes]) -> None:
         self.chunks = chunks
-        self.closed = False
+        self.closed = Event()
 
     def __iter__(self) -> Iterator[bytes]:
         return self.chunks
 
     def close(self) -> None:
-        self.closed = True
+        self.closed.set()
 
 
 @pytest.mark.usefixtures("clock")
@@ -891,7 +932,7 @@ def test_upload_response_stream_limits(
 
     with _client(handle) as client, pytest.raises(DataLensAPIError) as error:
         _builder(client, config).build()
-    assert stream.closed
+    assert stream.closed.wait(1)
     assert calls == [_PARSE, _CREATE]
     assert error.value.context.status_code == 400
     assert error.value.context.request_id == "req"
@@ -950,14 +991,22 @@ def test_parent_replaced_after_resolution(
 
 def test_stalled_error_body_keeps_status_even_if_transport_ignores_timeout(config: Path) -> None:
     released = Event()
+    closing = Event()
+    closed = Event()
     calls = []
 
-    def chunks() -> Iterator[bytes]:
-        yield b"{"
-        released.wait(5)
-        yield b"}"
+    class StalledStream(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b"{"
+            released.wait(5)
+            yield b"}"
 
-    stream = _Stream(chunks())
+        def close(self) -> None:
+            closing.set()
+            released.wait(5)
+            closed.set()
+
+    stream = StalledStream()
 
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
@@ -971,9 +1020,11 @@ def test_stalled_error_body_keeps_status_even_if_transport_ignores_timeout(confi
         assert error.value.context.status_code == 400
         assert error.value.context.request_id == "interrupted"
         assert calls == [_PARSE, _CREATE]
-        assert stream.closed
+        assert closing.wait(1)
+        assert not closed.is_set()
     finally:
         released.set()
+    assert closed.wait(1)
 
 
 class _SessionProbe:

@@ -83,12 +83,13 @@ def run_until(deadline: float, action: Callable[[], _T]) -> _T:
     return result.result()
 
 
-def _start(deadline: float, action: Callable[[], _T]) -> Future[_T]:
+def _start(deadline: float | None, action: Callable[[], _T]) -> Future[_T]:
     result: Future[_T] = Future()
 
     def run() -> None:
         try:
-            remaining(deadline)
+            if deadline is not None:
+                remaining(deadline)
             result.set_result(action())
         except BaseException as exc:
             result.set_exception(exc)
@@ -118,17 +119,19 @@ class ResponseLimits:
     ) -> httpx.Response:
         progress = _ErrorBody()
         result = _start(self.deadline, lambda: self._read(send(), operation, progress))
-        while not result.done():
-            timeout = min(TIMEOUT_MAX, remaining(self.deadline))
+        while True:
+            timeout = min(TIMEOUT_MAX, self.deadline - time.monotonic())
+            if result.done():
+                return result.result()
+            if timeout <= 0:
+                raise TimeoutError("Lakehouse Job deadline exceeded")
             if not progress.headers.done():
                 wait([result, progress.headers], timeout=timeout, return_when=FIRST_COMPLETED)
-                continue
-            if not self._wait_for_body(result, progress, timeout):
+            elif not self._wait_for_body(result, progress, timeout):
                 response = progress.headers.result()
-                response.close()
+                # A transport may block in close() until the stalled read finishes.
+                _start(None, response.close)
                 return self._response(response, None, operation)
-        remaining(self.deadline)
-        return result.result()
 
     def _read(
         self,
@@ -140,6 +143,8 @@ class ResponseLimits:
             data = self._body(response, progress)
         finally:
             response.close()
+        # The caller may resume after the deadline even when the worker finished in time.
+        remaining(self.deadline)
         return self._response(response, data, operation)
 
     def _body(
