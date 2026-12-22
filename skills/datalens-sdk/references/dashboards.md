@@ -341,13 +341,46 @@ prove Dataset parameter declarations only.
 
 ## Inspect an existing dashboard before updating
 
-`client.get.dashboard(...)` returns a typed, tolerant read model. Use it to
-discover ids from UI-created or third-party dashboards instead of guessing or
-searching the full `dashboard.raw` payload:
+`client.get.dashboard(...)` loads one revision. Choose `branch="saved"`,
+`branch="published"` or a specific `rev_id`. Reading the attributes below
+uses the loaded response without changing the dashboard or making HTTP calls.
+
+| Dashboard attribute | Type | Meaning |
+|---|---|---|
+| `id` | `str \| None` | Dashboard entry ID |
+| `name` | `str \| None` | Display name |
+| `key` | `str \| None` | Full path key for a folder entry |
+| `installation` | `str` | DataLens installation identifier |
+| `location` | `EntryLocation \| None` | Container holding the dashboard |
+| `workbook_id` | `str \| None` | ID of the containing workbook, if any |
+| `rev_id` | `str \| None` | ID of the loaded revision |
+| `saved_id` | `str \| None` | Saved revision ID at load time |
+| `published_id` | `str \| None` | Published revision ID at load time |
+| `is_draft` | `bool` | Result of `saved_id != published_id`, even when viewing the published revision |
+| `rev_updated_by` | `str \| None` | ID of the last editor of the loaded revision (`revUpdatedBy`) |
+| `rev_updated_at` | `str \| None` | Last update time of the loaded revision (`revUpdatedAt`) |
+| `description` | `str \| None` | Main description from `annotation.description` |
+| `access_description` | `str \| None` | Message shown when access is denied (`data.accessDescription`) |
+| `support_description` | `str \| None` | Message shown when contacting support (`data.supportDescription`) |
+| `tabs` | `tuple[DashboardTabView, ...]` | Tabs in dashboard order |
+| `data` | `Mapping[str, object]` | Versioned dashboard content |
+| `raw` | `Mapping[str, object]` | Dashboard entry, including fields unknown to the SDK |
+| `response_snapshot` | `Mapping[str, JsonValue]` | Complete API response for export |
+| `update` | `DashboardUpdate` | Fresh update builder based on the loaded revision |
+
+The descriptions, revision editor ID and revision timestamp are read-only.
+They preserve strings exactly, including whitespace, markup, line breaks and
+`""`. Missing, null or non-string values yield `None`. The revision editor
+and timestamp can differ from the last update to the entry as a whole.
+To clear a description, pass `""` to the corresponding method on
+`dashboard.update`. After saving, the cleared value reads as `None`.
+
+### Tabs and items
+
+Use `dashboard.tabs` to discover the IDs of items and selectors before editing.
 
 | Read view | What it exposes |
 |---|---|
-| `dashboard.tabs` | `DashboardTabView` objects |
 | `tab.id`, `tab.title`, `tab.hidden` | stable tab identity and display state |
 | `tab.items` / `tab.global_items` | local / shared `DashboardItemView` objects |
 | `item.id`, `item.item_type`, `item.data`, `item.defaults` | update handle and tolerant item payload |
@@ -394,8 +427,7 @@ the ids shown by the read model.
 `get` → `.update` (a property, fresh builder) → chain operations → `.mode(...)` → `.execute(lock_token=...)`:
 
 ```python
-dash = client.get.dashboard(by_id=dashboard_id)
-dash = dash.refresh()  # re-pull right before editing (see below)
+dash = client.get.dashboard(by_id=dashboard_id, branch="saved")
 
 dash = (
     dash.update.add_chart(new_chart, tab="Overview", item_id="conversion_chart", size=(12, 12))
@@ -417,11 +449,10 @@ The compatible `execute(publish=bool)` form remains available for typed and
 raw updates: `publish=True` chooses publish and `publish=False` chooses save.
 Without `.mode(...)` or `publish=...`, execution raises `TypeError`.
 If both are supplied they must agree; conflicting values and non-bool publish
-arguments are rejected before HTTP. The existing `is_draft` boolean retains
-its behavior and compares `saved_id` with `published_id`.
+arguments are rejected before HTTP.
 
-Update-only operations beyond the tab-builder set (all `add_*` content methods
-exist here too, taking `tab=` — a tab id or title): `add_tab` / `remove_tab` /
+The update builder accepts the tab builder's `add_*` content methods with
+`tab=` set to a tab ID or title. It also supports `add_tab` / `remove_tab` /
 `reorder_tabs` / `hide_tab` / `show_tab` / `update_tab`; `remove_item` /
 `replace_chart` / `set_chart_params`; `move_item` / `resize_item` /
 `swap_items` / `shift_below` / `compact_layout` / `apply_layout`; `pin_item` /
@@ -438,7 +469,8 @@ are covered in [parameters.md](parameters.md).
 
 ### Concurrency: last-write-wins, no lock API
 
-- The server has **no optimistic locking**. `execute()` writes your full snapshot; a stale one silently overwrites concurrent edits. Mitigate by calling `dash.refresh()` immediately before `.update` and keeping the builder short-lived.
+- The server has **no optimistic locking**. `execute()` writes your full snapshot and can overwrite concurrent edits. Reload the intended branch immediately before comparing and editing. For example, use `client.get.dashboard(by_id=dashboard_id, branch="saved")` for a draft. Keep the builder short-lived.
+- `dash.refresh()` always returns the default revision. To verify a publication, load `branch="published"` again and check its `rev_id` and content.
 - There is **no lock-acquisition API** in the SDK. If someone is editing the entry in the UI, any write raises `LockedError` (423) immediately — do not retry in a loop; report it and wait for the user (`lock_token=` on `execute`/`delete`/`publish_revision` is pass-through only, for tokens obtained elsewhere).
 
 ### Rename and delete

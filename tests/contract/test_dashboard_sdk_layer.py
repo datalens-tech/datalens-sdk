@@ -96,6 +96,59 @@ def test_get_dashboard_sends_args_and_unwraps_entry_envelope() -> None:
     assert dashboard.tabs[0].items[0].item_type == "widget"
 
 
+def test_dashboard_metadata_uses_only_the_loaded_revision() -> None:
+    entry = {
+        **_dashboard_entry(),
+        "updatedBy": "last-editor",
+        "updatedAt": "2026-01-03T10:00:00Z",
+    }
+    saved_entry = {
+        **entry,
+        "revId": "saved-1",
+        "revUpdatedBy": "last-editor",
+        "revUpdatedAt": "2026-01-03T10:00:00Z",
+        "annotation": {"description": "Draft"},
+        "data": {"accessDescription": "  **Ask**\n", "supportDescription": "New contact"},
+    }
+    published_entry = {
+        **entry,
+        "revId": "pub-1",
+        "revUpdatedBy": "earlier-editor",
+        "revUpdatedAt": "2026-01-02T10:00:00+03:00",
+        "annotation": {"description": "Public"},
+        "data": {"accessDescription": "Old access", "supportDescription": ""},
+    }
+    recorder = _RecordedTransport(
+        {
+            "/rpc/getDashboard": [
+                httpx.Response(200, json={"entry": saved_entry}),
+                httpx.Response(200, json={"entry": published_entry}),
+            ]
+        }
+    )
+    client = _client(recorder)
+    saved = client.get.dashboard(by_id="dash-1", branch="saved")
+    published = client.get.dashboard(by_id="dash-1", branch="published")
+
+    assert saved.description == "Draft"
+    assert saved.access_description == "  **Ask**\n"
+    assert saved.support_description == "New contact"
+    assert published.description == "Public"
+    assert published.access_description == "Old access"
+    assert published.support_description == ""
+    assert published.rev_updated_by == "earlier-editor"
+    assert published.rev_updated_at == "2026-01-02T10:00:00+03:00"
+    assert saved.rev_updated_by == "last-editor"
+    assert saved.rev_updated_at == "2026-01-03T10:00:00Z"
+    for dashboard, original in ((saved, saved_entry), (published, published_entry)):
+        assert dashboard.data == original["data"]
+        assert dashboard.raw == original
+        assert dashboard.response_snapshot == {"entry": original}
+    assert recorder.paths() == ["/rpc/getDashboard", "/rpc/getDashboard"]
+    assert recorder.request_json(0)["branch"] == "saved"
+    assert recorder.request_json(1)["branch"] == "published"
+
+
 def test_get_dashboard_accepts_bare_entry_response() -> None:
     recorder = _RecordedTransport({"/rpc/getDashboard": httpx.Response(200, json=_dashboard_entry())})
     client = _client(recorder)

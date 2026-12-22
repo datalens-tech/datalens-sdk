@@ -116,6 +116,36 @@ def test_execute_publish_false_saves_draft_with_verbatim_data() -> None:
     assert json.dumps(wire_entry["annotation"], sort_keys=True) == json.dumps(entry["annotation"], sort_keys=True)
 
 
+def test_description_changes_survive_readback_independently() -> None:
+    entry: dict[str, object] = {
+        "entryId": "dash-1",
+        "annotation": {"description": "Overview"},
+        "data": {"tabs": [], "accessDescription": "Access", "supportDescription": "Support"},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rpc/updateDashboard":
+            entry.update(json.loads(request.content)["entry"])
+        else:
+            assert request.url.path == "/rpc/getDashboard"
+        return httpx.Response(200, json={"entry": entry})
+
+    client = dl.DataLensClientYC(auth=None, base_url="http://test", transport=httpx.MockTransport(handler))
+    original = client.get.dashboard(by_id="dash-1", branch="saved")
+    original.update.access_description("New access").mode("save").execute()
+    edited = client.get.dashboard(by_id="dash-1", branch="saved")
+    assert edited.access_description == "New access"
+    assert edited.support_description == "Support"
+    assert original.access_description == "Access"
+
+    edited.update.support_description("").mode("save").execute()
+    cleared = client.get.dashboard(by_id="dash-1", branch="saved")
+    assert "supportDescription" not in cleared.data
+    assert cleared.support_description is None
+    assert cleared.access_description == "New access"
+    assert cleared.description == "Overview"
+
+
 def test_execute_requires_explicit_publish_kwarg() -> None:
     dashboard, _ = _loaded_dashboard({})
     with pytest.raises(TypeError):
