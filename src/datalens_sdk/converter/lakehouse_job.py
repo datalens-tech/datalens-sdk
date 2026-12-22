@@ -206,9 +206,9 @@ def to_job(
     raw: dict[str, object],
     operations: LakehouseJobOperations,
     *,
-    operation: str = "getLakehouseJob",
+    rpc_action: str,
 ) -> LakehouseJob:
-    job = _validate_response(_Job, raw, operation=operation, reason="invalid Job")
+    job = _validate_response(_Job, raw, operation=rpc_action, reason="invalid Job")
     return LakehouseJob(
         id=job.id,
         name=job.name,
@@ -224,9 +224,14 @@ def to_job(
     )
 
 
-def to_job_page(raw: dict[str, object], operations: LakehouseJobOperations) -> Page[LakehouseJob]:
-    page = _validate_response(_JobPage, raw, operation="listLakehouseJobs", reason="invalid Job page")
+def to_job_page(
+    raw: dict[str, object],
+    operations: LakehouseJobOperations,
+    *,
+    rpc_action: str,
+) -> Page[LakehouseJob]:
+    page = _validate_response(_JobPage, raw, operation=rpc_action, reason="invalid Job page")
     return Page(
-        items=tuple(to_job(item, operations, operation="listLakehouseJobs") for item in page.jobs or ()),
+        items=tuple(to_job(item, operations, rpc_action=rpc_action) for item in page.jobs or ()),
         next_page_token=page.next_page_token or "",
     )

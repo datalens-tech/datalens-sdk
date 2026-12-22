@@ -65,6 +65,10 @@ class _JobRequest:
     accept: ResponseAcceptancePredicate | None = None
 
     @property
+    def is_job_read(self) -> bool:
+        return self.rpc in (JobRPC.GET, JobRPC.LIST)
+
+    @property
     def path(self) -> str:
         return f"/rpc/{self.rpc.action}"
 
@@ -117,7 +121,7 @@ class LakehouseJobHTTPClient:
         try:
             response = self._send(request)
         except (httpx.TransportError, httpx.DecodingError, OSError) as exc:
-            if request.rpc in (JobRPC.GET, JobRPC.LIST):
+            if request.is_job_read:
                 remaining(request.deadline)
             elif isinstance(exc, OSError):
                 # Local failures (e.g. loading credentials) must not trigger submission retries.
@@ -136,12 +140,15 @@ class LakehouseJobHTTPClient:
     def _send(self, request: _JobRequest) -> httpx.Response:
         client = self.connection.client
         limits = ResponseLimits(request.deadline, request.rpc.upload_challenge_max_bytes)
+        headers = {"Accept-Encoding": "identity"}
+        if request.is_job_read:
+            headers["Accept"] = "application/json"
         rpc = client.build_request(
             "POST",
             request.path,
             json=dict(request.payload),
             timeout=remaining(request.deadline),
-            headers={"Accept-Encoding": "identity"},
+            headers=headers,
         )
         return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.action)
 

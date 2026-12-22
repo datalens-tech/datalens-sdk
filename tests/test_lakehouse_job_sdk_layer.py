@@ -1824,6 +1824,7 @@ def test_get_job_preserves_config_files_and_unknown_fields() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
         assert request.url.path == "/rpc/getLakehouseJob"
+        assert request.headers["accept"] == "application/json"
         assert json.loads(request.content) == {"jobId": "job-1"}
         assert request.headers["authorization"] == "Bearer cloud-token"
         assert request.headers["x-dl-org-id"] == "org"
@@ -1877,6 +1878,7 @@ def test_list_jobs_follows_empty_page_and_binds_jobs(empty: dict[str, object]) -
             assert json.loads(request.content) == {"jobId": "job-1"}
             return httpx.Response(200, json={**_JOB, "name": "Refreshed"})
         assert request.url.path == "/rpc/listLakehouseJobs"
+        assert request.headers["accept"] == "application/json"
         assert request.headers["authorization"] == "Bearer cloud-token"
         requests.append(json.loads(request.content))
         if len(requests) == 1:
@@ -1894,6 +1896,7 @@ def test_list_jobs_follows_empty_page_and_binds_jobs(empty: dict[str, object]) -
         assert last.next_page_token == ""
         (job,) = last.items
         assert job.raw == _JOB
+        assert job.yaml_config == _JOB["yamlConfig"]
         assert job.refresh().name == "Refreshed"
         assert list(pages) == []
     assert requests[1:] == [{"collectionId": "collection", "pageSize": "10", "pageToken": "next+/=="}]

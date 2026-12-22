@@ -122,7 +122,7 @@ class LakehouseJobService(LakehouseJobOperations):
     ) -> LakehouseJob:
         validate_read_id(job_id, "by_id")
         seconds = _finite_number(timeout, name="timeout", allow_zero=False)
-        return to_job(self._api.get(job_id, seconds), self)
+        return to_job(self._api.get(job_id, seconds), self, rpc_action=JobRPC.GET.action)
 
     def list_lakehouse_jobs(self, options: LakehouseJobListOptions) -> Pager[LakehouseJob]:
         def load() -> Iterator[Page[LakehouseJob]]:
@@ -132,10 +132,10 @@ class LakehouseJobService(LakehouseJobOperations):
                 if token:
                     if token in seen:
                         raise translate_invalid_response_error(
-                            operation="listLakehouseJobs", reason="pagination returned a repeated nextPageToken"
+                            operation=JobRPC.LIST.action, reason="pagination returned a repeated nextPageToken"
                         )
                     seen.add(token)
-                page = to_job_page(self._api.list_page(options, token), self)
+                page = to_job_page(self._api.list_page(options, token), self, rpc_action=JobRPC.LIST.action)
                 yield page
                 token = page.next_page_token
                 if not token:
