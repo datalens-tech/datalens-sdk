@@ -97,7 +97,12 @@ from datalens_sdk.domain.html_page import (
     HtmlPage,
     HtmlPageCreate,
 )
-from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobCreate, LakehouseJobListOptions
+from datalens_sdk.domain.lakehouse_job import (
+    DEFAULT_JOB_READ_TIMEOUT,
+    LakehouseJob,
+    LakehouseJobCreate,
+    LakehouseJobListOptions,
+)
 from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
 from datalens_sdk.domain.license import (
     License,
@@ -912,9 +917,14 @@ class YCGetNamespace(GetNamespace):
             by_id, cloud_environment_id=cloud_environment_id
         )
 
-    def lakehouse_job(self, *, by_id: str) -> LakehouseJob:
+    def lakehouse_job(
+        self,
+        *,
+        by_id: str,
+        timeout: float = DEFAULT_JOB_READ_TIMEOUT,
+    ) -> LakehouseJob:
         """Get a Job by the public ID returned by creation."""
-        return self._lakehouse_job_operations.get_lakehouse_job(by_id)
+        return self._lakehouse_job_operations.get_lakehouse_job(by_id, timeout=timeout)
 
     def lakehouse_operation(self, *, by_id: str) -> LakehouseOperation:
         if not isinstance(by_id, str) or not by_id:
@@ -969,10 +979,13 @@ class YCListNamespace(ListNamespace):
         collection: EntryLocation | str,
         page_size: int = 10,
         page_token: str | None = None,
+        timeout: float = DEFAULT_JOB_READ_TIMEOUT,
     ) -> Pager[LakehouseJob]:
-        """Iterate Jobs in a collection, fetching 1 to 100 Jobs per page."""
+        """Iterate Jobs in a collection with a separate timeout for each page."""
         return self._lakehouse_job_operations.list_lakehouse_jobs(
-            LakehouseJobListOptions.create(collection=collection, page_size=page_size, page_token=page_token)
+            LakehouseJobListOptions.create(
+                collection=collection, page_size=page_size, page_token=page_token, timeout=timeout
+            )
         )
 
     def bucket_objects(

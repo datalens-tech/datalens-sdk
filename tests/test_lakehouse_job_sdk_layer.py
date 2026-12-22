@@ -258,7 +258,7 @@ def test_validate_before_io(field: str) -> None:
         client.create.lakehouse_job(**args)
 
 
-def test_job_creation_is_cloud_only() -> None:
+def test_lakehouse_jobs_are_cloud_only() -> None:
     with DataLensClientEnterprise(auth=None, base_url="https://enterprise.example") as client:
         assert not hasattr(client.create, "lakehouse_job")
         assert not hasattr(client.get, "lakehouse_job")
@@ -1228,6 +1228,10 @@ class _JSONOnlyClient:
 def test_json_only_client_can_use_other_apis(config: Path) -> None:
     with DataLensClientYC(http_client=_JSONOnlyClient()) as client:
         with pytest.raises(DataLensConfigurationError, match="transport="):
+            client.get.lakehouse_job(by_id="job")
+        with pytest.raises(DataLensConfigurationError, match="transport="):
+            next(client.list.lakehouse_jobs(collection="collection").pages())
+        with pytest.raises(DataLensConfigurationError, match="transport="):
             _builder(client, config).build()
         assert client.get.lakehouse_operation(by_id="op").done
 
@@ -1810,7 +1814,7 @@ def test_get_unknown_job_preserves_permission_error(header: str | None) -> None:
     assert context.status_code == 403
     assert context.code == "PERMISSION_DENIED"
     assert context.message == "Permission denied"
-    assert context.request_id == (header or "request-1")
+    assert context.request_id == "request-1"
 
 
 @pytest.mark.parametrize("empty", [{}, {"jobs": []}, {"jobs": None}])
@@ -1863,31 +1867,32 @@ def test_job_list_rejects_repeated_token() -> None:
         list(client.list.lakehouse_jobs(collection="collection", page_token="loop"))
 
 
-@pytest.mark.parametrize("value", ["", "  ", "x" * 51, None, 1])
-def test_job_reads_validate_ids_before_http(value: Any) -> None:
+@pytest.fixture
+def offline_client() -> Iterator[DataLensClientYC]:
     with _client(lambda request: pytest.fail("unexpected request")) as client:
-        with pytest.raises(DataLensValidationError):
-            client.get.lakehouse_job(by_id=value)
-        with pytest.raises(DataLensValidationError):
-            client.list.lakehouse_jobs(collection=value)
+        yield client
+
+
+@pytest.mark.parametrize("value", ["", "  ", "x" * 51, None, 1])
+def test_job_reads_validate_ids_before_http(offline_client: DataLensClientYC, value: Any) -> None:
+    with pytest.raises(DataLensValidationError):
+        offline_client.get.lakehouse_job(by_id=value)
+    with pytest.raises(DataLensValidationError):
+        offline_client.list.lakehouse_jobs(collection=value)
 
 
 @pytest.mark.parametrize("size", [-1, 0, 101, 4294967297, True, 1.5, "10"])
-def test_job_list_validates_page_size_before_http(size: Any) -> None:
-    with (
-        _client(lambda request: pytest.fail("unexpected request")) as client,
-        pytest.raises(DataLensValidationError, match="page_size"),
-    ):
-        client.list.lakehouse_jobs(collection="collection", page_size=size)
+def test_job_list_validates_page_size_before_http(offline_client: DataLensClientYC, size: Any) -> None:
+    with pytest.raises(DataLensValidationError, match="page_size"):
+        offline_client.list.lakehouse_jobs(collection="collection", page_size=size)
 
 
-def test_job_list_rejects_workbooks_and_non_string_tokens() -> None:
-    with _client(lambda request: pytest.fail("unexpected request")) as client:
-        with pytest.raises(DataLensValidationError, match="collection"):
-            client.list.lakehouse_jobs(collection=EntryLocation.workbook("workbook"))
-        invalid_token: Any = 42
-        with pytest.raises(DataLensValidationError, match="page_token"):
-            client.list.lakehouse_jobs(collection="collection", page_token=invalid_token)
+def test_job_list_rejects_workbooks_and_non_string_tokens(offline_client: DataLensClientYC) -> None:
+    with pytest.raises(DataLensValidationError, match="collection"):
+        offline_client.list.lakehouse_jobs(collection=EntryLocation.workbook("workbook"))
+    invalid_token: Any = 42
+    with pytest.raises(DataLensValidationError, match="page_token"):
+        offline_client.list.lakehouse_jobs(collection="collection", page_token=invalid_token)
 
 
 @pytest.mark.parametrize("page", [{"jobs": {}}, {"nextPageToken": 123}])
@@ -1912,3 +1917,116 @@ def test_invalid_job_responses_do_not_expose_yaml(invalid: dict[str, object]) ->
             list(client.list.lakehouse_jobs(collection="collection"))
     assert "cmd: date" not in str(get_error.value)
     assert "cmd: date" not in str(list_error.value)
+
+
+@pytest.mark.parametrize("header", ["safe-request-id", "cloud-token"])
+def test_job_reads_filter_error_credentials(header: str, caplog: pytest.LogCaptureFixture) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        request.headers["authorization"] = "Bearer transport-key"
+        return httpx.Response(
+            403,
+            headers={"x-request-id": header},
+            json={"code": "cloud-token", "message": "bad transport-key", "requestId": "cloud-token"},
+        )
+
+    caplog.set_level(logging.DEBUG)
+    with _client(handle) as client, pytest.raises(ForbiddenError) as error:
+        next(client.list.lakehouse_jobs(collection="collection").pages())
+    context = error.value.context
+    assert context.request_id == (header if header == "safe-request-id" else None)
+    assert context.code is None
+    assert context.message == "Request failed"
+    for secret in ("cloud-token", "transport-key"):
+        assert secret not in str(error.value)
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("body", [b"", b"null", b"[]", b'{"value":NaN}', "{}".encode("utf-16"), b"\xff"])
+def test_list_rejects_malformed_second_page(body: bytes) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if "pageToken" not in json.loads(request.content):
+            return httpx.Response(200, json={"jobs": [_JOB], "nextPageToken": "more"})
+        return httpx.Response(200, content=body)
+
+    with _client(handle) as client:
+        jobs = iter(client.list.lakehouse_jobs(collection="collection"))
+        assert next(jobs).id == "job-1"
+        with pytest.raises(InvalidResponseError, match="listLakehouseJobs"):
+            next(jobs)
+
+
+def test_job_read_uses_injected_session_once_without_json_overrides() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"message": "temporarily unavailable"})
+
+    shared = _shared_client(_WrappedClient, handle)
+    with shared, DataLensClientYC(http_client=shared) as client, pytest.raises(DataLensAPIError) as error:
+        client.get.lakehouse_job(by_id="job-1")
+    assert error.value.context.status_code == 503
+    assert error.value.context.attempts == 1
+    assert isinstance(shared, _WrappedClient)
+    assert shared.observed == []
+
+
+def test_get_job_rejects_oversized_success_before_reading() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-length": str((64 << 20) + 1)}, json=_JOB)
+
+    with _client(handle) as client, pytest.raises(InvalidResponseError, match="size limit"):
+        client.get.lakehouse_job(by_id="job-1")
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("slow", [True, False])
+def test_get_job_ignores_slow_or_oversized_error_body(slow: bool) -> None:
+    def chunks() -> Iterator[bytes]:
+        if slow:
+            time.sleep(1.1)
+        else:
+            yield b" " * (64 << 10)
+        yield b'{"requestId":"body","message":"discarded"}'
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, headers={"x-request-id": "header"}, stream=_Stream(chunks()))
+
+    with _client(handle) as client, pytest.raises(ForbiddenError) as error:
+        client.get.lakehouse_job(by_id="job-1")
+    assert error.value.context.request_id == "header"
+    assert error.value.context.message == "Request failed"
+
+
+@pytest.mark.usefixtures("clock")
+def test_get_job_checks_deadline_at_eof() -> None:
+    def chunks() -> Iterator[bytes]:
+        yield json.dumps(_JOB).encode()
+        time.sleep(30)
+
+    stream = _Stream(chunks())
+    with _client(lambda request: httpx.Response(200, stream=stream)) as client, pytest.raises(DataLensJobTimeoutError):
+        client.get.lakehouse_job(by_id="job-1")
+    assert stream.closed.wait(1)
+
+
+@pytest.mark.usefixtures("clock")
+def test_list_job_deadline_is_per_page() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        time.sleep(1)
+        if "pageToken" in json.loads(request.content):
+            return httpx.Response(200, json={"jobs": [_JOB]})
+        return httpx.Response(200, json={"nextPageToken": "next"})
+
+    with _client(handle) as client:
+        pages = client.list.lakehouse_jobs(collection="collection", timeout=1.5).pages()
+        assert next(pages).next_page_token == "next"
+        time.sleep(10)
+        (job,) = next(pages).items
+        with pytest.raises(DataLensJobTimeoutError):
+            job.refresh(timeout=0.5)
+
+
+@pytest.mark.parametrize("timeout", [0.0, -1.0, float("nan"), float("inf"), True])
+def test_job_reads_validate_timeout_before_http(offline_client: DataLensClientYC, timeout: float) -> None:
+    with pytest.raises(DataLensValidationError, match="timeout"):
+        offline_client.get.lakehouse_job(by_id="job", timeout=timeout)
+    with pytest.raises(DataLensValidationError, match="timeout"):
+        offline_client.list.lakehouse_jobs(collection="collection", timeout=timeout)

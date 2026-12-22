@@ -19,6 +19,8 @@ from datalens_sdk.errors import (
     translate_invalid_response_error,
 )
 
+DEFAULT_JOB_READ_TIMEOUT = 30.0
+
 
 @dataclass(frozen=True, slots=True)
 class LakehouseJobCreated:
@@ -85,10 +87,10 @@ class LakehouseJob:
     raw: Mapping[str, object] = field(repr=False)
     _operations: LakehouseJobOperations | None = field(default=None, repr=False, compare=False)
 
-    def refresh(self) -> LakehouseJob:
+    def refresh(self, *, timeout: float = DEFAULT_JOB_READ_TIMEOUT) -> LakehouseJob:
         if self._operations is None:
             raise DataLensConfigurationError("Lakehouse Job is not bound to client operations")
-        return self._operations.get_lakehouse_job(self.id)
+        return self._operations.get_lakehouse_job(self.id, timeout=timeout)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +98,7 @@ class LakehouseJobListOptions:
     collection_id: str
     page_size: int
     page_token: str | None
+    timeout: float
 
     @classmethod
     def create(
@@ -104,6 +107,7 @@ class LakehouseJobListOptions:
         collection: EntryLocation | str,
         page_size: int,
         page_token: str | None,
+        timeout: float,
     ) -> LakehouseJobListOptions:
         location = EntryLocation.collection(collection) if isinstance(collection, str) else collection
         resolved = resolve_entry_location(
@@ -114,7 +118,8 @@ class LakehouseJobListOptions:
             raise DataLensValidationError("page_size must be an integer between 1 and 100")
         if page_token is not None and not isinstance(page_token, str):
             raise DataLensValidationError("page_token must be a string")
-        return cls(collection_id, page_size, page_token)
+        seconds = _finite_number(timeout, name="timeout", allow_zero=False)
+        return cls(collection_id, page_size, page_token, seconds)
 
 
 class LakehouseJobCreate:

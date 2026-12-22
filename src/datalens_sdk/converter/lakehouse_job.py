@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
-from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobFile
+from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobFile, LakehouseJobListOptions
 from datalens_sdk.domain.lakehouse_operation import LakehouseTimestamp
 from datalens_sdk.domain.navigation import Page
 from datalens_sdk.domain.ports import LakehouseJobOperations
@@ -51,6 +51,17 @@ class FileUpload(BaseModel):
 
 
 _UPLOADS = TypeAdapter(list[FileUpload])
+
+
+def get_payload(job_id: str) -> dict[str, object]:
+    return {"jobId": job_id}
+
+
+def list_payload(options: LakehouseJobListOptions, page_token: str | None) -> dict[str, object]:
+    payload: dict[str, object] = {"collectionId": options.collection_id, "pageSize": str(options.page_size)}
+    if page_token:
+        payload["pageToken"] = page_token
+    return payload
 
 
 def parse_payload(config: str) -> dict[str, object]:

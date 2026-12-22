@@ -37,7 +37,7 @@ class DataLensConfigurationError(DataLensError):
 
 
 class DataLensJobTimeoutError(DataLensError, TimeoutError):
-    """The Job submission deadline expired before an operation was available."""
+    """The deadline expired while reading or submitting a Lakehouse Job."""
 
 
 class DataLensOperationTimeoutError(DataLensError, TimeoutError):

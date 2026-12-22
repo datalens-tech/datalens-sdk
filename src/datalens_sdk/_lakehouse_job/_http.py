@@ -41,6 +41,8 @@ from datalens_sdk.http import (
 
 
 class JobRPC(Enum):
+    GET = ("getLakehouseJob", None, None)
+    LIST = ("listLakehouseJobs", None, None)
     PARSE = ("parseLakehouseJobConfig", None, None)
     CREATE = ("createLakehouseJob", 1.0, 16 << 20)
 
@@ -75,7 +77,7 @@ class LakehouseJobHTTPClient:
     def connection(self) -> HTTPConnection:
         if self._connection is None:
             raise DataLensConfigurationError(
-                "Lakehouse Job creation requires DataLensHTTPClient. Pass transport= to DataLensClientYC "
+                "Lakehouse Job requests require DataLensHTTPClient. Pass transport= to DataLensClientYC "
                 "to customize HTTP requests."
             )
         return self._connection
@@ -121,8 +123,9 @@ class LakehouseJobHTTPClient:
         raw = self._decode(request, response, attempt)
         # A complete operation received in time takes precedence over a timeout
         # during decoding. Waiting starts only when the caller requests it.
-        if request.rpc is JobRPC.PARSE or not response.is_success:
+        if request.rpc is not JobRPC.CREATE or not response.is_success:
             remaining(request.deadline)
+            return raw
         return self._operation_message(raw, response)
 
     def _send(self, request: _JobRequest) -> httpx.Response:

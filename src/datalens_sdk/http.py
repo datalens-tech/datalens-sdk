@@ -323,7 +323,7 @@ class DataLensHTTPClient:
     @staticmethod
     def _response_error(context: APIErrorContext, response: httpx.Response, *, attempts: int) -> DataLensAPIError:
         context.request_url = str(response.request.url)
-        context.request_id = response.headers.get("x-request-id") or context.request_id
+        context.request_id = response.headers.get("x-request-id")
         context.request_method = response.request.method
         context.attempts = attempts
         context.retry_after = retry_after_seconds(response.headers.get("retry-after"))
@@ -340,14 +340,12 @@ class DataLensHTTPClient:
             payload = {}
 
         code = payload.get("code")
-        request_id = payload.get("requestId")
         message = payload.get("message") or payload.get("error") or response.text or "Request failed"
         details = _api_error_details(payload.get("details"))
         return cls._response_error(
             APIErrorContext(
                 status_code=response.status_code,
                 code=str(code) if code is not None else None,
-                request_id=request_id if isinstance(request_id, str) else None,
                 message=str(message),
                 details=details,
             ),

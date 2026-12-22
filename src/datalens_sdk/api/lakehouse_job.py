@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import time
 
 from pydantic import ValidationError
 
@@ -14,6 +15,8 @@ from datalens_sdk.converter.lakehouse_job import (
     create_payload,
     file_declarations,
     file_uploads,
+    get_payload,
+    list_payload,
     parse_payload,
     to_job,
     to_job_page,
@@ -21,7 +24,7 @@ from datalens_sdk.converter.lakehouse_job import (
 )
 from datalens_sdk.converter.lakehouse_operation import LakehouseOperationConverter, LakehouseOperationDtoModule
 from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobListOptions, validate_read_id
-from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
+from datalens_sdk.domain.lakehouse_operation import LakehouseOperation, _finite_number
 from datalens_sdk.domain.navigation import Page, Pager
 from datalens_sdk.domain.ports import LakehouseJobOperations
 from datalens_sdk.domain.specs.lakehouse_job import LakehouseJobCreateSpec
@@ -32,30 +35,38 @@ from datalens_sdk.errors import (
     InvalidResponseError,
     translate_invalid_response_error,
 )
-from datalens_sdk.http import TRANSIENT_RETRY_POLICY, HTTPClientProtocol
+from datalens_sdk.http import HTTPClientProtocol
 
 
 class LakehouseJobAPI:
     def __init__(self, client: HTTPClientProtocol) -> None:
         self._client = LakehouseJobHTTPClient(client)
-        self._read_client = client
 
-    def get(self, job_id: str) -> dict[str, object]:
-        return self._read_client.post_json_object(
-            "/rpc/getLakehouseJob", {"jobId": job_id}, retry_policy=TRANSIENT_RETRY_POLICY
-        )
+    def get(
+        self,
+        job_id: str,
+        timeout: float,
+    ) -> dict[str, object]:
+        return self._read(JobRPC.GET, get_payload(job_id), timeout)
+
+    def _read(
+        self,
+        rpc: JobRPC,
+        payload: dict[str, object],
+        timeout: float,
+    ) -> dict[str, object]:
+        with job_credential_scope():
+            try:
+                return self._client.call_rpc(rpc, payload, time.monotonic() + timeout)
+            except TimeoutError:
+                raise DataLensJobTimeoutError(f"{rpc.action} timed out") from None
 
     def list_page(
         self,
         options: LakehouseJobListOptions,
         page_token: str | None,
     ) -> dict[str, object]:
-        payload = {"collectionId": options.collection_id, "pageSize": str(options.page_size)}
-        if page_token:
-            payload["pageToken"] = page_token
-        return self._read_client.post_json_object(
-            "/rpc/listLakehouseJobs", payload, retry_policy=TRANSIENT_RETRY_POLICY
-        )
+        return self._read(JobRPC.LIST, list_payload(options, page_token), options.timeout)
 
     def parse(
         self,
@@ -103,9 +114,15 @@ class LakehouseJobService(LakehouseJobOperations):
         self._operations = lakehouse_operations
         self._dto_module = dto_module
 
-    def get_lakehouse_job(self, job_id: str) -> LakehouseJob:
+    def get_lakehouse_job(
+        self,
+        job_id: str,
+        *,
+        timeout: float,
+    ) -> LakehouseJob:
         validate_read_id(job_id, "by_id")
-        return to_job(self._api.get(job_id), self)
+        seconds = _finite_number(timeout, name="timeout", allow_zero=False)
+        return to_job(self._api.get(job_id, seconds), self)
 
     def list_lakehouse_jobs(self, options: LakehouseJobListOptions) -> Pager[LakehouseJob]:
         def load() -> Iterator[Page[LakehouseJob]]:

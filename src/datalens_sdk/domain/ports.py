@@ -98,7 +98,12 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class LakehouseJobOperations(Protocol):
-    def get_lakehouse_job(self, job_id: str) -> LakehouseJob: ...
+    def get_lakehouse_job(
+        self,
+        job_id: str,
+        *,
+        timeout: float,
+    ) -> LakehouseJob: ...
 
     def list_lakehouse_jobs(self, options: LakehouseJobListOptions) -> Pager[LakehouseJob]: ...
 
