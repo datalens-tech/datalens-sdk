@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
-from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobFile, LakehouseJobListOptions
+from datalens_sdk.domain.lakehouse_job import (
+    MAX_JOB_READ_ID_LENGTH,
+    LakehouseJob,
+    LakehouseJobFile,
+    LakehouseJobListOptions,
+)
 from datalens_sdk.domain.lakehouse_operation import LakehouseTimestamp
 from datalens_sdk.domain.navigation import Page
 from datalens_sdk.domain.ports import LakehouseJobOperations
@@ -138,8 +144,15 @@ class _FileDescriptor(BaseModel):
 class _JobFile(BaseModel):
     descriptor: _FileDescriptor = Field(alias="fileDescriptor")
     sha256: str = Field(min_length=1)
-    size_bytes: str = Field(alias="sizeBytes", default="0", pattern=r"^[0-9]+$")
+    size_bytes: int = Field(alias="sizeBytes", default=0)
     compression_type: str = Field(alias="compressionType", default="FILE_COMPRESSION_TYPE_UNSPECIFIED")
+
+    @field_validator("size_bytes", mode="before")
+    @classmethod
+    def parse_size(cls, value: object) -> int:
+        if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+            raise ValueError("sizeBytes must be an unsigned decimal string")
+        return int(value)
 
     def to_file(self) -> LakehouseJobFile:
         return LakehouseJobFile(
@@ -157,7 +170,7 @@ class _Timestamp(BaseModel):
 
 
 class _Job(BaseModel):
-    id: str = Field(pattern=r"\S", max_length=50)
+    id: str = Field(pattern=r"\S", max_length=MAX_JOB_READ_ID_LENGTH)
     name: str
     description: str = ""
     collection_id: str = Field(alias="collectionId")
@@ -173,16 +186,29 @@ class _JobPage(BaseModel):
     next_page_token: str | None = Field(alias="nextPageToken", default=None)
 
 
+_Response = TypeVar("_Response", bound=BaseModel)
+
+
+def _validate_response(
+    model: type[_Response],
+    raw: dict[str, object],
+    *,
+    operation: str,
+    reason: str,
+) -> _Response:
+    try:
+        return model.model_validate(raw, strict=True)
+    except ValidationError:
+        raise translate_invalid_response_error(operation=operation, reason=reason) from None
+
+
 def to_job(
     raw: dict[str, object],
     operations: LakehouseJobOperations,
     *,
     operation: str = "getLakehouseJob",
 ) -> LakehouseJob:
-    try:
-        job = _Job.model_validate(raw, strict=True)
-    except ValidationError:
-        raise translate_invalid_response_error(operation=operation, reason="invalid Job") from None
+    job = _validate_response(_Job, raw, operation=operation, reason="invalid Job")
     return LakehouseJob(
         id=job.id,
         name=job.name,
@@ -199,10 +225,7 @@ def to_job(
 
 
 def to_job_page(raw: dict[str, object], operations: LakehouseJobOperations) -> Page[LakehouseJob]:
-    try:
-        page = _JobPage.model_validate(raw, strict=True)
-    except ValidationError:
-        raise translate_invalid_response_error(operation="listLakehouseJobs", reason="invalid Job page") from None
+    page = _validate_response(_JobPage, raw, operation="listLakehouseJobs", reason="invalid Job page")
     return Page(
         items=tuple(to_job(item, operations, operation="listLakehouseJobs") for item in page.jobs or ()),
         next_page_token=page.next_page_token or "",

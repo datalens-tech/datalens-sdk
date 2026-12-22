@@ -13,7 +13,7 @@ import tempfile
 from threading import Event
 import time
 from typing import IO, Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -41,6 +41,7 @@ from datalens_sdk import (
 )
 from datalens_sdk._lakehouse_job import _files, _http_limits, _paths
 from datalens_sdk._lakehouse_job._http import JobRPC
+from datalens_sdk.client import YCGetNamespace, YCListNamespace
 from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations
 from datalens_sdk.errors import DataLensAPIError, DataLensTransportError, ForbiddenError, InvalidResponseError
 from datalens_sdk.http import DEFAULT_RETRY_POLICY, DataLensHTTPClient, ResponseAcceptancePredicate, RetryPolicy
@@ -1788,6 +1789,35 @@ _JOB = {
 }
 
 
+def test_existing_namespaces_can_be_constructed_without_job_operations() -> None:
+    ops = Mock()
+    shared = {
+        "spark_cluster_operations": ops,
+        "spark_application_operations": ops,
+        "trino_cluster_operations": ops,
+        "cloud_environment_operations": ops,
+        "cloud_environment_storage_operations": ops,
+    }
+    get = YCGetNamespace(
+        sql_query_operations=ops,
+        lakehouse_operation_operations=ops,
+        chart_operations=ops,
+        collection_operations=ops,
+        connection_operations=ops,
+        dashboard_operations=ops,
+        dataset_operations=ops,
+        folder_operations=ops,
+        html_page_operations=ops,
+        workbook_operations=ops,
+        **shared,
+    )
+    listing = YCListNamespace(rest_catalog_operations=ops, **shared)
+    with pytest.raises(DataLensConfigurationError, match="Job"):
+        get.lakehouse_job(by_id="job")
+    with pytest.raises(DataLensConfigurationError, match="Job"):
+        listing.lakehouse_jobs(collection="collection")
+
+
 def test_get_job_preserves_config_files_and_unknown_fields() -> None:
     raw = {**_JOB, "futureField": True}
 
@@ -1806,9 +1836,18 @@ def test_get_job_preserves_config_files_and_unknown_fields() -> None:
     assert (job.collection_id, job.cloud_environment_id, job.created_by_id) == ("collection", "cloud-env", "user")
     assert job.created_at == LakehouseTimestamp(seconds="1796119200", nanos=0)
     assert job.yaml_config == "cmd: date\n"
-    assert job.files == (LakehouseJobFile("data.csv", "input", "a" * 64, "42", "NONE"),)
+    assert job.files == (LakehouseJobFile("data.csv", "input", "a" * 64, 42, "NONE"),)
     assert job.raw == raw
     assert "cmd: date" not in repr(job)
+
+
+def test_list_job_file_sizes_are_integers_and_preserve_raw_values() -> None:
+    file = {"fileDescriptor": {"path": "data.csv"}, "sha256": "a" * 64}
+    raw = {**_JOB, "files": [file, {**file, "sizeBytes": "9007199254740993"}]}
+    with _client(lambda request: httpx.Response(200, json={"jobs": [raw]})) as client:
+        (job,) = client.list.lakehouse_jobs(collection="collection")
+    assert [item.size_bytes for item in job.files] == [0, 9007199254740993]
+    assert job.raw == raw
 
 
 @pytest.mark.parametrize("header", [None, "from-header"])
@@ -1916,7 +1955,17 @@ def test_invalid_job_page(page: dict[str, object]) -> None:
         next(client.list.lakehouse_jobs(collection="collection").pages())
 
 
-@pytest.mark.parametrize("invalid", [{"id": " "}, {"files": [{}]}, {"createdAt": []}, {"yamlConfig": 1}])
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"id": " "},
+        {"id": "x" * 51},
+        {"files": [{}]},
+        {"files": [{"fileDescriptor": {"path": "a"}, "sha256": "hash", "sizeBytes": "-1"}]},
+        {"createdAt": []},
+        {"yamlConfig": 1},
+    ],
+)
 def test_invalid_job_responses_do_not_expose_yaml(invalid: dict[str, object]) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         job = {**_JOB, **invalid}
@@ -2020,7 +2069,7 @@ def test_get_job_checks_deadline_at_eof() -> None:
 
 
 @pytest.mark.usefixtures("clock")
-@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError, OSError])
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError, OSError, TimeoutError])
 @pytest.mark.parametrize("before_headers", [True, False])
 def test_get_job_deadline_takes_precedence_over_io_failure(
     failure: type[Exception],
@@ -2043,7 +2092,17 @@ def test_get_job_deadline_takes_precedence_over_io_failure(
         client.get.lakehouse_job(by_id="job-1", timeout=2)
 
 
-@pytest.mark.parametrize("failure", [OSError, httpx.ReadError, httpx.ReadTimeout])
+def test_get_job_wraps_early_transport_timeout() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise TimeoutError("cloud-token")
+
+    with _client(handle) as client, pytest.raises(DataLensTransportError) as error:
+        client.get.lakehouse_job(by_id="job-1", timeout=30)
+    assert error.value.reason == "TimeoutError"
+    assert "cloud-token" not in str(error.value)
+
+
+@pytest.mark.parametrize("failure", [OSError, TimeoutError, httpx.ReadError, httpx.ReadTimeout])
 def test_list_jobs_wraps_early_read_failure(failure: type[Exception]) -> None:
     def chunks() -> Iterator[bytes]:
         yield b'{"jobs":['

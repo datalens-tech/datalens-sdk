@@ -1073,6 +1073,7 @@ def test_lakehouse_jobs_are_typed_for_yandex_cloud() -> None:
             assert_type(job.refresh(), LakehouseJob)
             assert_type(job.created_at, LakehouseTimestamp)
             assert_type(job.files, tuple[LakehouseJobFile, ...])
+            assert_type(job.files[0].size_bytes, int)
             pager = client.list.lakehouse_jobs(collection="collection-1")
             assert_type(pager, Pager[LakehouseJob])
             assert_type(next(pager.pages()), Page[LakehouseJob])

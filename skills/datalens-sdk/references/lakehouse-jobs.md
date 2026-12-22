@@ -119,7 +119,8 @@ with DataLensClientYC() as client:
 ```
 
 `job.yaml_config` contains the original YAML and may include secrets.
-`job.raw` preserves the full response. Use `job.refresh()` to fetch the Job again.
+`file.size_bytes` is an integer. `job.raw` preserves the full response, including
+original `sizeBytes` strings. Use `job.refresh()` to fetch the Job again.
 
 The pager accepts a collection ID or `EntryLocation.collection(...)` and
 fetches 10 Jobs per page by default. Set `page_size` to an integer from 1 to 100.

@@ -20,6 +20,7 @@ from datalens_sdk.errors import (
 )
 
 DEFAULT_JOB_READ_TIMEOUT = 30.0
+MAX_JOB_READ_ID_LENGTH = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +60,8 @@ def _required(value: str, field: str) -> str:
 
 def validate_read_id(value: str, field: str) -> str:
     _required(value, field)
-    if len(value) > 50:
-        raise DataLensValidationError(f"{field} must be at most 50 characters")
+    if len(value) > MAX_JOB_READ_ID_LENGTH:
+        raise DataLensValidationError(f"{field} must be at most {MAX_JOB_READ_ID_LENGTH} characters")
     return value
 
 
@@ -69,7 +70,7 @@ class LakehouseJobFile:
     path: str
     alias: str
     sha256: str
-    size_bytes: str
+    size_bytes: int
     compression_type: str
 
 

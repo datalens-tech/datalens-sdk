@@ -116,8 +116,6 @@ class LakehouseJobHTTPClient:
     ) -> dict[str, object]:
         try:
             response = self._send(request)
-        except TimeoutError:
-            raise
         except (httpx.TransportError, httpx.DecodingError, OSError) as exc:
             if request.rpc in (JobRPC.GET, JobRPC.LIST):
                 remaining(request.deadline)
