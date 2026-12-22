@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Add `client.navigation.get_relations(entry_id=...)` to find dependencies
+  and dependents by ID without loading the entry first.
+
 ## 3.4.0 - 2026-12-16
 
 ### Added

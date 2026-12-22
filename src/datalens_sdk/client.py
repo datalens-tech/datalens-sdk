@@ -6,7 +6,7 @@ from importlib import import_module, resources
 from importlib.metadata import PackageNotFoundError, version
 import json
 from types import ModuleType
-from typing import TYPE_CHECKING, ClassVar, Generic, Protocol, TypedDict, TypeVar, cast
+from typing import TYPE_CHECKING, ClassVar, Generic, Literal, Protocol, TypedDict, TypeVar, cast
 import warnings
 
 import httpx
@@ -105,10 +105,13 @@ from datalens_sdk.domain.license import (
 )
 from datalens_sdk.domain.navigation import (
     EntryOrderField,
+    EntryRelation,
     EntryScope,
     EntrySummary,
     GetEntriesOptions,
+    LinkDirection,
     Pager,
+    RelationOptions,
 )
 from datalens_sdk.domain.ports import (
     ChartOperations,
@@ -1125,6 +1128,35 @@ class NavigationNamespace:
                 scope=scope,
                 type=type,
             )
+        )
+
+    def get_relations(
+        self,
+        *,
+        entry_id: str,
+        include_permissions_info: bool | None = None,
+        link_direction: LinkDirection | None = None,
+        page_size: int = 100,
+        scope: EntryScope | None = None,
+        max_depth: int | Literal["all"] = 1,
+    ) -> Pager[EntryRelation]:
+        """Lazily list relations by ID without loading the entry.
+
+        Use "from" for dependencies and "to" for dependents. By default only
+        direct neighbors are returned. Set max_depth="all" to follow every
+        link. For multi-hop traversal, scope filters only the results.
+        """
+        if not isinstance(entry_id, str) or not entry_id:
+            raise DataLensValidationError("entry_id must be a non-empty string")
+        return self._operations.get_entry_relations(
+            entry_id,
+            RelationOptions(
+                include_permissions_info=include_permissions_info,
+                link_direction=link_direction,
+                page_size=page_size,
+                scope=scope,
+                max_depth=max_depth,
+            ),
         )
 
 

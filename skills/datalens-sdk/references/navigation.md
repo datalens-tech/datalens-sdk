@@ -181,8 +181,11 @@ Scope the search when you can: inside a known workbook use `wb.list_entries(name
 
 ## Entry relations
 
-`Connection`, `Dataset`, `Dashboard`, and chart objects expose `get_relations()`
-on entries bound to a client with an ID.
+Use `client.navigation.get_relations(entry_id=entry.id)` when you have an
+`EntrySummary` from a listing or an `EntryRelation` from a previous traversal.
+The SDK can follow links without fetching the entry's contents. A loaded
+`Connection`, `Dataset`, `Dashboard`, or chart bound to a client with an ID
+also exposes `get_relations()` with the same options.
 
 Containers (`Folder`, `Collection`, `Workbook`) do **not** have it.
 Use `list_entries()` to browse their contents.
@@ -197,6 +200,14 @@ and consuming its lazy `Pager[EntryRelation]`. Each example assumes the
 user has authorized handling the results for that task.
 
 ```python
+# Find all consumers of a dataset, including dashboards that use it through charts
+consumers = client.navigation.get_relations(
+    entry_id=entry.id,
+    link_direction="to",
+    max_depth="all",
+    include_permissions_info=False,
+)
+
 # All direct dependencies of a dashboard, across all response pages
 direct_dependencies = dashboard.get_relations(link_direction="from")
 

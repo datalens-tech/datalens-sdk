@@ -878,6 +878,10 @@ def test_yacloud_client_namespaces_are_visible_to_static_tools() -> None:
     )
     assert_type(client.navigation, NavigationNamespace)
     assert_type(client.navigation.get_entries(), Pager[EntrySummary])
+    assert_type(
+        client.navigation.get_relations(entry_id="ds-1", link_direction="to", max_depth="all"),
+        Pager[EntryRelation],
+    )
     assert_type(client.licenses, LicensesNamespace)
     assert_type(client.licenses.list(), Pager[License])
     if TYPE_CHECKING:

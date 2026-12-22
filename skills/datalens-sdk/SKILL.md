@@ -179,7 +179,8 @@ One client, action and utility namespaces:
 | `obj.update...`                    | fluent update on a fetched object | `.execute()` persists |
 | `client.data`                     | read dataset rows or chart tables | typed data result     |
 | `client.shared_entries`           | manage shared-entry bindings      | binding or lazy `Pager` |
-| `client.navigation` / `client.raw` | listing / snapshot import-export  | —                     |
+| `client.navigation`                 | list entries or relations by ID   | lazy `Pager`          |
+| `client.raw`                        | snapshot import-export            | —                     |
 | `client.permissions` | explicit ACL, roles, identity and effective access | resource namespaces; see permissions reference |
 
 Forgetting the terminal call is the #1 mistake: a builder chain without

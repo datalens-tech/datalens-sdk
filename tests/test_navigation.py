@@ -408,6 +408,58 @@ def test_collection_and_workbook_list_entries_return_canonical_summaries() -> No
     ]
 
 
+def test_navigation_get_relations_by_id_finds_dashboards_through_charts() -> None:
+    recorder = RecordedTransport(
+        {
+            _RELATIONS_RPC: [
+                _relation_page(("chart-a", "widget"), ("chart-b", "widget")),
+                _relation_page(("dashboard-a", "dash"), ("dashboard-b", "dash")),
+                _relation_page(),
+            ]
+        }
+    )
+    entry = EntrySummary(id="dataset", scope="dataset", type="")
+    pager = _client(recorder).navigation.get_relations(
+        entry_id=entry.id,
+        link_direction="to",
+        max_depth="all",
+        include_permissions_info=False,
+        page_size=20,
+        scope="dash",
+    )
+
+    assert recorder.requests == []
+    assert [item.id for item in pager] == ["dashboard-a", "dashboard-b"]
+    assert [request.url.path for request in recorder.requests] == [_RELATIONS_RPC] * 3
+    options = {"linkDirection": "to", "limit": 20, "includePermissionsInfo": False}
+    assert recorder.bodies(_RELATIONS_RPC) == [
+        {"entryIds": ["dataset"], **options},
+        {"entryIds": ["chart-a", "chart-b"], **options},
+        {"entryIds": ["dashboard-a", "dashboard-b"], **options},
+    ]
+
+
+def test_navigation_get_relations_defaults_to_direct_neighbors() -> None:
+    recorder = RecordedTransport({_RELATIONS_RPC: _relation_page(("dataset", "dataset"))})
+    relation = dl.EntryRelation(id="chart", scope="widget", type="")
+
+    (neighbor,) = _client(recorder).navigation.get_relations(entry_id=relation.id)
+
+    assert isinstance(neighbor, dl.EntryRelation)
+    assert neighbor.id == "dataset"
+    assert recorder.bodies(_RELATIONS_RPC) == [{"entryIds": ["chart"], "limit": 100}]
+
+
+@pytest.mark.parametrize("entry_id", ["", None, 123])
+def test_navigation_get_relations_rejects_invalid_id_before_request(entry_id: object) -> None:
+    recorder = RecordedTransport({})
+
+    with pytest.raises(dl.DataLensValidationError, match="entry_id"):
+        _client(recorder).navigation.get_relations(entry_id=entry_id)  # type: ignore[arg-type]
+
+    assert recorder.requests == []
+
+
 def test_entry_objects_get_paginated_relations() -> None:
     first_page_scopes = ("dataset", "sql_query", "future_scope")
     recorder = RecordedTransport(
