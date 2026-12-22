@@ -809,6 +809,18 @@ def test_create_retries_until_deadline(config: Path, status: int | None) -> None
 
 
 @pytest.mark.usefixtures("clock")
+def test_create_does_not_retry_local_auth_io_errors(config: Path) -> None:
+    headers = [*_auth_headers("parse-key"), FileNotFoundError("missing credentials")]
+    with (
+        patch.object(StaticYCIAMAuthProvider, "get_headers", side_effect=headers) as auth,
+        _client(_pending_response) as client,
+        pytest.raises(FileNotFoundError),
+    ):
+        _builder(client, config).build(timeout=6)
+    assert auth.call_count == 2
+
+
+@pytest.mark.usefixtures("clock")
 def test_last_pending_operation_survives_timeout(config: Path) -> None:
     polls = iter(
         [
@@ -2005,6 +2017,49 @@ def test_get_job_checks_deadline_at_eof() -> None:
     with _client(lambda request: httpx.Response(200, stream=stream)) as client, pytest.raises(DataLensJobTimeoutError):
         client.get.lakehouse_job(by_id="job-1")
     assert stream.closed.wait(1)
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout, httpx.ReadError, OSError])
+@pytest.mark.parametrize("before_headers", [True, False])
+def test_get_job_deadline_takes_precedence_over_io_failure(
+    failure: type[Exception],
+    before_headers: bool,
+) -> None:
+    def fail_at_deadline() -> None:
+        time.sleep(2)
+        raise failure("connection lost")
+
+    def chunks() -> Iterator[bytes]:
+        yield b'{"id":'
+        fail_at_deadline()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if before_headers:
+            fail_at_deadline()
+        return httpx.Response(200, stream=_Stream(chunks()))
+
+    with _client(handle) as client, pytest.raises(DataLensJobTimeoutError, match="getLakehouseJob"):
+        client.get.lakehouse_job(by_id="job-1", timeout=2)
+
+
+@pytest.mark.parametrize("failure", [OSError, httpx.ReadError, httpx.ReadTimeout])
+def test_list_jobs_wraps_early_read_failure(failure: type[Exception]) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b'{"jobs":['
+        raise failure("cloud-token")
+
+    stream = _Stream(chunks())
+    with (
+        _client(lambda request: httpx.Response(200, stream=stream)) as client,
+        pytest.raises(DataLensTransportError) as error,
+    ):
+        next(client.list.lakehouse_jobs(collection="collection").pages())
+    assert stream.closed.wait(1)
+    assert error.value.url == "/rpc/listLakehouseJobs"
+    assert error.value.attempts == 1
+    assert error.value.reason == failure.__name__
+    assert "cloud-token" not in str(error.value)
 
 
 @pytest.mark.usefixtures("clock")

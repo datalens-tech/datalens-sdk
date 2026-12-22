@@ -116,7 +116,14 @@ class LakehouseJobHTTPClient:
     ) -> dict[str, object]:
         try:
             response = self._send(request)
-        except (httpx.TransportError, httpx.DecodingError) as exc:
+        except TimeoutError:
+            raise
+        except (httpx.TransportError, httpx.DecodingError, OSError) as exc:
+            if request.rpc in (JobRPC.GET, JobRPC.LIST):
+                remaining(request.deadline)
+            elif isinstance(exc, OSError):
+                # Local failures (e.g. loading credentials) must not trigger submission retries.
+                raise
             raise DataLensTransportError(
                 method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__
             ) from None
