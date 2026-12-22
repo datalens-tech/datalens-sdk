@@ -335,7 +335,7 @@ index replaces the public Editor subtree for that installation.
 | Creating/updating a connection or data source                              | [references/connections.md](references/connections.md)                   |
 | Creating, reading, previewing, updating, or deleting a standalone HTML page | [references/html-pages.md](references/html-pages.md)                     |
 | Creating, getting, updating, running, or deleting a saved SQL query         | [references/sql-queries.md](references/sql-queries.md)                   |
-| Datasets: fields, calculations, parameters, joins, RLS                     | [references/datasets.md](references/datasets.md)                         |
+| Dataset fields, source instances, joins, calculations, parameters and RLS | [references/datasets.md](references/datasets.md)                         |
 | Reading tables from a saved Wizard, QL, or Editor chart | [references/chart-data.md](references/chart-data.md) |
 | Reading rows from a dataset                                                 | [references/dataset-data.md](references/dataset-data.md)                 |
 | Writing, fixing, or reviewing a calculated field or formula                | [references/formulas/_index.md](references/formulas/_index.md)           |
@@ -498,7 +498,7 @@ Use the non-executing allowlisted reader from [references/setup.md](references/s
 | `references/connections.md`                     | creating or editing connections to the databases                                                   |
 | `references/html-pages.md`                      | standalone HTML-page CRUD, revision modes, metadata reads, preview URLs, and authoring-skill link            |
 | `references/sql-queries.md`                     | Yandex Cloud saved SQL-query lifecycle, parameters, run results, and authorization                  |
-| `references/datasets.md`                        | dataset creation, the fields update DSL, joins, parameters, RLS, formulas                          |
+| `references/datasets.md`                        | dataset creation, source instances, joins, saved RLS rules and updates                            |
 | `references/formulas/_index.md`                 | official formula documentation routing plus SDK ownership, persistence, and validation boundaries  |
 | `references/wizard-charts/_index.md`            | routing to one of the wizard chart types; read before any wizard work                              |
 | `references/wizard-charts/common-operations.md` | wizard lifecycle and operations shared by all wizard types                                         |
@@ -534,7 +534,7 @@ with the root-bootstrap-resolved `PYTHON`, config via env per the table above):
 - `end_to_end_dashboard.py` — connection → source → dataset → chart →
   dashboard, including the re-get-after-build step. Read it when you need
   the full sequencing.
-- `dataset_fields_and_join.py` — the dataset update DSL and a two-table join.
+- `dataset_fields_and_join.py` — create a two-table join and verify its saved sides and condition.
 - `advanced_dashboard_layout.py` — two-tab composition with shared selectors,
   pinned content, chart groups, layout helpers, ignore edges, preview, and
   structural plus remote-reference validation.

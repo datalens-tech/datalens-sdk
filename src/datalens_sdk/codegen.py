@@ -11,7 +11,7 @@ import keyword
 from pathlib import Path
 import re
 import symtable
-from typing import Annotated, Literal, TypedDict, TypeVar, cast
+from typing import Annotated, Literal, TypedDict, TypeVar, cast, get_args
 
 from pydantic import BaseModel, Field, TypeAdapter
 from pydantic_core import SchemaError
@@ -35,6 +35,8 @@ from datalens_sdk._runtime.wizard_structure import (
     WizardVisualizationStructure,
 )
 from datalens_sdk.api_version import API_VERSION
+from datalens_sdk.domain.dataset_rls import SavedRLSSubjectType
+from datalens_sdk.domain.dataset_types import CalcMode, JoinOperator, JoinType, RLSPatternType
 from datalens_sdk.serialization.json_types import JsonValue, normalize_json_object, normalize_json_value
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -2193,6 +2195,155 @@ def build_entry_move_contract_meta(spec: Mapping[str, object]) -> EntryMoveContr
     }
 
 
+def _expect_dataset_read(path: str, actual: object, expected: object) -> None:
+    # Defaults must distinguish a missing key from null, and false from 0.
+    if actual != expected or type(actual) is not type(expected):
+        raise ValueError(f"{path}: expected {expected!r}, got {actual!r}")
+
+
+class _DatasetReadSchema:
+    """Follow only properties consumed by the typed views, keeping a diagnostic path."""
+
+    def __init__(
+        self,
+        schemas: dict[str, dict[str, object]],
+        value: object,
+        path: str,
+        kind: str = "object",
+        *,
+        nullable: bool = False,
+    ) -> None:
+        self.schemas = schemas
+        seen: set[str] = set()
+        self.name: str | None = None
+        while isinstance(value, dict) and "$ref" in value:
+            self.name = _schema_ref_name(value, context=path)
+            if self.name in seen:
+                raise ValueError(f"{path}: expected an acyclic schema, got recursive reference to {self.name!r}")
+            seen.add(self.name)
+            path = f"{path}.{self.name}"
+            value = schemas.get(self.name)
+        if not isinstance(value, dict):
+            raise ValueError(f"{path}: expected a {kind} schema, got {value!r}")
+        self.schema = _string_object_dict(value, context=path)
+        self.path = path
+        types = self.schema.get("type")
+        actual_type = sorted(types, key=str) if isinstance(types, list) else types
+        _expect_dataset_read(f"{path}.type", actual_type, sorted([kind, "null"]) if nullable else kind)
+        _expect_dataset_read(f"{path}.nullable", self.schema.get("nullable", False), False)
+
+    def child(self, key: str, kind: str = "object") -> _DatasetReadSchema:
+        return _DatasetReadSchema(self.schemas, self.schema.get(key), f"{self.path}.{key}", kind)
+
+    def field(
+        self,
+        name: str,
+        kind: str = "string",
+        *,
+        required: bool = False,
+        nullable: bool = False,
+        enum: Iterable[str] | None = None,
+        default: object = ...,
+    ) -> _DatasetReadSchema:
+        path = f"{self.path}.{name}"
+        properties = _string_object_dict(self.schema.get("properties"), context=f"{self.path}.properties")
+        required_fields = _string_list(self.schema.get("required", []), context=f"{self.path}.required")
+        _expect_dataset_read(f"{path}.required", name in required_fields, required)
+        node = _DatasetReadSchema(self.schemas, properties.get(name), path, kind, nullable=nullable)
+        _expect_dataset_read(f"{path}.default", node.schema.get("default", ...), default)
+        values = node.schema.get("enum")
+        actual_enum = sorted(values, key=str) if isinstance(values, list) else values
+        _expect_dataset_read(f"{path}.enum", actual_enum, sorted(enum) if enum is not None else None)
+        return node
+
+    def variants(self, key: str, *, tags: Iterable[str] | None = None) -> dict[str, _DatasetReadSchema]:
+        path = f"{self.path}.discriminator"
+        discriminator = _string_object_dict(self.schema.get("discriminator"), context=path)
+        _expect_dataset_read(f"{path}.propertyName", discriminator.get("propertyName"), key)
+        mapping = _string_mapping(discriminator.get("mapping"), context=f"{path}.mapping")
+        branches = self.schema.get("oneOf")
+        if not isinstance(branches, list) or not branches:
+            raise ValueError(f"{self.path}.oneOf: expected a list of schemas, got {branches!r}")
+        refs = [_schema_ref_name(branch, context=f"{self.path}.oneOf") for branch in branches]
+        mapped = [_schema_ref_name({"$ref": ref}, context=f"{path}.mapping.{tag}") for tag, ref in mapping.items()]
+        if tags is not None:
+            _expect_dataset_read(f"{path}.mapping", sorted(mapping), sorted(tags))
+            _expect_dataset_read(f"{path}.mapping", sorted(mapped), sorted(refs))
+        # Installation-specific source catalogs can expose a subset of oneOf.
+        elif not mapping or not set(mapped).issubset(refs):
+            raise ValueError(f"{path}.mapping: expected references into {refs!r}, got {mapped!r}")
+        return {
+            tag: _DatasetReadSchema(self.schemas, {"$ref": ref}, f"{path}.mapping.{tag}")
+            for tag, ref in mapping.items()
+        }
+
+
+def validate_dataset_read_contract(spec: Mapping[str, object], *, installation: str = "") -> None:
+    """Validate the getDataset projection independently for each installation."""
+    path = installation
+    response: object = spec
+    for key in ("paths", "/rpc/getDataset", "post", "responses", "200", "content", "application/json", "schema"):
+        path = f"{path}.{key}" if path else key
+        if not isinstance(response, Mapping) or key not in response:
+            raise ValueError(f"{path}: expected a response schema path, got a missing key")
+        response = response[key]
+    root = _DatasetReadSchema(_schemas(spec), response, path)
+    dataset = root.field("dataset", "object", required=True)
+
+    rule = dataset.field("rls2", "object").child("additionalProperties", "array").child("items")
+    rule.field("allowed_value", nullable=True, default=None)
+    rule.field("field_guid", nullable=True, default=None)
+    rule.field("pattern_type", enum=get_args(RLSPatternType), default="value")
+    subject = rule.field("subject", "object", required=True)
+    subject.field("subject_id", required=True)
+    subject.field("subject_name", nullable=True, default=None)
+    subject.field("subject_type", enum=get_args(SavedRLSSubjectType))
+
+    avatar = dataset.field("source_avatars", "array").child("items")
+    avatar.field("id", required=True)
+    avatar.field("source_id")
+    avatar.field("title")
+    avatar.field("valid", "boolean")
+    avatar.field("is_root", "boolean")
+
+    relation = dataset.field("avatar_relations", "array").child("items")
+    relation.field("id", required=True)
+    relation.field("left_avatar_id")
+    relation.field("right_avatar_id")
+    relation.field("join_type", enum=get_args(JoinType))
+    relation.field("required", "boolean", default=False)
+    condition = relation.field("conditions", "array").child("items")
+    condition.field("type", required=True, enum=("binary",))
+    condition.field("operator", required=True, enum=get_args(JoinOperator))
+    operands = {"direct": "source", "formula": "formula", "result_field": "field_id"}
+    for side in ("left", "right"):
+        part = condition.field(side, "object", required=True)
+        for tag, operand in part.variants("calc_mode", tags=operands).items():
+            # The exporter repeats the entire enum on each branch. The mapping selects its payload.
+            operand.field("calc_mode", required=True, enum=operands)
+            operand.field(operands[tag], required=True)
+
+    fields = dataset.field("result_schema", "array").child("items")
+    for mode, field in fields.variants("calc_mode", tags=get_args(CalcMode)).items():
+        field.field("guid")
+        field.field("valid", "boolean", nullable=True)
+        if mode == "direct":
+            field.field("avatar_id", nullable=True)
+            field.field("source")
+
+    sources = dataset.field("sources", "array").child("items")
+    table_parameters = {"SQLParameters", "SchematizedParameters", "BigQueryTableParameters", "SnowFlakeTableParameters"}
+    for source in sources.variants("source_type").values():
+        source.field("id", required=True)
+        source.field("valid", "boolean", default=True)
+        parameters = source.field("parameters", "object")
+        properties = _string_object_dict(parameters.schema.get("properties", {}), context=parameters.path)
+        if parameters.name == "SubselectParameters" or "subsql" in properties:
+            parameters.field("subsql")
+        if parameters.name in table_parameters or "table_name" in properties:
+            parameters.field("table_name", nullable=True)
+
+
 def validate_dataset_update_mode_contract(spec: Mapping[str, object]) -> None:
     """Validate data.mode from the RPC exporter without changing downloaded specs.
 
@@ -3667,6 +3818,7 @@ def build_metadata(
             rpc_namespace_contracts[namespace] = (installation, contract)
         schemas = _schemas(spec)
         validate_dataset_update_mode_contract(spec)
+        validate_dataset_read_contract(spec, installation=installation)
         dashboard_contract = build_dashboard_contract_meta(spec)
         dashboard_contracts.append((installation, dashboard_contract))
         entry_revisions_contracts.append((installation, build_entry_revisions_contract_meta(spec)))

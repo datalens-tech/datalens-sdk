@@ -10,7 +10,7 @@ to one source. It then applies one chained field update:
 Skill hard rules demonstrated:
   * Rule 4 (validate, don't just create): the dataset is re-fetched after
     creation, and the applied relation and calculation are checked on the
-    returned object before the script reports success.
+    published revision before the script reports success.
   * Rule 5 (edit incrementally): all changes go through get -> update
     builder -> ``.execute()``; nothing is deleted and recreated.
   * Rule 9 (report request_id on API failures).
@@ -34,9 +34,12 @@ from datalens_sdk import (
     DataLensAPIError,
     DataLensClientEnterprise,
     DataLensClientYC,
+    Dataset,
+    DatasetJoin,
     EntryLocation,
     JoinCondition,
     OAuthAuthProvider,
+    Source,
     StaticYCIAMAuthProvider,
 )
 
@@ -86,6 +89,27 @@ def configure_joined_dataset(builder, *, facts, dims, join_column: str):
     )
 
 
+def verify_join(dataset: Dataset, *, facts: Source, dims: Source, join_column: str) -> DatasetJoin:
+    """Check that the saved LEFT join connects the intended source instances."""
+    avatars = dataset.avatars
+    for join in dataset.joins:
+        if join.join_type != "left" or join.left_avatar_id is None or join.right_avatar_id is None:
+            continue
+        left = avatars.by_id(join.left_avatar_id)
+        right = avatars.by_id(join.right_avatar_id)
+        if left.source_id != facts.id or right.source_id != dims.id or len(join.conditions) != 1:
+            continue
+        condition = join.conditions[0]
+        if (
+            condition.operator == "eq"
+            and condition.left.calc_mode == "direct"
+            and condition.right.calc_mode == "direct"
+            and condition.left.source == condition.right.source == join_column
+        ):
+            return join
+    raise SystemExit("Expected LEFT join missing from the published dataset")
+
+
 def main() -> None:
     args = parse_args()
 
@@ -122,16 +146,16 @@ def main() -> None:
                 .execute()
             )
 
-            # Hard rule 4: verify the applied actions on the returned dataset.
-            if not dataset.relations:
-                raise SystemExit("Update persisted but no relation is present on the dataset")
+            # Hard rule 4: verify the published revision.
+            dataset = client.get.dataset(by_id=dataset.id, branch="published")
+            join = verify_join(dataset, facts=facts, dims=dims, join_column=args.join_column)
             calc = dataset.fields.by_name(calc_name)  # raises with hints on a miss
             measure = dataset.fields.by_name(args.measure_field)
             if measure.aggregation != "sum":
                 raise SystemExit(f"Expected aggregation 'sum' on {args.measure_field!r}, got {measure.aggregation!r}")
 
             print(f"Dataset id: {dataset.id}")
-            print(f"Relations: {len(dataset.relations)}")
+            print(f"Join id: {join.id}")
             print(f"Calculation guid: {calc.guid}")
     except DataLensAPIError as e:
         # Hard rule 9: the request id is what DataLens support needs.

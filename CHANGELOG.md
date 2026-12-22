@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Read saved RLS rules by field GUID with `dataset.rls_rules`. Trace fields
+  to source instances with `dataset.avatars.by_id()`, find joins on either side
+  with `dataset.joins.for_avatar()`, and resolve sources by exact ID with
+  `dataset.sources.by_id()`. These views use the loaded dataset without extra
+  requests. Existing mappings and update builders remain available.
+- Inspect field and avatar validity, source table names and subqueries, and
+  typed join conditions for columns, formulas, and result fields.
+
 ## 3.4.0 - 2026-12-16
 
 ### Added
@@ -326,7 +336,7 @@
   `getHtmlPage` contract does not return the HTML source. Reads resolve missing
   workbook entry names through navigation, and HTML pages expose the shared
   entry location properties.
-- Add `DatasetUpdate.clear_rls()` to remove all dataset RLS2 rules or replace
+- Add `DatasetUpdate.clear_rls()` to remove all dataset RLS rules or replace
   them with subsequent `add_rls(...)` calls in a single `.execute()`.
 
 ### Fixed
