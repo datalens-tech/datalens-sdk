@@ -1358,6 +1358,11 @@ def test_object_crud_and_typed_destinations_are_visible_to_static_tools() -> Non
 
     dashboard = client.get.dashboard(by_id="dash-1", branch="published")
     assert_type(dashboard, Dashboard)
+    assert_type(dashboard.description, str | None)
+    assert_type(dashboard.access_description, str | None)
+    assert_type(dashboard.support_description, str | None)
+    assert_type(dashboard.rev_updated_by, str | None)
+    assert_type(dashboard.rev_updated_at, str | None)
     assert_type(dashboard.refresh(), Dashboard)
     assert_type(dashboard.tabs, tuple[DashboardTabView, ...])
     assert_type(dashboard.get_relations(), Pager[EntryRelation])

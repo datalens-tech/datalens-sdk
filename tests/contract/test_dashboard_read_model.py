@@ -287,6 +287,40 @@ def test_action_params_enabled_is_read_from_widget_tabs() -> None:
         by_id["it-widget"].action_params_enabled = False  # type: ignore[misc]
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", ""), ("  **Help**\r\n\t  ", "  **Help**\r\n\t  "), (None, None), (42, None)],
+)
+def test_dashboard_descriptions_preserve_only_strings(value: object, expected: str | None) -> None:
+    dashboard = _dashboard(
+        raw={"annotation": {"description": value}},
+        data={"description": "legacy", "accessDescription": value, "supportDescription": value},
+    )
+    assert dashboard.description == expected
+    assert dashboard.access_description == expected
+    assert dashboard.support_description == expected
+
+
+def test_dashboard_missing_metadata_has_no_fallback_to_other_fields() -> None:
+    dashboard = _dashboard(
+        raw={"annotation": None, "updatedBy": "editor", "updatedAt": "2026-01-03T00:00:00Z"},
+        data={"description": "legacy"},
+    )
+    assert dashboard.description is None
+    assert dashboard.access_description is None
+    assert dashboard.support_description is None
+    assert dashboard.rev_updated_by is None
+    assert dashboard.rev_updated_at is None
+
+
+def test_dashboard_metadata_is_read_only() -> None:
+    dashboard = Dashboard(id="dash-1")
+    for name in ("description", "access_description", "support_description", "rev_updated_by", "rev_updated_at"):
+        assert getattr(dashboard, name) is None
+        with pytest.raises(AttributeError):
+            setattr(dashboard, name, "replacement")
+
+
 def test_is_draft_reflects_saved_vs_published() -> None:
     assert _dashboard().is_draft is True
     assert _dashboard(published_id="rev-2").is_draft is False

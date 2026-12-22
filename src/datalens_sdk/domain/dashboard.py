@@ -389,6 +389,31 @@ class Dashboard:
         return _optional_str(self.raw.get("key")) or key_from_location(self.location, name=self.name)
 
     @property
+    def description(self) -> str | None:
+        """The description in the loaded dashboard's annotation."""
+        return _optional_str(_mapping(self.raw.get("annotation")).get("description"))
+
+    @property
+    def access_description(self) -> str | None:
+        """The loaded revision's message shown when access is denied."""
+        return _optional_str(self.data.get("accessDescription"))
+
+    @property
+    def support_description(self) -> str | None:
+        """The loaded revision's message shown when contacting support."""
+        return _optional_str(self.data.get("supportDescription"))
+
+    @property
+    def rev_updated_by(self) -> str | None:
+        """ID of the user who last updated the loaded revision."""
+        return _optional_str(self.raw.get("revUpdatedBy"))
+
+    @property
+    def rev_updated_at(self) -> str | None:
+        """Last update time of the loaded revision, as returned by DataLens."""
+        return _optional_str(self.raw.get("revUpdatedAt"))
+
+    @property
     def tabs(self) -> tuple[DashboardTabView, ...]:
         return tuple(DashboardTabView(raw=entry) for entry in _mappings(self.data.get("tabs")))
 

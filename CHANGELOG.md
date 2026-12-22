@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Read `description`, `access_description`, `support_description`,
+  `rev_updated_by` and `rev_updated_at` on a loaded `Dashboard` without
+  extra requests. The editor ID and timestamp refer to the loaded revision.
+
 ## 3.4.0 - 2026-12-16
 
 ### Added
