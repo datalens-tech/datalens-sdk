@@ -161,7 +161,74 @@ def test_section_errors_are_lazy_and_read_current_values(as_dto: bool, kind: str
     with pytest.raises(dl.DataLensValidationError, match=r"rls2.*subject_id") as exc:
         _ = current.rls_rules
     assert "sensitive" not in str(exc.value)
+    assert exc.value.__context__ is None
     assert current.raw == snapshot
+
+
+def test_direct_and_converted_datasets_project_the_same_current_sections() -> None:
+    content = _content()
+    converted = DatasetConverter.to_domain({"dataset": content}, installation="enterprise")
+    direct = dl.Dataset(
+        "dataset",
+        rls2=converted.rls2,
+        source_avatars=converted.source_avatars,
+        avatar_relations=converted.avatar_relations,
+    )
+    assert direct.rls_rules == converted.rls_rules
+    assert tuple(direct.avatars) == tuple(converted.avatars)
+    assert tuple(direct.joins) == tuple(converted.joins)
+
+    for dataset in (direct, converted):
+        dataset.rls2 = {"other": [{"subject": {"subject_id": ""}, "field_guid": None}]}
+        dataset.source_avatars = ({"id": "other", "managed_by": None},)
+        dataset.avatar_relations = ({"id": "new-join"},)
+        assert dataset.rls_rules == {"other": (dl.SavedRLSRule(field_guid="other", subject_id=""),)}
+        assert tuple(dataset.avatars) == (dl.SourceAvatar(id="other"),)
+        assert tuple(dataset.joins) == (dl.DatasetJoin(id="new-join"),)
+    assert converted.raw["dataset"] == content
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize(
+    ("operand", "field"),
+    [
+        ({"calc_mode": "direct"}, "source"),
+        ({"calc_mode": "formula"}, "formula"),
+        ({"calc_mode": "result_field"}, "field_id"),
+        ({"calc_mode": "formula", "formula": ["sensitive"]}, "formula"),
+        ({"calc_mode": "sensitive"}, "calc_mode"),
+        ({}, "calc_mode"),
+    ],
+)
+def test_join_validation_reports_the_failing_operand_field(side: str, operand: dict[str, object], field: str) -> None:
+    valid = {"calc_mode": "direct", "source": "id"}
+    condition = {"type": "binary", "operator": "eq", "left": valid, "right": valid}
+    invalid = {**condition, side: operand}
+    relations = [{"id": "ok"}, {"id": "broken", "conditions": [condition, invalid]}]
+    dataset = DatasetConverter.to_domain({"dataset": {"avatar_relations": relations}}, installation="enterprise")
+
+    with pytest.raises(dl.DataLensValidationError) as exc:
+        _ = dataset.joins
+
+    message = str(exc.value)
+    assert f"avatar_relations.1.conditions.1.{side}.{field}:" in message
+    assert "sensitive" not in message
+    assert "should be 'direct'" not in message
+    assert exc.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("left", "diagnostic"),
+    [({"calc_mode": "formula"}, "left.formula: Field required"), (None, "left: expected a JOIN operand object")],
+)
+def test_join_validation_keeps_errors_on_opposite_sides_separate(left: object, diagnostic: str) -> None:
+    condition = {"type": "binary", "operator": "eq", "left": left, "right": {"calc_mode": "result_field"}}
+    content = {"avatar_relations": [{"id": "j", "conditions": [condition]}]}
+    dataset = DatasetConverter.to_domain({"dataset": content}, installation="enterprise")
+
+    with pytest.raises(dl.DataLensValidationError) as exc:
+        _ = dataset.joins
+    assert f"avatar_relations.0.conditions.0.{diagnostic}" in str(exc.value)
 
 
 def _publish(dataset: dl.Dataset, *, compare: bool) -> bool:

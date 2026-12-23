@@ -2404,6 +2404,11 @@ def build_dataset_read_contract_meta(spec: Mapping[str, object], *, installation
     operands = {get_args(get_type_hints(model)["calc_mode"])[0]: model for model in get_args(JoinOperand)}
     for side in ("left", "right"):
         part = condition.field(side, "object", required=True)
+        # The emitted union keeps only its branches. Shared requirements would be lost.
+        _expect_dataset_read(f"{part.path}.required", part.schema.get("required", []), [])
+        additional = part.schema.get("additionalProperties", True)
+        if additional is not True and additional != {}:
+            raise ValueError(f"{part.path}.additionalProperties: unsupported constraint on JOIN operand oneOf")
         branches = []
         for tag, operand in part.variants("calc_mode", tags=operands).items():
             # Each branch lists all tags. Only the mapping identifies its actual literal.

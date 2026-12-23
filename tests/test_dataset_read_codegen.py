@@ -18,6 +18,7 @@ INSTALLATIONS = ("enterprise", "yacloud")
 def test_dataset_read_accepts_extra_properties_without_mutation(installation: str) -> None:
     spec = json.loads((SPECS / f"{installation}.json").read_text())
     spec["components"]["schemas"]["RLSSubject"]["properties"]["future"] = {"type": "string"}
+    spec["components"]["schemas"]["ConditionPartGeneric"]["properties"]["future"] = {"type": "string"}
     original = deepcopy(spec)
 
     codegen.build_dataset_read_contract_meta(spec, installation=installation)
@@ -110,6 +111,26 @@ def test_dataset_read_checks_ref_siblings(sibling: dict[str, object], diagnostic
     with pytest.raises(ValueError, match=r"enterprise.*getDataset") as exc:
         codegen.build_dataset_read_contract_meta(spec, installation="enterprise")
     assert diagnostic in str(exc.value)
+
+
+@pytest.mark.parametrize("installation", INSTALLATIONS)
+def test_dataset_read_rejects_required_fields_on_join_operand_parent(installation: str) -> None:
+    spec = json.loads((SPECS / f"{installation}.json").read_text())
+    parent = spec["components"]["schemas"]["ConditionPartGeneric"]
+    parent["properties"]["version"] = {"type": "string"}
+    parent["required"] = ["version"]
+
+    with pytest.raises(ValueError, match=rf"{installation}.*getDataset.*ConditionPartGeneric\.required.*version"):
+        codegen.build_dataset_read_contract_meta(spec, installation=installation)
+
+
+@pytest.mark.parametrize("additional", [False, {"type": "string"}])
+def test_dataset_read_rejects_restricted_extras_on_join_operand_parent(additional: object) -> None:
+    spec = json.loads((SPECS / "enterprise.json").read_text())
+    spec["components"]["schemas"]["ConditionPartGeneric"]["additionalProperties"] = additional
+
+    with pytest.raises(ValueError, match=r"enterprise.*getDataset.*ConditionPartGeneric\.additionalProperties"):
+        codegen.build_dataset_read_contract_meta(spec, installation="enterprise")
 
 
 @pytest.mark.parametrize("sibling", [{"enum": [{}]}, {"default": {}}])

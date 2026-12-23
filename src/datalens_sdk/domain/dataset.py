@@ -8,7 +8,7 @@ import re
 from typing import Literal
 from uuid import uuid4
 
-from datalens_sdk.domain._dataset_read import DatasetSectionReader
+from datalens_sdk.domain._dataset_read import DatasetSectionValidator
 from datalens_sdk.domain.connection import Connection, _optional_str
 from datalens_sdk.domain.data import (
     DatasetData,
@@ -424,7 +424,7 @@ class Dataset:
     rev_id: str | None = None
     saved_id: str | None = None
     _operations: DatasetOperations | None = field(default=None, repr=False, compare=False)
-    _section_reader: DatasetSectionReader | None = field(default=None, kw_only=True, repr=False, compare=False)
+    _section_validator: DatasetSectionValidator | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.name is None:
@@ -460,20 +460,22 @@ class Dataset:
     @property
     def rls_rules(self) -> Mapping[str, tuple[SavedRLSRule, ...]]:
         """Read saved RLS entries grouped by field GUID, including duplicates."""
-        return saved_rls_rules(self.rls2, self._section_reader)
+        if self._section_validator is not None:
+            self._section_validator.validate_rules(self.rls2)
+        return saved_rls_rules(self.rls2)
 
     @property
     def avatars(self) -> AvatarsProxy:
         """Read source instances by field avatar ID from this snapshot."""
-        if self._section_reader is not None:
-            return AvatarsProxy(self._section_reader.avatars(self.source_avatars))
+        if self._section_validator is not None:
+            self._section_validator.validate_avatars(self.source_avatars)
         return AvatarsProxy(self.source_avatars)
 
     @property
     def joins(self) -> JoinsProxy:
         """Read internal JOINs. Reuse this collection for repeated lookups by avatar."""
-        if self._section_reader is not None:
-            return JoinsProxy(self._section_reader.joins(self.avatar_relations))
+        if self._section_validator is not None:
+            self._section_validator.validate_joins(self.avatar_relations)
         return JoinsProxy(self.avatar_relations)
 
     @property

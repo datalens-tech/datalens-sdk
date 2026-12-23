@@ -2,24 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Protocol
+from collections.abc import Iterator, Mapping, Sequence
+from typing import Protocol
 
 from datalens_sdk.errors import DataLensValidationError
 
-if TYPE_CHECKING:
-    from datalens_sdk.domain.dataset_rls import SavedRLSRule
-    from datalens_sdk.domain.dataset_structure import DatasetJoin, SourceAvatar
 
+class DatasetSectionValidator(Protocol):
+    """Check a loaded section against its installation contract on demand."""
 
-class DatasetSectionReader(Protocol):
-    """Read one current section without retaining the dataset snapshot."""
+    def validate_rules(self, entries: Mapping[str, object]) -> None: ...
 
-    def rules(self, entries: Mapping[str, object]) -> Mapping[str, tuple[SavedRLSRule, ...]]: ...
+    def validate_avatars(self, items: Sequence[Mapping[str, object]]) -> None: ...
 
-    def avatars(self, items: Sequence[Mapping[str, object]]) -> Iterable[SourceAvatar]: ...
-
-    def joins(self, items: Sequence[Mapping[str, object]]) -> Iterable[DatasetJoin]: ...
+    def validate_joins(self, items: Sequence[Mapping[str, object]]) -> None: ...
 
 
 def objects(value: object, path: str) -> Iterator[Mapping[str, object]]:

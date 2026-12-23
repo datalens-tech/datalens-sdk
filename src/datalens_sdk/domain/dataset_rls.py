@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, TypeAlias, cast, get_args
 
-from datalens_sdk.domain._dataset_read import DatasetSectionReader, objects, optional_string, string
+from datalens_sdk.domain._dataset_read import objects, optional_string, string
 from datalens_sdk.domain.dataset_types import RLSPatternType, RLSSubjectType
 from datalens_sdk.domain.fields import DatasetField, FieldRef
 from datalens_sdk.errors import DataLensValidationError
@@ -46,11 +46,7 @@ def _saved_rule(guid: str, entry: Mapping[str, object]) -> SavedRLSRule:
     )
 
 
-def saved_rls_rules(
-    rls2: Mapping[str, object], reader: DatasetSectionReader | None = None
-) -> Mapping[str, tuple[SavedRLSRule, ...]]:
-    if reader is not None:
-        return MappingProxyType(reader.rules(rls2))
+def saved_rls_rules(rls2: Mapping[str, object]) -> Mapping[str, tuple[SavedRLSRule, ...]]:
     return MappingProxyType(
         {
             guid: tuple(_saved_rule(guid, entry) for entry in objects(entries, f"rls2[{guid!r}]"))
