@@ -534,7 +534,8 @@ with the root-bootstrap-resolved `PYTHON`, config via env per the table above):
 - `end_to_end_dashboard.py` — connection → source → dataset → chart →
   dashboard, including the re-get-after-build step. Read it when you need
   the full sequencing.
-- `dataset_fields_and_join.py` — create a two-table join and verify its saved sides and condition.
+- `dataset_fields_and_join.py` — create a two-table join, update fields,
+  and verify the published source instances and join condition.
 - `advanced_dashboard_layout.py` — two-tab composition with shared selectors,
   pinned content, chart groups, layout helpers, ignore edges, preview, and
   structural plus remote-reference validation.

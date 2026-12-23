@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol, cast
 from uuid import uuid4
+
+from pydantic import ValidationError
 
 from datalens_sdk._generated import dto as generated_dto
 from datalens_sdk.converter._dataset_policy import with_supported_rls2_state
@@ -16,7 +19,16 @@ from datalens_sdk.converter.raw.dataset import (
     dataset_content_from_snapshot,
 )
 from datalens_sdk.domain.dataset import Dataset, Source, SourcesProxy
-from datalens_sdk.domain.dataset_rls import RLSChange, RLSClear, RLSDelete, RLSUpdate
+from datalens_sdk.domain.dataset_rls import RLSChange, RLSClear, RLSDelete, RLSUpdate, SavedRLSRule
+from datalens_sdk.domain.dataset_structure import (
+    DatasetJoin,
+    DatasetJoinCondition,
+    DirectJoinOperand,
+    FormulaJoinOperand,
+    JoinOperand,
+    ResultFieldJoinOperand,
+    SourceAvatar,
+)
 from datalens_sdk.domain.dataset_types import (
     DatasetCreateRelationPayload,
     DatasetUpdateAction,
@@ -35,6 +47,7 @@ from datalens_sdk.domain.fields import FieldsProxy
 from datalens_sdk.domain.ports import DatasetOperations
 from datalens_sdk.domain.specs.dataset import DatasetCreateSpec, DatasetUpdateSpec
 from datalens_sdk.domain.specs.raw_resource import RawCreateSpec, RawReplaceSpec
+from datalens_sdk.errors import DataLensValidationError
 from datalens_sdk.serialization.artifacts import DatasetSnapshotView
 from datalens_sdk.serialization.json_types import JsonValue, normalize_json_object
 
@@ -133,12 +146,80 @@ class DatasetDtoModule(Protocol):
     DatasetContentDTO: DatasetContentDTOClass
     DatasetCreateDTO: DatasetCreateDTOClass
     DatasetReadDTO: DatasetReadDTOClass
+    DatasetSectionsReadDTO: type[generated_dto.DatasetSectionsReadDTO]
     DatasetUpdateDataDTO: DatasetUpdateDataDTOClass
     DatasetUpdateDTO: DatasetUpdateDTOClass
 
 
 def _dto_module(dto_module: DatasetDtoModule | None) -> DatasetDtoModule:
     return cast(DatasetDtoModule, generated_dto if dto_module is None else dto_module)
+
+
+def _join_operand(operand: generated_dto.DatasetJoinOperandReadDTO) -> JoinOperand:
+    if operand.calc_mode == "direct":
+        return DirectJoinOperand(source=operand.source)
+    if operand.calc_mode == "formula":
+        return FormulaJoinOperand(formula=operand.formula)
+    return ResultFieldJoinOperand(field_id=operand.field_id)
+
+
+@dataclass(frozen=True, slots=True)
+class _DatasetSectionReader:
+    model: type[generated_dto.DatasetSectionsReadDTO]
+
+    def _read(self, section: str, value: object) -> generated_dto.DatasetSectionsReadDTO:
+        try:
+            return self.model.model_validate({section: value})
+        except ValidationError as exc:
+            # Give the failing path without including raw RLS values in the error.
+            error = exc.errors()[0]
+            path = ".".join(map(str, error["loc"]))
+            raise DataLensValidationError(f"Invalid dataset {path or section}: {error['msg']}") from None
+
+    def rules(self, entries: Mapping[str, object]) -> Mapping[str, tuple[SavedRLSRule, ...]]:
+        rules = self._read("rls2", dict(entries)).rls2
+        return {
+            guid: tuple(
+                SavedRLSRule(
+                    field_guid=guid if entry.field_guid is None else entry.field_guid,
+                    subject_id=entry.subject.subject_id,
+                    subject_type=entry.subject.subject_type,
+                    subject_name=entry.subject.subject_name,
+                    pattern_type=entry.pattern_type,
+                    allowed_value=entry.allowed_value,
+                )
+                for entry in group
+            )
+            for guid, group in rules.items()
+        }
+
+    def avatars(self, items: Sequence[Mapping[str, object]]) -> Iterator[SourceAvatar]:
+        for avatar in self._read("source_avatars", list(items)).source_avatars:
+            yield SourceAvatar(
+                id=avatar.id,
+                source_id=avatar.source_id,
+                title=avatar.title,
+                valid=avatar.valid,
+                is_root=avatar.is_root,
+            )
+
+    def joins(self, items: Sequence[Mapping[str, object]]) -> Iterator[DatasetJoin]:
+        for join in self._read("avatar_relations", list(items)).avatar_relations:
+            yield DatasetJoin(
+                id=join.id,
+                left_avatar_id=join.left_avatar_id,
+                right_avatar_id=join.right_avatar_id,
+                join_type=join.join_type,
+                required=join.required,
+                conditions=tuple(
+                    DatasetJoinCondition(
+                        left=_join_operand(condition.left),
+                        operator=condition.operator,
+                        right=_join_operand(condition.right),
+                    )
+                    for condition in join.conditions or ()
+                ),
+            )
 
 
 def _dict_with_string_keys(value: object) -> dict[str, object]:
@@ -449,6 +530,7 @@ class DatasetConverter:
             rev_id=_optional_str(data.get("revId")),
             saved_id=_optional_str(data.get("savedId")),
             _operations=operations,
+            _section_reader=_DatasetSectionReader(generated.DatasetSectionsReadDTO),
         )
 
     @staticmethod

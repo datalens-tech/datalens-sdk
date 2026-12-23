@@ -55,7 +55,10 @@ def test_saved_subject_is_distinct_from_write_defaults(kind: str | None) -> None
 def test_exact_source_and_avatar_lookups_keep_legacy_matching_separate() -> None:
     first = dl.Source("one", "PG_TABLE", "two", None, "postgres")
     second = replace(first, id="two", title="orders")
-    avatars = ({"id": "a", "source_id": "one", "title": "first"}, {"id": "b", "source_id": "one"})
+    avatars = (
+        {"id": "a", "source_id": "one", "title": "first", "managed_by": "user"},
+        {"id": "b", "source_id": "one", "managed_by": "user"},
+    )
     ds = dl.Dataset("ds", "name", "enterprise", "", None, SourcesProxy([first, second]), avatars)
     assert ds.sources.by_alias("two") is first
     assert ds.sources.by_id("two") is second
@@ -106,10 +109,10 @@ def test_validity_does_not_change_field_identity(valid: bool | None) -> None:
     assert reported.valid is valid
     assert reported == field
     assert hash(reported) == hash(field)
-    avatar = {"id": "a", "is_root": False}
+    avatar = {"id": "a", "is_root": False, "managed_by": "user"}
     if valid is not None:
         avatar["valid"] = valid
-    root, partial = dl.Dataset("ds", source_avatars=(avatar, {"id": "b"})).avatars
+    root, partial = dl.Dataset("ds", source_avatars=(avatar, {"id": "b", "managed_by": None})).avatars
     assert root.valid is valid
     assert root.is_root is False
     assert partial == dl.SourceAvatar(id="b")
@@ -136,7 +139,7 @@ def test_single_table_and_subsql_are_explicit_only(
 
 
 def test_malformed_nested_details_fail_only_when_the_corresponding_view_is_requested() -> None:
-    condition = {"operator": "eq", "left": {"calc_mode": "unsupported"}, "right": {}}
+    condition = {"type": "binary", "operator": "eq", "left": {"calc_mode": "unsupported"}, "right": {}}
     raw = ({"id": "j", "conditions": [condition]},)
     rules: dict[str, object] = {"f": [{"subject": {}}]}
     ds = dl.Dataset("ds", rls2=rules, avatar_relations=raw)
@@ -147,3 +150,16 @@ def test_malformed_nested_details_fail_only_when_the_corresponding_view_is_reque
         _ = ds.rls_rules
     with pytest.raises(dl.DataLensValidationError, match="calc_mode"):
         _ = ds.joins
+
+
+@pytest.mark.parametrize("kind", [None, "future"], ids=["missing", "unknown"])
+def test_join_condition_requires_binary_type(kind: str | None) -> None:
+    operand = {"calc_mode": "direct", "source": "id"}
+    condition: dict[str, object] = {"operator": "eq", "left": operand, "right": operand}
+    if kind is not None:
+        condition["type"] = kind
+    ds = dl.Dataset("ds", avatar_relations=({"id": "j", "conditions": [condition]},))
+    with pytest.raises(dl.DataLensValidationError, match=r"avatar_relations.*conditions.*type"):
+        _ = ds.joins
+    condition["type"] = "binary"
+    assert ds.joins[0].conditions[0].operator == "eq"

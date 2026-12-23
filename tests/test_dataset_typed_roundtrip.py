@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
 import json
 from pathlib import Path
 
@@ -25,22 +26,28 @@ def _content(*, updated: bool = False) -> dict[str, object]:
     shop = {"calc_mode": "direct", "source": "ShopID", "valid": True}
     return {
         "sources": [
-            {"id": "shops", "parameters": {"table_name": "stores"}},
-            {"id": "orders", "parameters": {"subsql": "SELECT * FROM orders"}},
+            {"id": "shops", "title": "Shops", "source_type": "PG_TABLE", "parameters": {"table_name": "stores"}},
+            {
+                "id": "orders",
+                "title": "Orders",
+                "source_type": "PG_SUBSELECT",
+                "parameters": {"subsql": "SELECT * FROM orders"},
+            },
         ],
         "source_avatars": [
-            {"id": "a", "source_id": "shops"},
-            {"id": "b", "source_id": "shops", "valid": False},
-            {"id": "c", "source_id": "orders"},
+            {"id": "a", "source_id": "shops", "managed_by": None},
+            {"id": "b", "source_id": "shops", "valid": False, "managed_by": "user", "future_avatar_field": 2},
+            {"id": "c", "source_id": "orders", "managed_by": "feature"},
         ],
         "result_schema": [
-            {**shop, "guid": "first", "avatar_id": "a"},
-            {**shop, "guid": "second", "avatar_id": "b"},
-            {"guid": "region", "source": "Region", "avatar_id": "c", "calc_mode": "direct"},
+            {**shop, "guid": "first", "title": "First shop", "avatar_id": "a"},
+            {**shop, "guid": "second", "title": "Second shop", "avatar_id": "b"},
+            {"guid": "region", "title": "Region", "source": "Region", "avatar_id": "c", "calc_mode": "direct"},
         ],
         "avatar_relations": [
             {
                 "id": "edge",
+                "future_relation_field": 3,
                 "left_avatar_id": "c",
                 "right_avatar_id": "b",
                 "join_type": "left",
@@ -49,7 +56,7 @@ def _content(*, updated: bool = False) -> dict[str, object]:
                     {
                         "type": "binary",
                         "operator": "eq",
-                        "left": {"calc_mode": "direct", "source": "Store"},
+                        "left": {"calc_mode": "direct", "source": "Store", "future_operand_field": 4},
                         "right": {"calc_mode": "result_field", "field_id": "second"},
                     },
                     {
@@ -88,7 +95,7 @@ def _assert_views(dataset: dl.Dataset) -> None:
     edge, partial = joins
     assert joins.for_avatar(avatar.id) == joins.for_avatar("c") == (edge,)
     assert edge.required is True
-    assert partial.required is False
+    assert partial == dl.DatasetJoin(id="partial")
     direct, formula = edge.conditions
     assert direct.operator == "eq"
     assert direct.left.calc_mode == "direct"
@@ -118,6 +125,43 @@ def test_typed_views_from_dataset_read_dto(installation: str, capture_raw: bool)
 
     assert dto.dataset == dataset.raw["dataset"] == _content()
     assert dataset.response_snapshot == {}
+
+
+@pytest.mark.parametrize("as_dto", [False, True], ids=["mapping", "dto"])
+@pytest.mark.parametrize("kind", [None, "future"], ids=["missing", "unknown"])
+def test_section_errors_are_lazy_and_read_current_values(as_dto: bool, kind: str | None) -> None:
+    operand = {"calc_mode": "direct", "source": "id"}
+    condition: dict[str, object] = {"operator": "eq", "left": operand, "right": operand}
+    if kind is not None:
+        condition["type"] = kind
+    snapshot = {
+        "id": "ds",
+        "dataset": {
+            "source_avatars": [{"id": "a"}],
+            "avatar_relations": [{"id": "j", "conditions": [condition]}],
+            "rls2": {"f": [{"subject": {"subject_id": "reader"}}]},
+        },
+    }
+    dataset = DatasetConverter.to_domain(
+        DatasetReadDTO.model_validate(snapshot) if as_dto else snapshot, installation="enterprise"
+    )
+    assert dataset.rls_rules["f"] == (dl.SavedRLSRule(field_guid="f", subject_id="reader"),)
+    with pytest.raises(dl.DataLensValidationError, match=r"source_avatars.*managed_by"):
+        _ = dataset.avatars
+    with pytest.raises(dl.DataLensValidationError, match=r"avatar_relations.*conditions.*type"):
+        _ = dataset.joins
+    assert dataset.raw == snapshot
+
+    current = deepcopy(dataset)
+    current.rls2 = {"f": [{"subject": {}, "allowed_value": "sensitive"}]}
+    current.source_avatars = ({"id": "b", "managed_by": None},)
+    current.avatar_relations = ({"id": "other"},)
+    assert current.avatars.by_id("b") == dl.SourceAvatar(id="b")
+    assert current.joins[0] == dl.DatasetJoin(id="other")
+    with pytest.raises(dl.DataLensValidationError, match=r"rls2.*subject_id") as exc:
+        _ = current.rls_rules
+    assert "sensitive" not in str(exc.value)
+    assert current.raw == snapshot
 
 
 def _publish(dataset: dl.Dataset, *, compare: bool) -> bool:

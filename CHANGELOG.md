@@ -336,7 +336,7 @@
   `getHtmlPage` contract does not return the HTML source. Reads resolve missing
   workbook entry names through navigation, and HTML pages expose the shared
   entry location properties.
-- Add `DatasetUpdate.clear_rls()` to remove all dataset RLS rules or replace
+- Add `DatasetUpdate.clear_rls()` to remove all dataset RLS2 rules or replace
   them with subsequent `add_rls(...)` calls in a single `.execute()`.
 
 ### Fixed

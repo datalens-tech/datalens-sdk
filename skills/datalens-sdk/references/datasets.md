@@ -1,9 +1,7 @@
 # Datasets
 
 Read this to inspect saved fields, sources, joins and RLS rules, or to
-create or update a dataset. For published SDK 3.4 installations, use their
-bundled reference. The typed views for joins and saved rules are unavailable
-in that version.
+create or update a dataset.
 
 ## Create from sources
 
@@ -58,10 +56,13 @@ column. Follow `field.avatar_id` to the exact instance (`SourceAvatar`), then
 
 These views use the loaded dataset without making requests. To list only
 direct fields whose instances participate in a join, reuse the collections
-throughout the loop. Get fresh collections after reloading the dataset.
+throughout the loop. Cache each source lookup for this snapshot only.
+Rebuild the collections and cache after reloading the dataset or changing a
+source ID.
 
 ```python
 avatars, joins, rules = ds.avatars, ds.joins, ds.rls_rules
+sources_by_id = {}
 for field in ds.fields:
     if field.calc_mode != "direct" or field.avatar_id is None:
         continue
@@ -69,7 +70,9 @@ for field in ds.fields:
     related = joins.for_avatar(avatar.id)
     if not related or avatar.source_id is None:
         continue
-    source = ds.sources.by_id(avatar.source_id)
+    if avatar.source_id not in sources_by_id:
+        sources_by_id[avatar.source_id] = ds.sources.by_id(avatar.source_id)
+    source = sources_by_id[avatar.source_id]
     print(field.guid, source.title, len(related), len(rules.get(field.guid, ())))
 ```
 
@@ -224,14 +227,24 @@ ds = (
 )
 ```
 
-`JoinCondition(left, right, operator="eq")` takes source column names.
-Operators are `"eq"`, `"ne"`, `"gt"`, `"gte"`, `"lt"`, `"lte"`.
-On update, `add_relation` infers the avatars from the first condition.
-Use columns unique to each side. If both columns are called `ShopID`, it
-can pick the first matching instance twice. On create, always supply
-`left_source=` and `right_source=` explicitly (see the full example below).
+Read saved conditions as `DatasetJoinCondition` objects. For writes,
+`JoinCondition(left, right, operator="eq")` takes source column names and
+creates direct operands. Operators are `"eq"`, `"ne"`, `"gt"`, `"gte"`,
+`"lt"`, `"lte"`.
+
+On create, supply `left_source=` and `right_source=` explicitly. On update,
+`ds.update.add_relation` infers each side from the first condition. For each
+column string it takes the first field in dataset order whose GUID, name,
+title or source column matches. Two `ShopID` columns can resolve to the same
+instance. Check all matches on each side before writing. Stop if either
+side is missing or ambiguous.
+
 Use `join.id` from `ds.joins` as `relation_id` for `update_relation` or
-`delete_relation`.
+`delete_relation`. To change only the join type, omit `conditions` in
+`ds.update.update_relation(relation_id=join.id, type="inner")`. This preserves
+the saved operands and instance IDs. Supplying new conditions resolves the
+sides again and raises `DataLensValidationError` on matches across multiple
+instances.
 
 ### Default filters
 
@@ -281,9 +294,10 @@ the tuple. `to_spec().rls2_changes` takes the same immutable snapshot.
 
 #### Replace one field's rules
 
-Load `ds` with `branch="published"` when comparing published access.
-Start with the confirmed `shop_guid` and
-`user_id`, and approval to publish the complete replacement for that field.
+Confirm `dataset_id`, `shop_guid`, `user_id` and approval to replace all rules
+for that field. The update sends the entire loaded dataset snapshot. Start
+each run from the published revision so unrelated draft changes stay out of
+the publication.
 This policy ignores display names and rule order but counts duplicates.
 It replaces only the selected field's rules, publishes once if they differ,
 then reads the published revision to verify the result.
@@ -291,6 +305,7 @@ then reads the published revision to verify the result.
 ```python
 from collections import Counter
 
+ds = client.get.dataset(by_id=dataset_id, branch="published")
 shop = ds.fields.by_guid(shop_guid)
 values = ("Delta", "Epsilon")
 desired = Counter(("user", user_id, "value", value) for value in values)
@@ -308,18 +323,20 @@ if saved_policy(ds) != desired:
     for value in values:
         update.add_rls(field=shop, subject_type="user", subject_id=user_id, pattern_type="value", allowed_value=value)
     update.mode("publish").execute()
-    ds = client.get.dataset(by_id=ds.id, branch="published")
+    ds = client.get.dataset(by_id=dataset_id, branch="published")
     if saved_policy(ds) != desired:
         raise RuntimeError("Published RLS rules differ from the requested policy")
 ```
 
 #### Replace or remove all dataset rules
 
-To replace all rules, clear and add the desired rules in **one builder with
-one `.execute()`**:
+Confirm the target field GUID and the full replacement policy before
+clearing all dataset rules. Clear and add the desired rules in **one
+builder with one `.execute()`**.
 
 ```python
-shop = ds.fields.by_name("Shop")
+ds = client.get.dataset(by_id=dataset_id, branch="published")
+shop = ds.fields.by_guid(shop_guid)
 ds = (
     ds.update.clear_rls()
     .add_rls(field=shop, subject_id=user_id, allowed_value="Epsilon")
@@ -450,10 +467,16 @@ ds = (
 )
 ```
 
-Before reporting success, reload the published dataset and check `ds.joins`,
-`ds.fields.by_name("Sales per shop")` and the aggregation. The
-[two-table example](../examples/dataset_fields_and_join.py) checks the source
-on each side and the join condition.
+On the first read after creation, record the avatar ID for each source.
+This example expects exactly one instance per source. After publishing,
+reload with `branch="published"` and check that `ds.joins` contains a LEFT
+join with those same left and right IDs. Resolve both with
+`ds.avatars.by_id(...)` and confirm their source IDs. Check that the only
+condition compares the two direct `ShopID` columns with `eq`, then verify
+`ds.fields.by_name("Sales per shop")` and the aggregation.
+
+The [runnable two-table example](../examples/dataset_fields_and_join.py)
+targets Yandex Cloud and Enterprise.
 
 ## Related references
 

@@ -114,6 +114,8 @@ def _operand(value: object) -> JoinOperand:
 
 
 def _condition(raw: Mapping[str, object]) -> DatasetJoinCondition:
+    if raw.get("type") != "binary":
+        raise DataLensValidationError("avatar_relations.conditions.type must be 'binary'")
     operator = raw.get("operator")
     if operator not in get_args(JoinOperator):
         raise DataLensValidationError(f"Unsupported JOIN operator: {operator!r}")
@@ -191,8 +193,8 @@ class SourcesProxy(_DatasetItems[Source]):
 
 
 class AvatarsProxy(_DatasetItems[SourceAvatar]):
-    def __init__(self, avatars: Iterable[Mapping[str, object]]) -> None:
-        super().__init__(_avatar(item) for item in avatars)
+    def __init__(self, avatars: Iterable[Mapping[str, object] | SourceAvatar]) -> None:
+        super().__init__(item if isinstance(item, SourceAvatar) else _avatar(item) for item in avatars)
         self._by_id: dict[str, list[SourceAvatar]] = {}
         for avatar in self:
             self._by_id.setdefault(avatar.id, []).append(avatar)
@@ -203,8 +205,8 @@ class AvatarsProxy(_DatasetItems[SourceAvatar]):
 
 
 class JoinsProxy(_DatasetItems[DatasetJoin]):
-    def __init__(self, relations: Iterable[Mapping[str, object]]) -> None:
-        super().__init__(_join(item) for item in relations)
+    def __init__(self, relations: Iterable[Mapping[str, object] | DatasetJoin]) -> None:
+        super().__init__(item if isinstance(item, DatasetJoin) else _join(item) for item in relations)
         grouped: dict[str, list[DatasetJoin]] = {}
         for join in self:
             left, right = join.left_avatar_id, join.right_avatar_id

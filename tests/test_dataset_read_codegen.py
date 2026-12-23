@@ -20,7 +20,7 @@ def test_dataset_read_accepts_extra_properties_without_mutation(installation: st
     spec["components"]["schemas"]["RLSSubject"]["properties"]["future"] = {"type": "string"}
     original = deepcopy(spec)
 
-    codegen.validate_dataset_read_contract(spec, installation=installation)
+    codegen.build_dataset_read_contract_meta(spec, installation=installation)
 
     assert spec == original
 
@@ -58,7 +58,7 @@ def test_dataset_read_rejects_contract_drift(
     target[key] = replacement
 
     with pytest.raises(ValueError, match=rf"{installation}.*getDataset.*expected .*got ") as exc:
-        codegen.validate_dataset_read_contract(spec, installation=installation)
+        codegen.build_dataset_read_contract_meta(spec, installation=installation)
 
     assert diagnostic in str(exc.value)
 
@@ -89,7 +89,66 @@ def test_dataset_read_follows_the_actual_response_graph() -> None:
     response["schema"] = {"$ref": "#/components/schemas/OtherResult"}
 
     with pytest.raises(ValueError, match=r"OtherResult.*OtherDataset\.rls2\.type.*expected 'object', got 'array'"):
-        codegen.validate_dataset_read_contract(spec)
+        codegen.build_dataset_read_contract_meta(spec)
+
+
+@pytest.mark.parametrize(
+    ("sibling", "diagnostic"),
+    [
+        ({"default": "user"}, "subject_type.default"),
+        ({"type": "integer"}, "SubjectKind.type"),
+        ({"not": {"enum": ["unknown"]}}, "subject_type.not"),
+    ],
+)
+def test_dataset_read_checks_ref_siblings(sibling: dict[str, object], diagnostic: str) -> None:
+    spec = json.loads((SPECS / "enterprise.json").read_text())
+    schemas = spec["components"]["schemas"]
+    props = schemas["RLSSubject"]["properties"]
+    schemas["SubjectKind"] = props["subject_type"]
+    props["subject_type"] = {"$ref": "#/components/schemas/SubjectKind", **sibling}
+
+    with pytest.raises(ValueError, match=r"enterprise.*getDataset") as exc:
+        codegen.build_dataset_read_contract_meta(spec, installation="enterprise")
+    assert diagnostic in str(exc.value)
+
+
+@pytest.mark.parametrize("sibling", [{"enum": [{}]}, {"default": {}}])
+def test_dataset_read_rejects_object_constraints_on_operand_refs(sibling: dict[str, object]) -> None:
+    spec = json.loads((SPECS / "enterprise.json").read_text())
+    branch = spec["components"]["schemas"]["ConditionPartGeneric"]["oneOf"][0]
+    branch.update(sibling)
+
+    with pytest.raises(ValueError, match=r"enterprise.*getDataset.*ConditionPartGeneric.*(enum|default)"):
+        codegen.build_dataset_read_contract_meta(spec, installation="enterprise")
+
+
+def test_dataset_read_emission_follows_the_response_projection(tmp_path: Path) -> None:
+    spec = json.loads((SPECS / "enterprise.json").read_text())
+    schemas = spec["components"]["schemas"]
+    subject = schemas["RLSSubject"]["properties"]
+    schemas["DisplayName"] = {"type": ["string", "null"]}
+    subject["subject_name"] = {"$ref": "#/components/schemas/DisplayName", "default": None, "maxLength": 37}
+    subject["future"] = {"type": "string"}
+    path = tmp_path / "enterprise.json"
+    path.write_text(json.dumps(spec))
+
+    metadata = codegen.build_metadata({"enterprise": path})
+    emitted = codegen.emit_dto(metadata)
+    assert "subject_name: None | Annotated[str, Field(max_length=37)] = None" in emitted
+    section = emitted.split("class DatasetRLS2SubjectReadDTO", 1)[1].split("class DatasetSectionsReadDTO", 1)[0]
+    assert "managed_by: Literal[" in section
+    assert "future:" not in section
+    assert "virtual:" not in section
+
+
+def test_dataset_read_rejects_different_installation_constraints(tmp_path: Path) -> None:
+    spec = json.loads((SPECS / "enterprise.json").read_text())
+    spec["components"]["schemas"]["SourceAvatarStrict"]["properties"]["title"]["minLength"] = 1
+    path = tmp_path / "enterprise.json"
+    path.write_text(json.dumps(spec))
+
+    with pytest.raises(ValueError, match=r"getDataset.*enterprise.*yacloud"):
+        codegen.build_metadata({"enterprise": path, "yacloud": SPECS / "yacloud.json"})
 
 
 @pytest.mark.parametrize("installation", INSTALLATIONS)
