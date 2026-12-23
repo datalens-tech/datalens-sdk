@@ -111,6 +111,12 @@ can have a subject type outside the write vocabulary.
 
 ### Compatibility
 
+Each typed view validates its own section when accessed. An omitted or empty
+section yields an empty view. A malformed section raises `DataLensValidationError`
+when you read that view. Stop synchronization if `ds.rls_rules` raises. Falling
+back to an empty policy could overwrite saved rules. You can still inspect
+`ds.raw` and export the original response.
+
 Keep working code intact during unrelated edits. Use the existing mappings
 for diagnostics or properties without typed access. Only branch on SDK
 features when the same script must support several versions.

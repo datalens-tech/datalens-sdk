@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from copy import deepcopy
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -165,6 +166,69 @@ def test_section_errors_are_lazy_and_read_current_values(as_dto: bool, kind: str
     assert current.raw == snapshot
 
 
+@pytest.mark.parametrize("as_dto", [False, True], ids=["mapping", "dto"])
+@pytest.mark.parametrize("invalid", [None, [], "sensitive", [_rule("region", "sensitive")]])
+def test_invalid_rls_container_is_not_an_empty_policy(as_dto: bool, invalid: object) -> None:
+    snapshot = {"dataset": {"rls2": invalid, "avatar_relations": [{"id": "j"}]}}
+    dataset = DatasetConverter.to_domain(
+        DatasetReadDTO.model_validate(snapshot) if as_dto else snapshot, installation="enterprise"
+    )
+    assert dataset.rls2 == {}
+    assert dataset.joins[0].id == "j"
+    for current in (dataset, deepcopy(dataset), replace(dataset)):
+        with pytest.raises(dl.DataLensValidationError, match="rls2") as exc:
+            _ = current.rls_rules
+        assert "sensitive" not in str(exc.value)
+    # Adding a local rule cannot recover the missing policy. Only a replacement can.
+    assert isinstance(dataset.rls2, dict)
+    dataset.rls2["shop"] = [_rule("shop", "local")]
+    with pytest.raises(dl.DataLensValidationError, match="rls2"):
+        _ = dataset.rls_rules
+    dataset.rls2 = {}
+    assert dataset.rls_rules == {}
+    assert dataset.raw == snapshot
+
+
+@pytest.mark.parametrize("as_dto", [False, True], ids=["mapping", "dto"])
+@pytest.mark.parametrize("section", ["source_avatars", "avatar_relations"])
+@pytest.mark.parametrize(
+    ("invalid", "retained_ids", "suffix"),
+    [
+        (None, (), ""),
+        ({}, (), ""),
+        ([None], (), ".0"),
+        ([{"id": "a", "managed_by": None}, "sensitive", {"id": "b", "managed_by": None}], ("a", "b"), ".1"),
+    ],
+)
+def test_invalid_structure_fails_only_on_access_to_its_view(
+    as_dto: bool, section: str, invalid: object, retained_ids: tuple[str, ...], suffix: str
+) -> None:
+    snapshot = {"dataset": {section: invalid}}
+    dataset = DatasetConverter.to_domain(
+        DatasetReadDTO.model_validate(snapshot) if as_dto else snapshot, installation="enterprise"
+    )
+    assert dataset.rls_rules == {}
+    legacy = dataset.source_avatars if section == "source_avatars" else dataset.relations
+    assert tuple(item["id"] for item in legacy) == retained_ids
+    for current in (dataset, deepcopy(dataset), replace(dataset)):
+        with pytest.raises(dl.DataLensValidationError) as exc:
+            _ = current.avatars if section == "source_avatars" else current.joins
+        assert f"{section}{suffix}" in str(exc.value)
+        assert "sensitive" not in str(exc.value)
+    repaired = replace(dataset, source_avatars=(), avatar_relations=())
+    assert not repaired.avatars
+    assert not repaired.joins
+    assert dataset.raw == snapshot
+
+
+@pytest.mark.parametrize("content", [{}, {"rls2": {}, "source_avatars": [], "avatar_relations": []}])
+def test_missing_and_empty_sections_remain_readable(content: dict[str, object]) -> None:
+    dataset = DatasetConverter.to_domain({"dataset": content}, installation="enterprise")
+    assert not dataset.avatars
+    assert not dataset.joins
+    assert not dataset.rls_rules
+
+
 def test_direct_and_converted_datasets_project_the_same_current_sections() -> None:
     content = _content()
     converted = DatasetConverter.to_domain({"dataset": content}, installation="enterprise")
@@ -247,6 +311,25 @@ def _publish(dataset: dl.Dataset, *, compare: bool) -> bool:
         return False
     update.mode("publish").execute()
     return True
+
+
+@pytest.mark.parametrize("client_type", [dl.DataLensClientYC, dl.DataLensClientEnterprise])
+def test_unreadable_policy_stops_sync_before_publish(
+    client_type: type[dl.DataLensClientYC] | type[dl.DataLensClientEnterprise], tmp_path: Path
+) -> None:
+    snapshot = {"id": "dataset", "name": "Shops", "dataset": {**_content(), "rls2": [_rule("first", "sensitive")]}}
+    paths: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json=snapshot)
+
+    with client_type(auth=None, base_url="http://test", transport=httpx.MockTransport(handle)) as client:
+        dataset = client.get.dataset(by_id="dataset")
+        with pytest.raises(dl.DataLensValidationError, match="rls2"):
+            _publish(dataset, compare=True)
+        assert paths == ["/rpc/getDataset"]
+        assert json.loads((dataset.to_file(tmp_path) / "dataset.json").read_text(encoding="utf-8")) == snapshot
 
 
 @pytest.mark.parametrize("client_type", [dl.DataLensClientYC, dl.DataLensClientEnterprise])

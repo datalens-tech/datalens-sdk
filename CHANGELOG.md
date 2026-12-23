@@ -8,7 +8,8 @@
   to source instances with `dataset.avatars.by_id()`, find joins on either side
   with `dataset.joins.for_avatar()`, and resolve sources by exact ID with
   `dataset.sources.by_id()`. These views use the loaded dataset without extra
-  requests. Existing mappings and update builders remain available.
+  requests. Accessing a malformed section raises `DataLensValidationError`
+  on its typed view. Existing mappings and update builders remain available.
 - Inspect field and avatar validity, source table names and subqueries, and
   typed join conditions for columns, formulas, and result fields.
 

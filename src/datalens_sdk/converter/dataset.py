@@ -174,6 +174,18 @@ def _section_error(exc: ValidationError) -> str:
     return f"{path}.calc_mode: missing or unsupported JOIN operand type"
 
 
+# Keep legacy projections usable, but mark any loss of structure on the value
+# itself. Replacing it, even with an empty dict or tuple, clears the error.
+class _InvalidRules(dict[str, object]):
+    """Empty fallback for a present, non-object rls2."""
+
+
+class _IncompleteItems(tuple[Mapping[str, object], ...]):
+    """Retained objects and the first dropped index, or None for a non-array."""
+
+    invalid_index: int | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class _DatasetSectionValidator:
     model: DatasetSectionsReadDTOClass
@@ -188,13 +200,22 @@ class _DatasetSectionValidator:
         raise DataLensValidationError(f"Invalid dataset {reason}")
 
     def validate_rules(self, entries: Mapping[str, object]) -> None:
+        if isinstance(entries, _InvalidRules):
+            raise DataLensValidationError("Invalid dataset rls2: expected an object")
         self._validate("rls2", dict(entries))
 
+    def _validate_items(self, section: str, items: Sequence[Mapping[str, object]]) -> None:
+        if isinstance(items, _IncompleteItems):
+            if items.invalid_index is None:
+                raise DataLensValidationError(f"Invalid dataset {section}: expected an array")
+            raise DataLensValidationError(f"Invalid dataset {section}.{items.invalid_index}: expected an object")
+        self._validate(section, list(items))
+
     def validate_avatars(self, items: Sequence[Mapping[str, object]]) -> None:
-        self._validate("source_avatars", list(items))
+        self._validate_items("source_avatars", items)
 
     def validate_joins(self, items: Sequence[Mapping[str, object]]) -> None:
-        self._validate("avatar_relations", list(items))
+        self._validate_items("avatar_relations", items)
 
 
 def _dict_with_string_keys(value: object) -> dict[str, object]:
@@ -238,6 +259,17 @@ def _list_of_mappings(value: object) -> tuple[Mapping[str, object], ...]:
     if not isinstance(value, list):
         return ()
     return tuple(_dict_with_string_keys(item) for item in value if isinstance(item, Mapping))
+
+
+def _section_items(value: object) -> tuple[Mapping[str, object], ...]:
+    if not isinstance(value, list):
+        return _IncompleteItems()
+    items = _list_of_mappings(value)
+    if len(items) == len(value):
+        return items
+    partial = _IncompleteItems(items)
+    partial.invalid_index = next(i for i, item in enumerate(value) if not isinstance(item, Mapping))
+    return partial
 
 
 def _raw_schema(value: object) -> tuple[RawSchemaColumnPayload, ...]:
@@ -474,7 +506,8 @@ class DatasetConverter:
                         valid=bool(source_data.get("valid", True)),
                     )
                 )
-        rls2 = _dict_with_string_keys(dataset.get("rls2"))
+        raw_rules = dataset.get("rls2", {})
+        rls2 = _dict_with_string_keys(raw_rules) if isinstance(raw_rules, Mapping) else _InvalidRules()
         key = _optional_str(data.get("key"))
         domain_location = resolve_entry_location_from_api_fields(
             dir_path=_optional_str(data.get("dir_path")),
@@ -490,8 +523,8 @@ class DatasetConverter:
             description=str(dataset.get("description") or ""),
             location=domain_location,
             sources=SourcesProxy(sources),
-            source_avatars=_list_of_mappings(dataset.get("source_avatars")),
-            avatar_relations=_list_of_mappings(dataset.get("avatar_relations")),
+            source_avatars=_section_items(dataset.get("source_avatars", [])),
+            avatar_relations=_section_items(dataset.get("avatar_relations", [])),
             result_schema=_list_of_mappings(dataset.get("result_schema")),
             obligatory_filters=_list_of_mappings(dataset.get("obligatory_filters")),
             rls2=rls2,
