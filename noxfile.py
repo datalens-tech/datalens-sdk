@@ -135,6 +135,8 @@ def check_artifact_contract(
         "--required-wheel-member",
         "datalens_sdk/_generated/installations.json",
         "--required-wheel-member",
+        "datalens_sdk/_generated/enterprise_dto.py",
+        "--required-wheel-member",
         "datalens_sdk/codegen.py",
         "--required-wheel-member",
         "datalens_sdk/skills/datalens-sdk/SKILL.md",

@@ -19,13 +19,15 @@ HTML_PAGE_ROUTES = (
 )
 
 
-def _spec(installation: str = "enterprise") -> dict[str, object]:
+def _spec(installation: str = "yacloud") -> dict[str, object]:
     return cast(dict[str, object], json.loads((ROOT / "spec" / f"{installation}.json").read_text()))
 
 
-@pytest.mark.parametrize("installation", ["enterprise", "yacloud"])
-def test_html_page_contract_is_available_in_checked_in_specs(installation: str) -> None:
-    spec = _spec(installation)
+def test_html_page_contract_is_available_only_in_cloud() -> None:
+    enterprise_paths = _spec("enterprise")["paths"]
+    assert isinstance(enterprise_paths, dict)
+    assert not set(HTML_PAGE_ROUTES).intersection(enterprise_paths)
+    spec = _spec()
     contract = build_html_page_contract_meta(spec)
 
     assert set(contract["roots"]) == {

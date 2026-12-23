@@ -378,6 +378,23 @@ def test_bulk_batch_failure_preserves_api_error_and_stops_dispatching() -> None:
     ]
 
 
+def test_enterprise_supports_roles_and_effective_permissions_without_entry_acl() -> None:
+    recorder = Recorder(
+        page("user-1"), httpx.Response(200, json={"createCollectionInRoot": False, "createWorkbookInRoot": True})
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="https://enterprise.test", transport=httpx.MockTransport(recorder.handler)
+    ) as sdk:
+        assert len(list(sdk.permissions.workbook.list(workbook_id="wb"))) == 1
+        assert sdk.permissions.caller.get_root().create_workbook_in_root
+        with pytest.raises(dl.NotSupportedError, match="entry_acl"):
+            sdk.permissions.entry_acl.suggest_subjects(search_text="name")
+    assert [r.url.path for r in recorder.requests] == [
+        "/rpc/listWorkbookAccessBindings",
+        "/rpc/getRootCollectionPermissions",
+    ]
+
+
 def test_root_and_suggestions_have_distinct_wire_roots() -> None:
     recorder = Recorder(
         httpx.Response(200, json={"createCollectionInRoot": False, "createWorkbookInRoot": True}),

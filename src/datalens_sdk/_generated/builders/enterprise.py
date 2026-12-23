@@ -15,95 +15,103 @@ INSTALLATION = 'enterprise'
 METADATA: dict[str, ConnectorMetadata] = {
     'appmetrica_api': ConnectorMetadata(
         connector='appmetrica_api',
-        required=frozenset(['counter_id', 'token']),
-        available_fields=frozenset(['accuracy', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': ''},
-        enum_restrictions={},
+        required=frozenset(['counter_id', 'token', 'type']),
+        available_fields=frozenset(['accuracy', 'ai_access_level', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off']},
     ),
     'chyt': ConnectorMetadata(
         connector='chyt',
-        required=frozenset(['alias', 'host', 'port', 'token']),
-        available_fields=frozenset(['alias', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'description', 'dir_path', 'host', 'name', 'port', 'raw_sql_level', 'secure', 'token', 'type', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'raw_sql_level': 'off'},
-        enum_restrictions={'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['alias', 'host', 'port', 'token', 'type']),
+        available_fields=frozenset(['ai_access_level', 'alias', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'description', 'dir_path', 'host', 'name', 'port', 'raw_sql_level', 'secure', 'token', 'type', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'raw_sql_level': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite']},
     ),
     'clickhouse': ConnectorMetadata(
         connector='clickhouse',
-        required=frozenset(['host', 'port']),
-        available_fields=frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'connection_manager_cloud_id', 'connection_manager_connection_id', 'connection_manager_delegation_is_set', 'connection_manager_folder_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'experimental_features', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'readonly', 'secure', 'ssl_ca', 'ssl_ca_verify', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'experimental_features': 'off', 'raw_sql_level': 'off', 'readonly': 2, 'ssl_ca_verify': 'on'},
-        enum_restrictions={'raw_sql_level': ['off', 'subselect', 'template', 'dashsql'], 'secure': ['on', 'off']},
+        required=frozenset(['host', 'port', 'type']),
+        available_fields=frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'experimental_features', 'host', 'name', 'password', 'port', 'raw_sql_level', 'readonly', 'secure', 'ssl_ca', 'ssl_ca_verify', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'experimental_features': 'off', 'raw_sql_level': 'off', 'readonly': 2, 'ssl_ca_verify': 'on'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'experimental_features': ['on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'secure': ['on', 'off'], 'ssl_ca_verify': ['on', 'off']},
     ),
     'greenplum': ConnectorMetadata(
         connector='greenplum',
-        required=frozenset(['host', 'password', 'port', 'username']),
-        available_fields=frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'enforce_collate': 'auto', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
-        enum_restrictions={'enforce_collate': ['auto', 'on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['host', 'password', 'port', 'type', 'username']),
+        available_fields=frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'enforce_collate': 'auto', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'enforce_collate': ['auto', 'on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'ssl_enable': ['on', 'off']},
     ),
     'json_api': ConnectorMetadata(
         connector='json_api',
-        required=frozenset(['allowed_methods', 'host', 'port']),
-        available_fields=frozenset(['allowed_methods', 'collection_id', 'description', 'dir_path', 'host', 'name', 'path', 'plain_headers', 'port', 'secret_headers', 'secure', 'type', 'workbook_id']),
-        defaults={'description': ''},
-        enum_restrictions={},
+        required=frozenset(['allowed_methods', 'host', 'port', 'type']),
+        available_fields=frozenset(['ai_access_level', 'allowed_methods', 'collection_id', 'description', 'dir_path', 'host', 'name', 'path', 'plain_headers', 'port', 'secret_headers', 'secure', 'type', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'description': '', 'dir_path': 'Connection'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny']},
         mapping_value_types={'plain_headers': (True, ('string', 'null')), 'secret_headers': (True, ('string', 'null'))},
     ),
     'metrika_api': ConnectorMetadata(
         connector='metrika_api',
-        required=frozenset(['counter_id', 'token']),
-        available_fields=frozenset(['accuracy', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': ''},
-        enum_restrictions={},
+        required=frozenset(['counter_id', 'token', 'type']),
+        available_fields=frozenset(['accuracy', 'ai_access_level', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off']},
     ),
     'mssql': ConnectorMetadata(
         connector='mssql',
-        required=frozenset(['host', 'password', 'port', 'username']),
-        available_fields=frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'raw_sql_level': 'off'},
-        enum_restrictions={'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['host', 'password', 'port', 'type', 'username']),
+        available_fields=frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'raw_sql_level': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite']},
     ),
     'mysql': ConnectorMetadata(
         connector='mysql',
-        required=frozenset(['host', 'port']),
-        available_fields=frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'connection_manager_cloud_id', 'connection_manager_connection_id', 'connection_manager_delegation_is_set', 'connection_manager_folder_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'enforce_collate': 'off', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
-        enum_restrictions={'enforce_collate': ['auto', 'on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['host', 'password', 'port', 'type', 'username']),
+        available_fields=frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'enforce_collate': 'off', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'enforce_collate': ['auto', 'on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'ssl_enable': ['on', 'off']},
     ),
     'oracle': ConnectorMetadata(
         connector='oracle',
-        required=frozenset(['db_connect_method', 'host', 'password', 'port', 'username']),
-        available_fields=frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_connect_method', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
-        enum_restrictions={'db_connect_method': ['sid', 'service_name'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['db_connect_method', 'host', 'password', 'port', 'type', 'username']),
+        available_fields=frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_connect_method', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'db_connect_method': ['sid', 'service_name'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'ssl_enable': ['on', 'off']},
     ),
     'postgres': ConnectorMetadata(
         connector='postgres',
-        required=frozenset(['host', 'port']),
-        available_fields=frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'connection_manager_cloud_id', 'connection_manager_connection_id', 'connection_manager_delegation_is_set', 'connection_manager_folder_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'enforce_collate': 'auto', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
-        enum_restrictions={'enforce_collate': ['auto', 'on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['host', 'password', 'port', 'type', 'username']),
+        available_fields=frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'enforce_collate': 'auto', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'enforce_collate': ['auto', 'on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'ssl_enable': ['on', 'off']},
     ),
     'promql': ConnectorMetadata(
         connector='promql',
-        required=frozenset(['host', 'port']),
-        available_fields=frozenset(['auth_header', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'path', 'port', 'secure', 'type', 'username', 'workbook_id']),
-        defaults={'auth_type': 'password', 'data_export_forbidden': 'off', 'description': ''},
-        enum_restrictions={},
+        required=frozenset(['host', 'port', 'type']),
+        available_fields=frozenset(['ai_access_level', 'auth_header', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'path', 'port', 'secure', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'auth_type': 'password', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'auth_type': ['header', 'password'], 'data_export_forbidden': ['on', 'off']},
+    ),
+    'starrocks': ConnectorMetadata(
+        connector='starrocks',
+        required=frozenset(['host', 'port', 'type', 'username']),
+        available_fields=frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'listing_sources', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'listing_sources': 'on', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'data_export_forbidden': ['on', 'off'], 'listing_sources': ['off', 'on'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'ssl_enable': ['on', 'off']},
     ),
     'trino': ConnectorMetadata(
         connector='trino',
-        required=frozenset(['host', 'listing_sources']),
-        available_fields=frozenset(['auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'cloud_id', 'collection_id', 'data_export_forbidden', 'db_name', 'delegation_is_set', 'description', 'dir_path', 'folder_id', 'host', 'jwt', 'listing_sources', 'mdb_cluster_id', 'name', 'password', 'port', 'raw_sql_level', 'service_account_id', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
-        enum_restrictions={'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['auth_type', 'host', 'listing_sources', 'port', 'type', 'username']),
+        available_fields=frozenset(['ai_access_level', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'extra_credentials', 'host', 'jwt', 'listing_sources', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'auth_type': ['certificate', 'header', 'jwt', 'kerberos', 'none', 'oauth2', 'password'], 'data_export_forbidden': ['on', 'off'], 'listing_sources': ['off', 'on'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'ssl_enable': ['on', 'off']},
+        mapping_value_types={'extra_credentials': (True, ('string', 'null'))},
     ),
     'ydb': ConnectorMetadata(
         connector='ydb',
-        required=frozenset(['cloud_id', 'db_name', 'folder_id', 'host', 'port', 'service_account_id']),
-        available_fields=frozenset(['auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'cloud_id', 'collection_id', 'data_export_forbidden', 'db_name', 'delegation_is_set', 'description', 'dir_path', 'folder_id', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'port', 'raw_sql_level', 'service_account_id', 'ssl_ca', 'ssl_enable', 'token', 'type', 'username', 'workbook_id']),
-        defaults={'data_export_forbidden': 'off', 'description': '', 'raw_sql_level': 'off', 'ssl_enable': 'on'},
-        enum_restrictions={'auth_type': ['anonymous', 'password', 'oauth', None], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql']},
+        required=frozenset(['db_name', 'host', 'port', 'type']),
+        available_fields=frozenset(['ai_access_level', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'token', 'type', 'username', 'workbook_id']),
+        defaults={'ai_access_level': 'allow', 'data_export_forbidden': 'off', 'description': '', 'dir_path': 'Connection', 'raw_sql_level': 'off', 'ssl_enable': 'off'},
+        enum_restrictions={'ai_access_level': ['allow', 'allow_trusted', 'deny'], 'auth_type': ['anonymous', 'password', 'oauth', None], 'data_export_forbidden': ['on', 'off'], 'raw_sql_level': ['off', 'subselect', 'template', 'dashsql', 'readwrite'], 'ssl_enable': ['on', 'off']},
     ),
 }
 
@@ -121,10 +129,13 @@ class AppmetricaApiConnectionCreate(BaseConnectionCreate):
     def accuracy(self, value: float | None) -> Self:
         return self._set('accuracy', value)
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def counter_id(self, value: str) -> Self:
         return self._set('counter_id', value)
 
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def token(self, value: str) -> Self:
@@ -141,6 +152,9 @@ class ChytConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def alias(self, value: str) -> Self:
         return self._set('alias', value)
 
@@ -150,7 +164,7 @@ class ChytConnectionCreate(BaseConnectionCreate):
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def host(self, value: str) -> Self:
@@ -159,7 +173,7 @@ class ChytConnectionCreate(BaseConnectionCreate):
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
     def secure(self, value: bool) -> Self:
@@ -179,41 +193,26 @@ class ClickhouseConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
         return self._set('cache_invalidation_throttling_interval_sec', value)
 
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def connection_manager_cloud_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_cloud_id', value)
-
-    def connection_manager_connection_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_connection_id', value)
-
-    def connection_manager_delegation_is_set(self, value: bool | None) -> Self:
-        return self._set('connection_manager_delegation_is_set', value)
-
-    def connection_manager_folder_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_folder_id', value)
-
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str | None) -> Self:
         return self._set('db_name', value)
 
-    def experimental_features(self, value: str) -> Self:
+    def experimental_features(self, value: Literal['on', 'off']) -> Self:
         return self._set('experimental_features', value)
 
     def host(self, value: str) -> Self:
         return self._set('host', value)
-
-    def mdb_cluster_id(self, value: str | None) -> Self:
-        return self._set('mdb_cluster_id', value)
-
-    def mdb_folder_id(self, value: str | None) -> Self:
-        return self._set('mdb_folder_id', value)
 
     def password(self, value: str | None) -> Self:
         return self._set('password', value)
@@ -221,7 +220,7 @@ class ClickhouseConnectionCreate(BaseConnectionCreate):
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
     def readonly(self, value: int) -> Self:
@@ -230,10 +229,10 @@ class ClickhouseConnectionCreate(BaseConnectionCreate):
     def secure(self, value: Literal['on', 'off']) -> Self:
         return self._set('secure', value)
 
-    def ssl_ca(self, value: Mapping[str, object]) -> Self:
+    def ssl_ca(self, value: str | None) -> Self:
         return self._set('ssl_ca', value)
 
-    def ssl_ca_verify(self, value: str) -> Self:
+    def ssl_ca_verify(self, value: Literal['on', 'off']) -> Self:
         return self._set('ssl_ca_verify', value)
 
     def username(self, value: str | None) -> Self:
@@ -250,13 +249,16 @@ class GreenplumConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
         return self._set('cache_invalidation_throttling_interval_sec', value)
 
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str | None) -> Self:
@@ -268,25 +270,19 @@ class GreenplumConnectionCreate(BaseConnectionCreate):
     def host(self, value: str) -> Self:
         return self._set('host', value)
 
-    def mdb_cluster_id(self, value: str | None) -> Self:
-        return self._set('mdb_cluster_id', value)
-
-    def mdb_folder_id(self, value: str | None) -> Self:
-        return self._set('mdb_folder_id', value)
-
     def password(self, value: str) -> Self:
         return self._set('password', value)
 
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
-    def ssl_ca(self, value: Mapping[str, object]) -> Self:
+    def ssl_ca(self, value: str | None) -> Self:
         return self._set('ssl_ca', value)
 
-    def ssl_enable(self, value: str) -> Self:
+    def ssl_enable(self, value: Literal['on', 'off']) -> Self:
         return self._set('ssl_enable', value)
 
     def username(self, value: str) -> Self:
@@ -302,6 +298,9 @@ class JsonApiConnectionCreate(BaseConnectionCreate):
             metadata=METADATA['json_api'],
             operations=operations,
         )
+
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
 
     def allowed_methods(self, value: Sequence[object]) -> Self:
         return self._set('allowed_methods', value)
@@ -338,10 +337,13 @@ class MetrikaApiConnectionCreate(BaseConnectionCreate):
     def accuracy(self, value: float | None) -> Self:
         return self._set('accuracy', value)
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def counter_id(self, value: str) -> Self:
         return self._set('counter_id', value)
 
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def token(self, value: str) -> Self:
@@ -358,13 +360,16 @@ class MssqlConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
         return self._set('cache_invalidation_throttling_interval_sec', value)
 
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str | None) -> Self:
@@ -379,7 +384,7 @@ class MssqlConnectionCreate(BaseConnectionCreate):
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
     def username(self, value: str) -> Self:
@@ -396,25 +401,16 @@ class MysqlConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
         return self._set('cache_invalidation_throttling_interval_sec', value)
 
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def connection_manager_cloud_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_cloud_id', value)
-
-    def connection_manager_connection_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_connection_id', value)
-
-    def connection_manager_delegation_is_set(self, value: bool | None) -> Self:
-        return self._set('connection_manager_delegation_is_set', value)
-
-    def connection_manager_folder_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_folder_id', value)
-
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str | None) -> Self:
@@ -426,28 +422,22 @@ class MysqlConnectionCreate(BaseConnectionCreate):
     def host(self, value: str) -> Self:
         return self._set('host', value)
 
-    def mdb_cluster_id(self, value: str | None) -> Self:
-        return self._set('mdb_cluster_id', value)
-
-    def mdb_folder_id(self, value: str | None) -> Self:
-        return self._set('mdb_folder_id', value)
-
-    def password(self, value: str | None) -> Self:
+    def password(self, value: str) -> Self:
         return self._set('password', value)
 
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
-    def ssl_ca(self, value: Mapping[str, object]) -> Self:
+    def ssl_ca(self, value: str | None) -> Self:
         return self._set('ssl_ca', value)
 
-    def ssl_enable(self, value: str) -> Self:
+    def ssl_enable(self, value: Literal['on', 'off']) -> Self:
         return self._set('ssl_enable', value)
 
-    def username(self, value: str | None) -> Self:
+    def username(self, value: str) -> Self:
         return self._set('username', value)
 
 class OracleConnectionCreate(BaseConnectionCreate):
@@ -461,13 +451,16 @@ class OracleConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
         return self._set('cache_invalidation_throttling_interval_sec', value)
 
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_connect_method(self, value: Literal['sid', 'service_name']) -> Self:
@@ -485,13 +478,13 @@ class OracleConnectionCreate(BaseConnectionCreate):
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
-    def ssl_ca(self, value: Mapping[str, object]) -> Self:
+    def ssl_ca(self, value: str | None) -> Self:
         return self._set('ssl_ca', value)
 
-    def ssl_enable(self, value: str) -> Self:
+    def ssl_enable(self, value: Literal['on', 'off']) -> Self:
         return self._set('ssl_enable', value)
 
     def username(self, value: str) -> Self:
@@ -508,25 +501,16 @@ class PostgresConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
         return self._set('cache_invalidation_throttling_interval_sec', value)
 
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def connection_manager_cloud_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_cloud_id', value)
-
-    def connection_manager_connection_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_connection_id', value)
-
-    def connection_manager_delegation_is_set(self, value: bool | None) -> Self:
-        return self._set('connection_manager_delegation_is_set', value)
-
-    def connection_manager_folder_id(self, value: str | None) -> Self:
-        return self._set('connection_manager_folder_id', value)
-
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str | None) -> Self:
@@ -538,28 +522,22 @@ class PostgresConnectionCreate(BaseConnectionCreate):
     def host(self, value: str) -> Self:
         return self._set('host', value)
 
-    def mdb_cluster_id(self, value: str | None) -> Self:
-        return self._set('mdb_cluster_id', value)
-
-    def mdb_folder_id(self, value: str | None) -> Self:
-        return self._set('mdb_folder_id', value)
-
-    def password(self, value: str | None) -> Self:
+    def password(self, value: str) -> Self:
         return self._set('password', value)
 
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
-    def ssl_ca(self, value: Mapping[str, object]) -> Self:
+    def ssl_ca(self, value: str | None) -> Self:
         return self._set('ssl_ca', value)
 
-    def ssl_enable(self, value: str) -> Self:
+    def ssl_enable(self, value: Literal['on', 'off']) -> Self:
         return self._set('ssl_enable', value)
 
-    def username(self, value: str | None) -> Self:
+    def username(self, value: str) -> Self:
         return self._set('username', value)
 
 class PromqlConnectionCreate(BaseConnectionCreate):
@@ -573,10 +551,13 @@ class PromqlConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def auth_header(self, value: str | None) -> Self:
         return self._set('auth_header', value)
 
-    def auth_type(self, value: str) -> Self:
+    def auth_type(self, value: Literal['header', 'password']) -> Self:
         return self._set('auth_type', value)
 
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
@@ -585,7 +566,7 @@ class PromqlConnectionCreate(BaseConnectionCreate):
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str | None) -> Self:
@@ -609,6 +590,56 @@ class PromqlConnectionCreate(BaseConnectionCreate):
     def username(self, value: str | None) -> Self:
         return self._set('username', value)
 
+class StarrocksConnectionCreate(BaseConnectionCreate):
+    def __init__(self, *, name: str, location: EntryLocation, operations: ConnectionOperations | None = None) -> None:
+        super().__init__(
+            installation=INSTALLATION,
+            location=location,
+            name=name,
+            connector='starrocks',
+            metadata=METADATA['starrocks'],
+            operations=operations,
+        )
+
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
+    def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
+        return self._set('cache_invalidation_throttling_interval_sec', value)
+
+    def cache_ttl_sec(self, value: int | None) -> Self:
+        return self._set('cache_ttl_sec', value)
+
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
+        return self._set('data_export_forbidden', value)
+
+    def db_name(self, value: str | None) -> Self:
+        return self._set('db_name', value)
+
+    def host(self, value: str) -> Self:
+        return self._set('host', value)
+
+    def listing_sources(self, value: Literal['off', 'on']) -> Self:
+        return self._set('listing_sources', value)
+
+    def password(self, value: str | None) -> Self:
+        return self._set('password', value)
+
+    def port(self, value: int) -> Self:
+        return self._set('port', value)
+
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
+        return self._set('raw_sql_level', value)
+
+    def ssl_ca(self, value: str | None) -> Self:
+        return self._set('ssl_ca', value)
+
+    def ssl_enable(self, value: Literal['on', 'off']) -> Self:
+        return self._set('ssl_enable', value)
+
+    def username(self, value: str) -> Self:
+        return self._set('username', value)
+
 class TrinoConnectionCreate(BaseConnectionCreate):
     def __init__(self, *, name: str, location: EntryLocation, operations: ConnectionOperations | None = None) -> None:
         super().__init__(
@@ -620,7 +651,10 @@ class TrinoConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
-    def auth_type(self, value: Mapping[str, object]) -> Self:
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
+    def auth_type(self, value: Literal['certificate', 'header', 'jwt', 'kerberos', 'none', 'oauth2', 'password']) -> Self:
         return self._set('auth_type', value)
 
     def cache_invalidation_throttling_interval_sec(self, value: int | None) -> Self:
@@ -629,20 +663,14 @@ class TrinoConnectionCreate(BaseConnectionCreate):
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def cloud_id(self, value: str | None) -> Self:
-        return self._set('cloud_id', value)
-
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str | None) -> Self:
         return self._set('db_name', value)
 
-    def delegation_is_set(self, value: bool | None) -> Self:
-        return self._set('delegation_is_set', value)
-
-    def folder_id(self, value: str | None) -> Self:
-        return self._set('folder_id', value)
+    def extra_credentials(self, value: Mapping[str, str | None] | None) -> Self:
+        return self._set('extra_credentials', value)
 
     def host(self, value: str) -> Self:
         return self._set('host', value)
@@ -650,31 +678,25 @@ class TrinoConnectionCreate(BaseConnectionCreate):
     def jwt(self, value: str | None) -> Self:
         return self._set('jwt', value)
 
-    def listing_sources(self, value: Mapping[str, object]) -> Self:
+    def listing_sources(self, value: Literal['off', 'on']) -> Self:
         return self._set('listing_sources', value)
-
-    def mdb_cluster_id(self, value: str | None) -> Self:
-        return self._set('mdb_cluster_id', value)
 
     def password(self, value: str | None) -> Self:
         return self._set('password', value)
 
-    def port(self, value: int | None) -> Self:
+    def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
-    def service_account_id(self, value: str | None) -> Self:
-        return self._set('service_account_id', value)
-
-    def ssl_ca(self, value: Mapping[str, object]) -> Self:
+    def ssl_ca(self, value: str | None) -> Self:
         return self._set('ssl_ca', value)
 
-    def ssl_enable(self, value: str) -> Self:
+    def ssl_enable(self, value: Literal['on', 'off']) -> Self:
         return self._set('ssl_enable', value)
 
-    def username(self, value: str | None) -> Self:
+    def username(self, value: str) -> Self:
         return self._set('username', value)
 
 class YdbConnectionCreate(BaseConnectionCreate):
@@ -688,6 +710,9 @@ class YdbConnectionCreate(BaseConnectionCreate):
             operations=operations,
         )
 
+    def ai_access_level(self, value: Literal['allow', 'allow_trusted', 'deny']) -> Self:
+        return self._set('ai_access_level', value)
+
     def auth_type(self, value: Literal['anonymous', 'password', 'oauth'] | None) -> Self:
         return self._set('auth_type', value)
 
@@ -697,43 +722,25 @@ class YdbConnectionCreate(BaseConnectionCreate):
     def cache_ttl_sec(self, value: int | None) -> Self:
         return self._set('cache_ttl_sec', value)
 
-    def cloud_id(self, value: str | None) -> Self:
-        return self._set('cloud_id', value)
-
-    def data_export_forbidden(self, value: str) -> Self:
+    def data_export_forbidden(self, value: Literal['on', 'off']) -> Self:
         return self._set('data_export_forbidden', value)
 
     def db_name(self, value: str) -> Self:
         return self._set('db_name', value)
 
-    def delegation_is_set(self, value: bool | None) -> Self:
-        return self._set('delegation_is_set', value)
-
-    def folder_id(self, value: str) -> Self:
-        return self._set('folder_id', value)
-
     def host(self, value: str) -> Self:
         return self._set('host', value)
-
-    def mdb_cluster_id(self, value: str | None) -> Self:
-        return self._set('mdb_cluster_id', value)
-
-    def mdb_folder_id(self, value: str | None) -> Self:
-        return self._set('mdb_folder_id', value)
 
     def port(self, value: int) -> Self:
         return self._set('port', value)
 
-    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql']) -> Self:
+    def raw_sql_level(self, value: Literal['off', 'subselect', 'template', 'dashsql', 'readwrite']) -> Self:
         return self._set('raw_sql_level', value)
 
-    def service_account_id(self, value: str) -> Self:
-        return self._set('service_account_id', value)
-
-    def ssl_ca(self, value: Mapping[str, object]) -> Self:
+    def ssl_ca(self, value: str | None) -> Self:
         return self._set('ssl_ca', value)
 
-    def ssl_enable(self, value: str) -> Self:
+    def ssl_enable(self, value: Literal['on', 'off']) -> Self:
         return self._set('ssl_enable', value)
 
     def token(self, value: str | None) -> Self:
@@ -778,6 +785,9 @@ class ConnectionCreateFactory:
 
     def promql(self, *, name: str, location: EntryLocation) -> PromqlConnectionCreate:
         return PromqlConnectionCreate(name=name, location=location, operations=self._operations)
+
+    def starrocks(self, *, name: str, location: EntryLocation) -> StarrocksConnectionCreate:
+        return StarrocksConnectionCreate(name=name, location=location, operations=self._operations)
 
     def trino(self, *, name: str, location: EntryLocation) -> TrinoConnectionCreate:
         return TrinoConnectionCreate(name=name, location=location, operations=self._operations)

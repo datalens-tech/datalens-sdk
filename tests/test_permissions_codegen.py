@@ -62,34 +62,37 @@ def test_permissions_codegen_rejects_wrong_route_roots() -> None:
         codegen.build_permissions_contract_meta(spec)
 
 
-def test_permissions_codegen_rejects_installation_schema_drift(tmp_path: Path) -> None:
-    enterprise = _load_spec("enterprise")
-    participant = _schemas(enterprise)["DlsPermissionParticipant"]
+def test_permissions_codegen_rejects_installation_schema_drift(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
+    other = _load_spec()
+    participant = _schemas(other)["DlsPermissionParticipant"]
     properties = cast(dict[str, dict[str, object]], participant["properties"])
     properties["futureFlag"] = {"type": "boolean"}
 
     with pytest.raises(ValueError, match="Permissions schemas differ"):
         codegen.build_metadata(
             {
-                "enterprise": _write_spec(tmp_path, enterprise, "enterprise"),
+                "other": _write_spec(tmp_path, other, "other"),
                 "yacloud": ROOT / "spec" / "yacloud.json",
             }
         )
+
+
+def test_enterprise_rejects_partial_entry_acl_routes(tmp_path: Path) -> None:
+    spec = _load_spec("enterprise")
+    cast(dict[str, object], spec["paths"])["/rpc/getPermissions"] = {}
+    with pytest.raises(ValueError, match="Permissions contract is missing routes"):
+        codegen.build_metadata({"enterprise": _write_spec(tmp_path, spec, "enterprise")})
 
 
 def test_permissions_codegen_preserves_upstream_required_metadata() -> None:
     metadata = codegen.build_metadata(
         {installation: ROOT / "spec" / f"{installation}.json" for installation in ("enterprise", "yacloud")}
     )
-    assert _schemas(_load_spec("enterprise"))["DlsPermissionParticipant"]["required"] == [
-        "approver",
-        "description",
-        "extras",
-        "kind",
-        "name",
-        "requester",
-        "subject",
-    ]
+    enterprise = metadata["enterprise"]["permissions"]
+    assert "DlsPermissionParticipant" not in enterprise["schemas"]
+    assert "DlsSuggestResult" not in enterprise["roots"]
+    assert "ListIamAccessBindingsResult" in enterprise["roots"]
     cloud_required = ["kind", "name", "subject"]
     assert _schemas(_load_spec())["DlsPermissionParticipant"]["required"] == cloud_required
     participant = cast(dict[str, object], metadata["permissions"]["schemas"]["DlsPermissionParticipant"])
@@ -314,7 +317,7 @@ def test_permissions_generated_result_preserves_continuation(
     "schema_name",
     [
         "ListWorkbookAccessBindingsArgs",
-        "ListIamAccessBindingsResult",
+        "ListAccessBindingsResult",
         "USAccessBindingDelta",
         "DatalensOperation",
         "GetPermissionsBulkResult",
@@ -322,11 +325,14 @@ def test_permissions_generated_result_preserves_continuation(
         "DlsSuggestResult",
     ],
 )
-def test_permissions_codegen_rejects_new_family_drift(tmp_path: Path, schema_name: str) -> None:
-    enterprise = _load_spec("enterprise")
-    _schemas(enterprise)[schema_name]["description"] = "Upstream changed contract"
+def test_permissions_codegen_rejects_new_family_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schema_name: str
+) -> None:
+    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
+    other = _load_spec()
+    _schemas(other)[schema_name]["description"] = "Upstream changed contract"
     # Descriptions are documentation only, so add a behavioral field for drift.
-    schema = _schemas(enterprise)[schema_name]
+    schema = _schemas(other)[schema_name]
     if schema.get("type") == "array":
         schema["minItems"] = 1
     else:
@@ -335,7 +341,7 @@ def test_permissions_codegen_rejects_new_family_drift(tmp_path: Path, schema_nam
     with pytest.raises(ValueError, match="Permissions schemas differ"):
         codegen.build_metadata(
             {
-                "enterprise": _write_spec(tmp_path, enterprise, "enterprise"),
+                "other": _write_spec(tmp_path, other, "other"),
                 "yacloud": ROOT / "spec" / "yacloud.json",
             }
         )
@@ -351,11 +357,11 @@ def test_permissions_codegen_tracks_real_roots_without_invented_root_request() -
 
 
 def test_permissions_codegen_excludes_other_user_audit(tmp_path: Path) -> None:
-    spec = _load_spec("enterprise")
-    assert "/rpc/getAuditEntryPermissionsForUser" in cast(dict[str, object], spec["paths"])
+    spec = _load_spec()
+    cast(dict[str, object], spec["paths"])["/rpc/getAuditEntryPermissionsForUser"] = {"post": {}}
     meta = codegen.build_permissions_contract_meta(spec)
     assert not any(name.startswith("GetAuditEntryPermissionsForUser") for name in meta["schemas"])
-    metadata = codegen.build_metadata({"enterprise": _write_spec(tmp_path, spec, "enterprise")})
+    metadata = codegen.build_metadata({"yacloud": _write_spec(tmp_path, spec)})
     assert "GetAuditEntryPermissionsForUser" not in codegen.emit_dto(metadata)
 
 

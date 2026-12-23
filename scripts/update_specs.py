@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import sys
@@ -28,13 +28,18 @@ class UpdateResult:
     changed: bool
 
 
+ENTERPRISE_URLS = {
+    "staging": "https://staging.enterprise.dev.datalens.tech/api/docs/swagger/json",
+    "release": "https://enterprise.dev.datalens.tech/api/docs/swagger/json",
+}
+
 SOURCES: dict[str, SpecSource] = {
     "yacloud": SpecSource(
         url="https://api.datalens.tech/json",
         destination=ROOT / "spec" / "yacloud.json",
     ),
     "enterprise": SpecSource(
-        url="https://enterprise.dev.datalens.tech/api/docs/swagger/json",
+        url=ENTERPRISE_URLS["staging"],
         destination=ROOT / "spec" / "enterprise.json",
         default=False,
     ),
@@ -160,7 +165,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         raise argparse.ArgumentTypeError(f"invalid choice: {value!r} (choose from {choices})")
 
     parser = argparse.ArgumentParser(description="Download and normalize DataLens OpenAPI specifications.")
-    parser.add_argument(
+    enterprise = parser.add_mutually_exclusive_group()
+    enterprise.add_argument(
+        "--enterprise-source",
+        choices=tuple(ENTERPRISE_URLS),
+        help="download Enterprise from the selected environment (default for enterprise: staging)",
+    )
+    enterprise.add_argument(
         "--derive-enterprise",
         action="store_true",
         help="update both specs from YaCloud, preserving the existing Enterprise connector and source subsets",
@@ -172,14 +183,23 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         metavar="{" + ",".join(sorted(SOURCES)) + "}",
         help="installations to update (default: yacloud)",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.enterprise_source:
+        if not args.installations:
+            args.installations = ["enterprise"]
+        elif "enterprise" not in args.installations:
+            parser.error("--enterprise-source requires the enterprise installation")
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     installations = resolve_installations(cast(list[str], args.installations))
+    sources = SOURCES.copy()
+    if args.enterprise_source:
+        sources["enterprise"] = replace(sources["enterprise"], url=ENTERPRISE_URLS[args.enterprise_source])
     try:
-        results = update_specs(installations, derive_enterprise=args.derive_enterprise)
+        results = update_specs(installations, sources=sources, derive_enterprise=args.derive_enterprise)
     except SpecUpdateError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

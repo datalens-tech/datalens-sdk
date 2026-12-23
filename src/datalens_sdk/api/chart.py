@@ -11,7 +11,7 @@ from datalens_sdk._runtime.chart_builder_base import (
     _BaseWizardChartCreate,
 )
 from datalens_sdk._runtime.chart_constants import is_ql_wire_type
-from datalens_sdk.api.entries import EntriesService
+from datalens_sdk.api.entries import EntriesService, validate_visualization_location
 from datalens_sdk.converter.editor_chart import (
     EditorChartConverter,
     EditorChartDtoModule,
@@ -150,19 +150,22 @@ class ChartService(ChartOperations):
         installation: str,
         api: ChartAPI,
         entries_service: EntriesService,
+        workbook_only: bool = False,
         navigation_operations: NavigationOperations,
         screenshot_operations: ScreenshotOperations,
         data_operations: ChartDataOperations,
         dto_module: WizardChartDtoModule | None = None,
+        wizard_dto_module: WizardChartDtoModule | None = None,
     ) -> None:
         self._installation = installation
         self._api = api
         self._entries_service = entries_service
+        self._workbook_only = workbook_only
         self._navigation_operations = navigation_operations
         self._screenshot_operations = screenshot_operations
         self._data_operations = data_operations
         self._dto_module = dto_module
-        self._wizard_contract = validate_wizard_generated_contract(dto_module)
+        self._wizard_contract = validate_wizard_generated_contract(wizard_dto_module or dto_module)
 
     def get_chart_data(self, query: ChartDataQuery) -> ChartData:
         return self._data_operations.get_chart_data(query)
@@ -173,6 +176,7 @@ class ChartService(ChartOperations):
 
     def create_wizard_chart(self, builder: _BaseWizardChartCreate) -> WizardChart:
         spec = builder.to_spec()
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         try:
             dto_obj = WizardChartConverter.from_domain_create(spec, dto_module=self._wizard_contract)
         except ValidationError as exc:
@@ -189,6 +193,7 @@ class ChartService(ChartOperations):
         )
 
     def create_wizard_chart_from_raw(self, spec: RawCreateSpec) -> WizardChart:
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         source = ChartSnapshotView.from_raw(spec.response_snapshot, expected_category="wizard")
         payload = WizardChartConverter.from_raw_create(spec, source=source).to_payload()
         response = self._api.create_wizard(payload)
@@ -341,6 +346,7 @@ class ChartService(ChartOperations):
 
     def create_editor_chart(self, builder: _BaseEditorNodeCreate) -> EditorChart:
         spec = builder.to_spec()
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         try:
             dto_obj = EditorChartConverter.from_domain_create(
                 spec, installation=self._installation, dto_module=self._dto_module
@@ -358,6 +364,7 @@ class ChartService(ChartOperations):
         )
 
     def create_editor_chart_from_raw(self, spec: RawCreateSpec) -> EditorChart:
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         editor_dto_module = cast(EditorChartDtoModule, self._dto_module)
         source = ChartSnapshotView.from_raw(spec.response_snapshot, expected_category="editor")
         payload = EditorChartConverter.from_raw_create(
@@ -500,6 +507,7 @@ class ChartService(ChartOperations):
 
     def create_ql_chart(self, builder: _BaseQLChartCreate) -> QLChart:
         spec = builder.to_spec()
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         try:
             dto_obj = QLChartConverter.from_domain_create(spec, dto_module=cast(QLChartDtoModule, self._dto_module))
         except ValidationError as exc:
@@ -515,6 +523,7 @@ class ChartService(ChartOperations):
         )
 
     def create_ql_chart_from_raw(self, spec: RawCreateSpec) -> QLChart:
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         source = ChartSnapshotView.from_raw(spec.response_snapshot, expected_category="ql")
         payload = QLChartConverter.from_raw_create(spec, source=source).to_payload()
         response = self._api.create_ql(payload)

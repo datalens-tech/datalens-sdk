@@ -4,6 +4,10 @@ Read this when you need to find, list, link to, move, or rename entities,
 follow their relations, inspect their revision history, or manage collections,
 workbooks, and folders.
 
+The bundled Enterprise contract supports collections and workbooks. Use workbook locations
+for charts and dashboards. Folder creation, directory listing and folder
+moves require `"folders"` in `client.capabilities["namespaces"]`.
+
 For shared connections and datasets and their bindings to workbooks, read [shared-entries.md](shared-entries.md).
 
 For ACL participants, roles and effective checks, use the

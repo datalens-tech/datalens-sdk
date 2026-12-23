@@ -16,7 +16,7 @@ from datalens_sdk.converter.entry_acl import EntryAclConverter, EntryAclDtoModul
 from datalens_sdk.converter.entry_state import EntryStateConverter, EntryStateDtoModule, EntryStateRecord
 from datalens_sdk.converter.navigation import NavigationConverter, NavigationDtoModule
 from datalens_sdk.converter.revisions import EntryRevisionsConverter, EntryRevisionsDtoModule
-from datalens_sdk.domain.entry_location import EntryLocation
+from datalens_sdk.domain.entry_location import EntryLocation, workbook_id_from_location
 from datalens_sdk.domain.navigation import (
     EntryMoveResult,
     EntryRelation,
@@ -35,6 +35,7 @@ from datalens_sdk.domain.permissions import (
 from datalens_sdk.domain.revisions import EntryRevision, EntryRevisionsOptions
 from datalens_sdk.errors import (
     DataLensValidationError,
+    NotSupportedError,
     RecursivePermissionsError,
     RecursivePermissionsFailurePhase,
     translate_dto_validation_error,
@@ -68,9 +69,15 @@ def _next_recursive_acl_page(token: str, page: int | None, response: JSONRespons
     raise permission_response_error("modifyPermissions", response, reason, invalid_response=True)
 
 
+def validate_visualization_location(location: EntryLocation, *, workbook_only: bool) -> None:
+    if workbook_only and workbook_id_from_location(location) is None:
+        raise NotSupportedError("Creating charts and dashboards on this installation requires a workbook location")
+
+
 class EntriesAPI:
-    def __init__(self, client: HTTPClientProtocol) -> None:
+    def __init__(self, client: HTTPClientProtocol, *, folders: bool = True) -> None:
         self._client = client
+        self._folders = folders
 
     def _response(
         self,
@@ -95,6 +102,8 @@ class EntriesAPI:
         return self._post_object("/rpc/getEntries", payload, retry_policy=TRANSIENT_RETRY_POLICY)
 
     def list_directory(self, payload: dict[str, object]) -> dict[str, object]:
+        if not self._folders:
+            raise NotSupportedError("Folders are not available on this installation")
         return self._post_object("/rpc/listDirectory", payload, retry_policy=TRANSIENT_RETRY_POLICY)
 
     def get_revisions(self, payload: dict[str, object]) -> dict[str, object]:
@@ -122,6 +131,8 @@ class EntriesAPI:
         )
 
     def move(self, payload: dict[str, object]) -> list[Mapping[str, object]]:
+        if not self._folders:
+            raise NotSupportedError("Folders are not available on this installation")
         response = self._response("/rpc/moveFolderEntry", payload)
         if not isinstance(response, list) or not all(isinstance(item, Mapping) for item in response):
             raise translate_invalid_response_error(

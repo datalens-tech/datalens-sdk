@@ -1,5 +1,8 @@
 # Standalone HTML pages
 
+The bundled Enterprise contract has no standalone HTML page routes. Check for
+`"html_pages"` in `client.capabilities["namespaces"]` before proceeding.
+
 An HTML page is a whole document stored as a DataLens artifact. It is separate
 from HTML inside an Editor chart or a table cell. For preparing the document,
 follow the [public DataLens HTML pages skill](https://github.com/datalens-tech/datalens-skills/tree/main/skills/datalens-html-pages).
@@ -129,8 +132,8 @@ page.delete()
 Deletion removes the entry. Apply the bundled skill's approval rule before
 deleting a page you did not create in the current session.
 
-The checked-in Enterprise and Yandex Cloud specs contain
+The checked-in Yandex Cloud spec contains
 `createHtmlPage`, `getHtmlPage`, `getHtmlPagePreviewUrl`,
-`updateHtmlPage`, and `deleteHtmlPage`. They do not define an
+`updateHtmlPage`, and `deleteHtmlPage`. It does not define an
 HTML-source download RPC. Do not derive a direct object-store URL from
 `object_id` or claim that `get.html_page` returns source HTML.

@@ -237,7 +237,7 @@ def test_donut_category_and_color_slots_round_trip(
     with DataLensClientEnterprise(
         base_url="https://datalens.test", auth=None, transport=httpx.MockTransport(handle)
     ) as client:
-        builder = client.create.wizard_chart.donut(name="Donut", location=EntryLocation.path("/Charts")).dataset(
+        builder = client.create.wizard_chart.donut(name="Donut", location=EntryLocation.workbook("workbook-1")).dataset(
             dataset
         )
         if category is not None:

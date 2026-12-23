@@ -9,6 +9,7 @@ GENERATED_FILES = [
     "src/datalens_sdk/_generated/__init__.py",
     "src/datalens_sdk/_generated/installations.json",
     "src/datalens_sdk/_generated/dto.py",
+    "src/datalens_sdk/_generated/enterprise_dto.py",
     "src/datalens_sdk/_generated/builders/__init__.py",
     "src/datalens_sdk/_generated/builders/charts.py",
     "src/datalens_sdk/_generated/builders/enterprise.py",

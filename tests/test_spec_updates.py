@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import importlib.util
 import json
 from pathlib import Path
@@ -40,6 +41,51 @@ def _sources(tmp_path: Path) -> dict[str, update_specs.SpecSource]:
         name: update_specs.SpecSource(url=f"https://example.test/{name}", destination=tmp_path / f"{name}.json")
         for name in ("yacloud", "enterprise")
     }
+
+
+@pytest.mark.parametrize(
+    ("argv", "installation", "expected_url"),
+    [
+        ([], "yacloud", "https://api.datalens.tech/json"),
+        (["enterprise"], "enterprise", "https://staging.enterprise.dev.datalens.tech/api/docs/swagger/json"),
+        (
+            ["--enterprise-source", "staging"],
+            "enterprise",
+            "https://staging.enterprise.dev.datalens.tech/api/docs/swagger/json",
+        ),
+        (
+            ["enterprise", "--enterprise-source", "release"],
+            "enterprise",
+            "https://enterprise.dev.datalens.tech/api/docs/swagger/json",
+        ),
+    ],
+)
+def test_download_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str], installation: str, expected_url: str
+) -> None:
+    monkeypatch.setattr(update_specs, "ROOT", tmp_path)
+    for name, source in update_specs.SOURCES.items():
+        monkeypatch.setitem(update_specs.SOURCES, name, replace(source, destination=tmp_path / f"{name}.json"))
+    document = _spec({"starrocks": "StarRocks"}, {"STARROCKS_TABLE": "Table"}, version="3")
+    requested: list[str] = []
+
+    def download(url: str) -> bytes:
+        requested.append(url)
+        return json.dumps(document).encode()
+
+    monkeypatch.setattr(update_specs, "download", download)
+    assert update_specs.main(argv) == 0
+    assert requested == [expected_url]
+    destination = tmp_path / f"{installation}.json"
+    assert list(tmp_path.iterdir()) == [destination]
+    assert json.loads(destination.read_text()) == document
+
+
+@pytest.mark.parametrize("other", ["--derive-enterprise", "yacloud"])
+def test_conflicting_enterprise_sources_are_rejected(other: str) -> None:
+    with pytest.raises(SystemExit) as exc:
+        update_specs.parse_args(["--enterprise-source", "release", other])
+    assert exc.value.code == 2
 
 
 def test_enterprise_refresh_uses_one_download_and_preserves_only_enabled_variants(

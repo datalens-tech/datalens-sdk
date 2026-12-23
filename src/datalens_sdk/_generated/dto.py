@@ -22,24 +22,25 @@ def _json_array_to_tuple(value: object) -> object:
     return tuple(value) if isinstance(value, list) else value
 
 INSTALLATION_CONNECTORS: dict[str, frozenset[str]] = {
-    'enterprise': frozenset(['appmetrica_api', 'chyt', 'clickhouse', 'greenplum', 'json_api', 'metrika_api', 'mssql', 'mysql', 'oracle', 'postgres', 'promql', 'trino', 'ydb']),
+    'enterprise': frozenset(['appmetrica_api', 'chyt', 'clickhouse', 'greenplum', 'json_api', 'metrika_api', 'mssql', 'mysql', 'oracle', 'postgres', 'promql', 'starrocks', 'trino', 'ydb']),
     'yacloud': frozenset(['appmetrica_api', 'bigquery', 'bitrix24', 'ch_billing_analytics', 'ch_ya_music_podcast_stats', 'chyt', 'clickhouse', 'equeo', 'extractor1c', 'greenplum', 'gsheets', 'json_api', 'kontur_market', 'metrika_api', 'monitoring', 'moysklad', 'mssql', 'mysql', 'oracle', 'postgres', 'promql', 'smb_heatmaps', 'snowflake', 'speechsense', 'trino', 'usage_analytics_detailed', 'usage_analytics_light', 'ydb', 'yq']),
 }
 
 CONNECTOR_FIELDS: dict[tuple[str, str], frozenset[str]] = {
-    ('enterprise', 'appmetrica_api'): frozenset(['accuracy', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
-    ('enterprise', 'chyt'): frozenset(['alias', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'description', 'dir_path', 'host', 'name', 'port', 'raw_sql_level', 'secure', 'token', 'type', 'workbook_id']),
-    ('enterprise', 'clickhouse'): frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'connection_manager_cloud_id', 'connection_manager_connection_id', 'connection_manager_delegation_is_set', 'connection_manager_folder_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'experimental_features', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'readonly', 'secure', 'ssl_ca', 'ssl_ca_verify', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'greenplum'): frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'json_api'): frozenset(['allowed_methods', 'collection_id', 'description', 'dir_path', 'host', 'name', 'path', 'plain_headers', 'port', 'secret_headers', 'secure', 'type', 'workbook_id']),
-    ('enterprise', 'metrika_api'): frozenset(['accuracy', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
-    ('enterprise', 'mssql'): frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'mysql'): frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'connection_manager_cloud_id', 'connection_manager_connection_id', 'connection_manager_delegation_is_set', 'connection_manager_folder_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'oracle'): frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_connect_method', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'postgres'): frozenset(['cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'connection_manager_cloud_id', 'connection_manager_connection_id', 'connection_manager_delegation_is_set', 'connection_manager_folder_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'promql'): frozenset(['auth_header', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'path', 'port', 'secure', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'trino'): frozenset(['auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'cloud_id', 'collection_id', 'data_export_forbidden', 'db_name', 'delegation_is_set', 'description', 'dir_path', 'folder_id', 'host', 'jwt', 'listing_sources', 'mdb_cluster_id', 'name', 'password', 'port', 'raw_sql_level', 'service_account_id', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
-    ('enterprise', 'ydb'): frozenset(['auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'cloud_id', 'collection_id', 'data_export_forbidden', 'db_name', 'delegation_is_set', 'description', 'dir_path', 'folder_id', 'host', 'mdb_cluster_id', 'mdb_folder_id', 'name', 'port', 'raw_sql_level', 'service_account_id', 'ssl_ca', 'ssl_enable', 'token', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'appmetrica_api'): frozenset(['accuracy', 'ai_access_level', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
+    ('enterprise', 'chyt'): frozenset(['ai_access_level', 'alias', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'description', 'dir_path', 'host', 'name', 'port', 'raw_sql_level', 'secure', 'token', 'type', 'workbook_id']),
+    ('enterprise', 'clickhouse'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'experimental_features', 'host', 'name', 'password', 'port', 'raw_sql_level', 'readonly', 'secure', 'ssl_ca', 'ssl_ca_verify', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'greenplum'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'json_api'): frozenset(['ai_access_level', 'allowed_methods', 'collection_id', 'description', 'dir_path', 'host', 'name', 'path', 'plain_headers', 'port', 'secret_headers', 'secure', 'type', 'workbook_id']),
+    ('enterprise', 'metrika_api'): frozenset(['accuracy', 'ai_access_level', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
+    ('enterprise', 'mssql'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'mysql'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'oracle'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_connect_method', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'postgres'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'enforce_collate', 'host', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'promql'): frozenset(['ai_access_level', 'auth_header', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'password', 'path', 'port', 'secure', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'starrocks'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'listing_sources', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'trino'): frozenset(['ai_access_level', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'extra_credentials', 'host', 'jwt', 'listing_sources', 'name', 'password', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'type', 'username', 'workbook_id']),
+    ('enterprise', 'ydb'): frozenset(['ai_access_level', 'auth_type', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'db_name', 'description', 'dir_path', 'host', 'name', 'port', 'raw_sql_level', 'ssl_ca', 'ssl_enable', 'token', 'type', 'username', 'workbook_id']),
     ('yacloud', 'appmetrica_api'): frozenset(['accuracy', 'ai_access_level', 'collection_id', 'counter_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'token', 'type', 'workbook_id']),
     ('yacloud', 'bigquery'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'credentials', 'description', 'dir_path', 'name', 'project_id', 'raw_sql_level', 'type', 'workbook_id']),
     ('yacloud', 'bitrix24'): frozenset(['ai_access_level', 'cache_invalidation_throttling_interval_sec', 'cache_ttl_sec', 'collection_id', 'data_export_forbidden', 'description', 'dir_path', 'name', 'portal', 'token', 'type', 'workbook_id']),
@@ -72,7 +73,7 @@ CONNECTOR_FIELDS: dict[tuple[str, str], frozenset[str]] = {
 }
 
 INSTALLATION_SOURCES: dict[str, frozenset[str]] = {
-    'enterprise': frozenset(['APPMETRICA_API', 'CHYT_YTSAURUS_SUBSELECT', 'CHYT_YTSAURUS_TABLE', 'CHYT_YTSAURUS_TABLE_LIST', 'CHYT_YTSAURUS_TABLE_RANGE', 'CH_SUBSELECT', 'CH_TABLE', 'GP_SUBSELECT', 'GP_TABLE', 'JSON_API', 'METRIKA_API', 'MSSQL_SUBSELECT', 'MSSQL_TABLE', 'MYSQL_SUBSELECT', 'MYSQL_TABLE', 'ORACLE_SUBSELECT', 'ORACLE_TABLE', 'PG_SUBSELECT', 'PG_TABLE', 'PROMQL', 'TRINO_SUBSELECT', 'TRINO_TABLE', 'YDB_SUBSELECT', 'YDB_TABLE']),
+    'enterprise': frozenset(['APPMETRICA_API', 'CHYT_YTSAURUS_SUBSELECT', 'CHYT_YTSAURUS_TABLE', 'CHYT_YTSAURUS_TABLE_LIST', 'CHYT_YTSAURUS_TABLE_RANGE', 'CH_SUBSELECT', 'CH_TABLE', 'GP_SUBSELECT', 'GP_TABLE', 'JSON_API', 'METRIKA_API', 'MSSQL_SUBSELECT', 'MSSQL_TABLE', 'MYSQL_SUBSELECT', 'MYSQL_TABLE', 'ORACLE_SUBSELECT', 'ORACLE_TABLE', 'PG_SUBSELECT', 'PG_TABLE', 'PROMQL', 'STARROCKS_SUBSELECT', 'STARROCKS_TABLE', 'TRINO_SUBSELECT', 'TRINO_TABLE', 'YDB_SUBSELECT', 'YDB_TABLE']),
     'yacloud': frozenset(['APPMETRICA_API', 'BIGQUERY_SUBSELECT', 'BIGQUERY_TABLE', 'BITRIX_GDS', 'CHYT_YTSAURUS_SUBSELECT', 'CHYT_YTSAURUS_TABLE', 'CHYT_YTSAURUS_TABLE_LIST', 'CHYT_YTSAURUS_TABLE_RANGE', 'CH_BILLING_ANALYTICS_TABLE', 'CH_SMB_HEATMAPS_TABLE', 'CH_SUBSELECT', 'CH_TABLE', 'CH_USAGE_TRACKING_AGG_TABLE', 'CH_USAGE_TRACKING_TABLE', 'CH_YA_MUSIC_PODCAST_STATS_TABLE', 'EQUEO_CH_TABLE', 'EXTRACTOR_1C_CH_TABLE', 'GP_SUBSELECT', 'GP_TABLE', 'GSHEETS', 'JSON_API', 'KONTUR_MARKET_CH_TABLE', 'METRIKA_API', 'MONITORING', 'MOYSKLAD_CH_TABLE', 'MSSQL_SUBSELECT', 'MSSQL_TABLE', 'MYSQL_SUBSELECT', 'MYSQL_TABLE', 'ORACLE_SUBSELECT', 'ORACLE_TABLE', 'PG_SUBSELECT', 'PG_TABLE', 'PROMQL', 'SNOWFLAKE_TABLE', 'SPEECHSENSE_TABLE', 'TRINO_SUBSELECT', 'TRINO_TABLE', 'YDB_SUBSELECT', 'YDB_TABLE', 'YQ_SUBSELECT', 'YQ_TABLE']),
 }
 
@@ -1460,14 +1461,9 @@ INSTALLATION_EDITOR_UPDATE_NODE_TYPES: dict[str, frozenset[str]] = {
     'yacloud': frozenset(['advanced-chart_node', 'control_node', 'd3_node', 'markdown_node', 'table_node']),
 }
 
-INSTALLATION_EDITOR_DTO_PREFIXES: dict[tuple[str, str, str], str] = {
-    ('yacloud', 'advanced-chart_node', 'create'): 'Yacloud',
-    ('yacloud', 'advanced-chart_node', 'update'): 'Yacloud',
-}
-
 INSTALLATION_EDITOR_UPDATE_TABS_BY_WIRE_TYPE: dict[str, dict[str, frozenset[str]]] = {
     'enterprise': {
-        'advanced-chart_node': frozenset(['controls', 'meta', 'params', 'prepare', 'sources']),
+        'advanced-chart_node': frozenset(['activities', 'controls', 'meta', 'params', 'prepare', 'sources']),
         'control_node': frozenset(['activities', 'controls', 'meta', 'params', 'sources']),
         'd3_node': frozenset(['activities', 'config', 'controls', 'meta', 'params', 'prepare', 'sources']),
         'markdown_node': frozenset(['controls', 'meta', 'params', 'prepare', 'sources']),
@@ -4487,50 +4483,13 @@ class AdvancedChartNodeNodeDataDTO(BaseModel):
     params: str
     prepare: str
     sources: str
+    activities: str | None = None
 
 class AdvancedChartNodeNodeEntryCreateDTO(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     type: Literal['advanced-chart_node']
     data: AdvancedChartNodeNodeDataDTO
-    key: str | None = None
-    name: str | None = None
-    workbook_id: str | None = Field(default=None, serialization_alias='workbookId')
-    annotation: Mapping[str, object] | None = None
-    links: Mapping[str, str] | None = None
-
-    def to_payload(self) -> dict[str, object]:
-        entry: dict[str, object] = {
-            'type': 'advanced-chart_node',
-            'data': self.data.model_dump(exclude_none=True),
-        }
-        if self.annotation is not None:
-            entry['annotation'] = dict(self.annotation)
-        if self.links is not None:
-            entry['links'] = dict(self.links)
-        if self.key is not None:
-            entry['key'] = self.key
-        if self.name is not None:
-            entry['name'] = self.name
-        if self.workbook_id is not None:
-            entry['workbookId'] = self.workbook_id
-        return {'entry': entry}
-
-class YacloudAdvancedChartNodeNodeDataDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    controls: str
-    meta: str
-    params: str
-    prepare: str
-    sources: str
-    activities: str | None = None
-
-class YacloudAdvancedChartNodeNodeEntryCreateDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    type: Literal['advanced-chart_node']
-    data: YacloudAdvancedChartNodeNodeDataDTO
     key: str | None = None
     name: str | None = None
     workbook_id: str | None = Field(default=None, serialization_alias='workbookId')
@@ -4714,6 +4673,7 @@ class AdvancedChartNodeNodeUpdateDataDTO(BaseModel):
     params: str
     prepare: str
     sources: str
+    activities: str | None = None
 
 class AdvancedChartNodeNodeEntryUpdateDTO(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -4721,41 +4681,6 @@ class AdvancedChartNodeNodeEntryUpdateDTO(BaseModel):
     type: Literal['advanced-chart_node']
     entry_id: str = Field(serialization_alias='entryId')
     data: AdvancedChartNodeNodeUpdateDataDTO
-    mode: Literal['save', 'publish']
-    annotation: Mapping[str, object] | None = None
-    links: Mapping[str, str] | None = None
-    rev_id: str | None = Field(default=None, serialization_alias='revId')
-
-    def to_payload(self) -> dict[str, object]:
-        entry: dict[str, object] = {
-            'type': 'advanced-chart_node',
-            'entryId': self.entry_id,
-            'data': self.data.model_dump(exclude_none=True),
-        }
-        if self.annotation is not None:
-            entry['annotation'] = dict(self.annotation)
-        if self.links is not None:
-            entry['links'] = dict(self.links)
-        if self.rev_id is not None:
-            entry['revId'] = self.rev_id
-        return {'entry': entry, 'mode': self.mode}
-
-class YacloudAdvancedChartNodeNodeUpdateDataDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    controls: str
-    meta: str
-    params: str
-    prepare: str
-    sources: str
-    activities: str | None = None
-
-class YacloudAdvancedChartNodeNodeEntryUpdateDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    type: Literal['advanced-chart_node']
-    entry_id: str = Field(serialization_alias='entryId')
-    data: YacloudAdvancedChartNodeNodeUpdateDataDTO
     mode: Literal['save', 'publish']
     annotation: Mapping[str, object] | None = None
     links: Mapping[str, str] | None = None

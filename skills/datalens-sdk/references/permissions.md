@@ -23,8 +23,9 @@ and service roles use their own workflows. Follow the base skill's
 See the Yandex Cloud [access overview](https://yandex.cloud/ru/docs/datalens/security/)
 and [workbook and collection access model](https://yandex.cloud/ru/docs/datalens/security/workbooks-access).
 The RPC documentation linked below describes the available payload fields.
-Use the installed YaTeam overlay for its rules. For Enterprise, verify the
-contract and role mapping against the intended installation.
+Use the installed YaTeam overlay for its rules. The bundled Enterprise contract supports
+role bindings and caller permissions. The folder-based `entry_acl` operations
+are unavailable. Verify role IDs against the intended installation.
 
 ## Resolve the permission target explicitly
 

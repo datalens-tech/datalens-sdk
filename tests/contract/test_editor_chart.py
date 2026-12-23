@@ -686,20 +686,19 @@ def test_editor_chart_update_raises_on_409() -> None:
 
 @pytest.mark.parametrize("client_type", [dl.DataLensClientYC, dl.DataLensClientEnterprise])
 @pytest.mark.parametrize(
-    ("factory", "wire_type", "supported_installations"),
+    ("factory", "wire_type"),
     [
-        ("selector", "control_node", ("yacloud", "enterprise")),
-        ("gravity_charts", "d3_node", ("yacloud", "enterprise")),
-        ("table", "table_node", ("yacloud", "enterprise")),
-        ("advanced_chart", "advanced-chart_node", ("yacloud",)),
-        ("markdown", "markdown_node", ()),
+        ("selector", "control_node"),
+        ("gravity_charts", "d3_node"),
+        ("table", "table_node"),
+        ("advanced_chart", "advanced-chart_node"),
+        ("markdown", "markdown_node"),
     ],
 )
 def test_public_activities_create_update_contract(
     client_type: type[dl.DataLensClientYC] | type[dl.DataLensClientEnterprise],
     factory: str,
     wire_type: str,
-    supported_installations: tuple[str, ...],
 ) -> None:
     requests: list[httpx.Request] = []
 
@@ -712,8 +711,12 @@ def test_public_activities_create_update_contract(
         return httpx.Response(200, json={"entryId": "activities-1", **entry})
 
     client = client_type(auth=None, base_url="http://test", transport=httpx.MockTransport(handler))
-    supported = client.INSTALLATION in supported_installations
-    builder = getattr(client.create.editor_chart, factory)(name="Activities", location=EntryLocation.path("/dir"))
+    spec = _object(json.loads((ROOT / "spec" / f"{client.INSTALLATION}.json").read_text(encoding="utf-8")))
+    schemas = _object(_object(spec["components"])["schemas"])
+    _, create_schema, update_schema = _PUBLIC_EDITOR_CONTRACTS[wire_type]
+    supported = "activities" in _editor_data_properties(schemas, create_schema)
+    assert ("activities" in _editor_data_properties(schemas, update_schema)) is supported
+    builder = getattr(client.create.editor_chart, factory)(name="Activities", location=EntryLocation.workbook("wb-1"))
     assert hasattr(builder, "activities") is supported
     if not supported:
         chart = EditorChart(id="activities-1", wire_type=wire_type, _operations=client.chart_ops)

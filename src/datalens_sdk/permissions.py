@@ -19,6 +19,7 @@ from datalens_sdk.domain.permissions import (
     RootCollectionPermissions,
     SubjectRoleAssignments,
 )
+from datalens_sdk.errors import NotSupportedError
 
 
 class EntryAclPermissionsNamespace:
@@ -151,13 +152,21 @@ class CallerPermissionsNamespace:
 class PermissionsNamespace:
     """Explicit ACL, role assignment and effective permission operations by ID."""
 
-    def __init__(self, operations: PermissionsOperations, access_operations: AccessPermissionsOperations) -> None:
-        self.entry_acl = EntryAclPermissionsNamespace(operations)
+    def __init__(
+        self, operations: PermissionsOperations | None, access_operations: AccessPermissionsOperations
+    ) -> None:
+        self._entry_acl = EntryAclPermissionsNamespace(operations) if operations is not None else None
         self.workbook = WorkbookPermissionsNamespace(access_operations)
         self.collection = CollectionPermissionsNamespace(access_operations)
         self.shared_entry = SharedEntryPermissionsNamespace(access_operations)
         self.caller = CallerPermissionsNamespace(access_operations)
         self._access_operations = access_operations
+
+    @property
+    def entry_acl(self) -> EntryAclPermissionsNamespace:
+        if self._entry_acl is None:
+            raise NotSupportedError("entry_acl is not available on this installation")
+        return self._entry_acl
 
     def list_subjects(
         self,

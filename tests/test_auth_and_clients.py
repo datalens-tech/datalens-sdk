@@ -981,8 +981,14 @@ def test_public_clients_expose_installation_specific_create_surface() -> None:
     assert callable(yc_connection_factory.bigquery)
     assert not hasattr(enterprise_connection_factory, "bigquery")
     assert callable(enterprise_connection_factory.chyt)
+    assert callable(enterprise_connection_factory.starrocks)
+    assert not hasattr(yc_connection_factory, "starrocks")
+    assert {"folders", "html_pages"} <= set(yc.capabilities["namespaces"])
+    assert {"folders", "html_pages"}.isdisjoint(enterprise.capabilities["namespaces"])
+    with pytest.raises(NotSupportedError, match="folders"):
+        enterprise.get.folder(by_path="/Users/me")
     for client in (yc, enterprise):
-        assert {"collections", "folders", "workbooks"} <= set(client.capabilities["namespaces"])
+        assert {"collections", "workbooks"} <= set(client.capabilities["namespaces"])
         chart_factories = client.capabilities["chart_factories"]
         assert chart_factories["wizard"] == sorted(
             name

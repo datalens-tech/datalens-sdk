@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterable, Mapping
-from copy import deepcopy
 from enum import Enum
 import hashlib
 import json
@@ -148,10 +147,13 @@ _DASHBOARD_STATE_META_KEY = "__meta__"
 _DASHBOARD_STATE_META_SCHEMA = "DashboardStateMeta"
 _DASHBOARD_STATE_WIDGET_SCHEMA = "DashboardStateWidget"
 _DASHBOARD_STATE_ROOTS = (_DASHBOARD_STATE_META_SCHEMA, _DASHBOARD_STATE_WIDGET_SCHEMA)
-_PERMISSIONS_ROUTES: dict[str, tuple[str | None, str]] = {
+_ENTRY_ACL_ROUTES: dict[str, tuple[str | None, str]] = {
     "/rpc/getPermissions": ("GetPermissionsArgs", "GetPermissionsResult"),
     "/rpc/modifyPermissions": ("ModifyPermissionsArgs", "ModifyPermissionsResult"),
     "/rpc/dlsSuggest": ("DlsSuggestArgs", "DlsSuggestResult"),
+}
+_PERMISSIONS_ROUTES: dict[str, tuple[str | None, str]] = {
+    **_ENTRY_ACL_ROUTES,
     "/rpc/listCollectionAccessBindings": ("ListCollectionAccessBindingsArgs", "ListIamAccessBindingsResult"),
     "/rpc/listWorkbookAccessBindings": ("ListWorkbookAccessBindingsArgs", "ListIamAccessBindingsResult"),
     "/rpc/listSharedEntryAccessBindings": ("ListSharedEntryAccessBindingsArgs", "ListIamAccessBindingsResult"),
@@ -162,16 +164,13 @@ _PERMISSIONS_ROUTES: dict[str, tuple[str | None, str]] = {
     "/rpc/getRootCollectionPermissions": (None, "GetRootCollectionPermissionsResult"),
     "/rpc/batchListMembers": ("AccessExtBatchListMembersArgs", "AccessExtBatchListMembersResult"),
 }
-# Cloud and YaTeam use the unprefixed components for the binding results.
+# Preserve the established DTO names for unprefixed access binding schemas.
 _PERMISSION_BINDING_SCHEMA_ALIASES = {
     "ListAccessBindingsResult": "ListIamAccessBindingsResult",
     "SubjectWithBindings": "IamSubjectWithBindings",
     "AccessBinding": "IamAccessBinding",
 }
 _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS = {"approver", "description", "extras", "requester"}
-_PERMISSIONS_ROOTS = tuple(
-    dict.fromkeys(root for roots in _PERMISSIONS_ROUTES.values() for root in roots if root is not None)
-)
 _ENTRY_MOVE_ROUTE = "/rpc/moveFolderEntry"
 _ENTRY_MOVE_ROOTS = ("MoveEntryArgs", "MoveEntryResult", "MoveEntryResultEntry")
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
@@ -460,6 +459,7 @@ class InstallationMetadata(TypedDict):
 
 class Metadata(TypedDict):
     installations: dict[str, InstallationMetadata]
+    enterprise: NotRequired[Metadata]
     dashboard: NotRequired[DashboardContractMeta]
     dataset_data: NotRequired[DatasetDataContractMeta]
     chart_data: NotRequired[ChartDataContractMeta]
@@ -2784,15 +2784,18 @@ def _canonicalize_permission_binding_refs(schema: JsonValue) -> JsonValue:
     return {key: _canonicalize_permission_binding_refs(value) for key, value in schema.items()}
 
 
-def build_permissions_contract_meta(spec: Mapping[str, object]) -> PermissionsContractMeta:
+def build_permissions_contract_meta(spec: Mapping[str, object], *, entry_acl: bool = True) -> PermissionsContractMeta:
     """Extract the selected permissions RPC contracts from each installation."""
 
     paths = _string_object_dict(spec.get("paths"), context="paths")
-    missing = sorted(set(_PERMISSIONS_ROUTES) - paths.keys())
+    routes = {
+        route: roots for route, roots in _PERMISSIONS_ROUTES.items() if entry_acl or route not in _ENTRY_ACL_ROUTES
+    }
+    missing = sorted(routes.keys() - paths.keys())
     if missing:
         raise ValueError(f"Permissions contract is missing routes: {missing}")
     schema_roots: set[str] = set()
-    for route, expected_roots in _PERMISSIONS_ROUTES.items():
+    for route, expected_roots in routes.items():
         path_item = _string_object_dict(paths[route], context=route)
         operation = _string_object_dict(path_item.get("post"), context=f"{route}.post")
         request_schema = None
@@ -2835,56 +2838,9 @@ def build_permissions_contract_meta(spec: Mapping[str, object]) -> PermissionsCo
         normalized_schemas[canonical_name] = normalized
         queue.extend(sorted(_schema_refs(upstream_schema) - reached - set(queue)))
     return {
-        "roots": list(_PERMISSIONS_ROOTS),
+        "roots": list(dict.fromkeys(root for pair in routes.values() for root in pair if root is not None)),
         "schemas": dict(sorted(normalized_schemas.items())),
     }
-
-
-def _permission_properties(schema: JsonValue) -> dict[str, JsonValue]:
-    return cast(dict[str, JsonValue], cast(dict[str, JsonValue], schema)["properties"])
-
-
-def _comparable_permissions_schemas(contract: PermissionsContractMeta) -> dict[str, JsonValue]:
-    """Normalize the read-side differences between Enterprise and the cloud installations."""
-
-    schemas = deepcopy(contract["schemas"])
-    participant = cast(dict[str, JsonValue], schemas["DlsPermissionParticipant"])
-    required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
-    participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
-
-    list_result = cast(dict[str, JsonValue], schemas["ListIamAccessBindingsResult"])
-    access_binding = cast(dict[str, JsonValue], schemas["IamAccessBinding"])
-    subject = cast(dict[str, JsonValue], schemas["IamSubjectWithBindings"])
-    inherited_from = cast(dict[str, JsonValue], _permission_properties(access_binding)["inheritedFrom"])
-    claims = cast(dict[str, JsonValue], _permission_properties(subject)["subjectClaims"])
-    for node in (list_result, access_binding, subject, inherited_from, claims):
-        if node.get("additionalProperties") is False:
-            del node["additionalProperties"]
-    subject_type = cast(dict[str, JsonValue], _permission_properties(claims)["subType"])
-    subject_type["enum"] = [value for value in cast(list[JsonValue], subject_type["enum"]) if value != "_system"]
-
-    # Enterprise spells out the shared-entry permissions. Cloud also returns a
-    # narrower resource permission variant, which remains in the emitted DTO.
-    if "SharedEntryPermissions" in schemas:
-        resource_flags = ("delete", "get", "listAccessBindings", "update", "updateAccessBindings", "use")
-        full_permissions = {
-            "anyOf": [
-                {"$ref": f"{_SCHEMA_REF_PREFIX}SharedEntryPermissions"},
-                {
-                    "properties": {name: {"type": "boolean"} for name in resource_flags},
-                    "required": list(resource_flags),
-                    "type": "object",
-                },
-            ]
-        }
-        entries = cast(dict[str, JsonValue], _permission_properties(schemas["GetPermissionsBulkResult"])["entries"])
-        entry = cast(dict[str, JsonValue], entries["additionalProperties"])
-        for branch in cast(list[JsonValue], entry["anyOf"]):
-            properties = _permission_properties(branch)
-            if properties.get("fullPermissions") == full_permissions:
-                properties["fullPermissions"] = schemas.pop("SharedEntryPermissions")
-                break
-    return schemas
 
 
 def wizard_schema_fingerprint(meta: WizardSchemaMeta) -> str:
@@ -3634,6 +3590,10 @@ def build_metadata(
     rpc_namespace_configs: Iterable[RpcNamespaceConfig] = RPC_NAMESPACE_CONFIGS,
 ) -> Metadata:
     out: Metadata = {"installations": {}}
+    # Enterprise releases have independent Wizard, dashboard, data and permissions
+    # contracts. Keep their DTOs separate from the shared installation catalog.
+    if "enterprise" in installations and len(installations) > 1:
+        out["enterprise"] = {"installations": {}}
     configs = tuple(rpc_namespace_configs)
     rpc_namespace_contracts: dict[str, tuple[str, RpcNamespaceContractMeta]] = {}
     dashboard_contracts: list[tuple[str, DashboardContractMeta]] = []
@@ -3668,7 +3628,11 @@ def build_metadata(
         schemas = _schemas(spec)
         validate_dataset_update_mode_contract(spec)
         dashboard_contract = build_dashboard_contract_meta(spec)
-        dashboard_contracts.append((installation, dashboard_contract))
+        enterprise = out.get("enterprise") if installation == "enterprise" else None
+        if enterprise is not None:
+            enterprise["dashboard"] = dashboard_contract
+        else:
+            dashboard_contracts.append((installation, dashboard_contract))
         entry_revisions_contracts.append((installation, build_entry_revisions_contract_meta(spec)))
         entry_state_contract = build_entry_state_contract_meta(spec)
         if entry_state_contract is None:
@@ -3676,26 +3640,48 @@ def build_metadata(
         else:
             entry_state_contracts.append((installation, entry_state_contract))
         entry_move_contract = build_entry_move_contract_meta(spec)
+        paths = _string_object_dict(spec.get("paths"), context="paths")
+        namespaces = list(NAMESPACES[installation])
         if entry_move_contract is None:
-            entry_move_missing.append(installation)
+            if (
+                installation == "enterprise"
+                and not {"/rpc/createFolder", "/rpc/deleteFolder", "/rpc/listDirectory"} & paths.keys()
+            ):
+                namespaces.remove("folders")
+            else:
+                entry_move_missing.append(installation)
         else:
             entry_move_contracts.append((installation, entry_move_contract))
-        html_page_contract = build_html_page_contract_meta(spec)
-        html_page_contracts.append((installation, html_page_contract))
+        if installation == "enterprise" and not any("HtmlPage" in path for path in paths):
+            namespaces.remove("html_pages")
+        else:
+            html_page_contracts.append((installation, build_html_page_contract_meta(spec)))
         screenshot_contract = build_screenshot_contract_meta(spec)
         if screenshot_contract is not None:
-            screenshot_contracts.append((installation, screenshot_contract))
+            if enterprise is not None:
+                enterprise["screenshot"] = screenshot_contract
+            else:
+                screenshot_contracts.append((installation, screenshot_contract))
         dataset_data_contract = build_dataset_data_contract_meta(spec)
         if dataset_data_contract is None:
             dataset_data_missing.append(installation)
+        elif enterprise is not None:
+            enterprise["dataset_data"] = dataset_data_contract
         else:
             dataset_data_contracts.append((installation, dataset_data_contract))
         chart_data_contract = build_chart_data_contract_meta(spec)
         if chart_data_contract is None:
             chart_data_missing.append(installation)
+        elif enterprise is not None:
+            enterprise["chart_data"] = chart_data_contract
         else:
             chart_data_contracts.append((installation, chart_data_contract))
-        permissions_contracts.append((installation, build_permissions_contract_meta(spec)))
+        entry_acl = installation != "enterprise" or bool(_ENTRY_ACL_ROUTES.keys() & paths.keys())
+        permissions = build_permissions_contract_meta(spec, entry_acl=entry_acl)
+        if enterprise is not None:
+            enterprise["permissions"] = permissions
+        else:
+            permissions_contracts.append((installation, permissions))
         connection_discriminator = _string_object_dict(
             schemas["ConnectionCreate"].get("discriminator"),
             context="ConnectionCreate.discriminator",
@@ -3715,7 +3701,7 @@ def build_metadata(
         chart_meta = _chart_meta(schemas)
         installation_metadata: InstallationMetadata = {
             "name": installation,
-            "namespaces": list(NAMESPACES[installation]),
+            "namespaces": namespaces,
             "connectors": {
                 connector: _connector_meta(schemas, connector, ref, installation)
                 for connector, ref in sorted(connection_mapping.items())
@@ -3743,6 +3729,8 @@ def build_metadata(
             _visualization_factory_methods(sorted(wizard_structure), family="Wizard").values()
         )
         out["installations"][installation] = installation_metadata
+        if enterprise is not None:
+            enterprise["installations"][installation] = installation_metadata
     if dashboard_contracts:
         canonical_installation, canonical_dashboard = dashboard_contracts[0]
         for installation, candidate in dashboard_contracts[1:]:
@@ -3763,10 +3751,10 @@ def build_metadata(
             if candidate != canonical_screenshot:
                 raise ValueError(f"Screenshot schemas differ between {canonical_installation!r} and {installation!r}")
         out["screenshot"] = canonical_screenshot
-    if dataset_data_contracts and dataset_data_missing:
+    if 0 < len(dataset_data_missing) < len(installations):
         raise ValueError(
             "getDatasetData availability differs between installations: "
-            f"present on {[name for name, _ in dataset_data_contracts]!r}, missing on {dataset_data_missing!r}"
+            f"present on {sorted(installations.keys() - set(dataset_data_missing))!r}, missing on {dataset_data_missing!r}"
         )
     if dataset_data_contracts:
         canonical_installation, canonical_dataset_data = dataset_data_contracts[0]
@@ -3776,10 +3764,10 @@ def build_metadata(
                     f"getDatasetData schemas differ between {canonical_installation!r} and {installation!r}"
                 )
         out["dataset_data"] = canonical_dataset_data
-    if chart_data_contracts and chart_data_missing:
+    if 0 < len(chart_data_missing) < len(installations):
         raise ValueError(
             "getChartData availability differs between installations: "
-            f"present on {[name for name, _ in chart_data_contracts]!r}, missing on {chart_data_missing!r}"
+            f"present on {sorted(installations.keys() - set(chart_data_missing))!r}, missing on {chart_data_missing!r}"
         )
     if chart_data_contracts:
         canonical_installation, canonical_chart_data = chart_data_contracts[0]
@@ -3804,18 +3792,9 @@ def build_metadata(
             canonical_chart_data["wizard_aggregation"] = aggregation
         out["chart_data"] = canonical_chart_data
     if permissions_contracts:
-        canonical_installation, canonical_permissions = max(
-            permissions_contracts, key=lambda item: "SharedEntryPermissions" in item[1]["schemas"]
-        )
-        canonical_comparable_schemas = _comparable_permissions_schemas(canonical_permissions)
-        for installation, candidate in permissions_contracts:
-            if candidate["roots"] != canonical_permissions["roots"] or (
-                candidate != canonical_permissions
-                and (
-                    "SharedEntryPermissions" in candidate["schemas"]
-                    or _comparable_permissions_schemas(candidate) != canonical_comparable_schemas
-                )
-            ):
+        canonical_installation, canonical_permissions = permissions_contracts[0]
+        for installation, candidate in permissions_contracts[1:]:
+            if candidate != canonical_permissions:
                 raise ValueError(f"Permissions schemas differ between {canonical_installation!r} and {installation!r}")
         out["permissions"] = canonical_permissions
     if entry_move_missing:
@@ -3889,7 +3868,7 @@ def _wizard_contract(metadata: Metadata) -> WizardContractMeta | None:
     contracts = [
         (installation, info["wizard"])
         for installation, info in sorted(metadata["installations"].items())
-        if "wizard" in info
+        if "wizard" in info and not (installation == "enterprise" and "enterprise" in metadata)
     ]
     if not contracts:
         return None
@@ -5946,14 +5925,15 @@ def _emit_permissions_dto(metadata: Metadata) -> str:
         schemas,
         read=False,
         contract="Permissions",
-    ).emit(root for root, _ in _PERMISSIONS_ROUTES.values() if root is not None)
+    ).emit(root for root, _ in _PERMISSIONS_ROUTES.values() if root is not None and root in contract["roots"])
     # Live responses can omit granted metadata required by the published schema.
     # Keep the upstream contract intact and relax only these read DTO fields.
     read_schemas = dict(schemas)
-    participant = _string_object_dict(schemas["DlsPermissionParticipant"], context="DlsPermissionParticipant")
-    required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
-    participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
-    read_schemas["DlsPermissionParticipant"] = cast(JsonValue, participant)
+    if "DlsPermissionParticipant" in schemas:
+        participant = _string_object_dict(schemas["DlsPermissionParticipant"], context="DlsPermissionParticipant")
+        required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
+        participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
+        read_schemas["DlsPermissionParticipant"] = cast(JsonValue, participant)
     response_models = _PydanticSchemaEmitter(
         read_schemas,
         read=True,
@@ -5970,7 +5950,7 @@ def _emit_permissions_dto(metadata: Metadata) -> str:
             ): "SharedObjectPermissionsReadDTO",
         },
         root_models=frozenset({"DlsSuggestResult", "GetEntriesPermissionsResult"}),
-    ).emit(dict.fromkeys(root for _, root in _PERMISSIONS_ROUTES.values()))
+    ).emit(dict.fromkeys(root for _, root in _PERMISSIONS_ROUTES.values() if root in contract["roots"]))
     return f"\n{request_models}\n{response_models}\n"
 
 
@@ -5985,6 +5965,37 @@ def _emit_entry_move_result_dto(metadata: Metadata) -> str:
         open_schema_refs={"EntryScope": "str"},
         field_name_overrides={("MoveEntryResultEntry", "entryId"): "id"},
     ).emit(("MoveEntryResultEntry",))
+
+
+def emit_enterprise_dto(metadata: Metadata) -> str:
+    """Emit the contracts that version independently in the Enterprise distribution."""
+    return f"""# AUTOGENERATED by scripts/generate_sdk.py. Do not edit by hand.
+# ruff: noqa
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Annotated, Any, Literal
+from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, RootModel, model_validator
+
+from datalens_sdk._generated.dto import (
+    DashboardStateMetaDTO,
+    DashboardStateMetaQueueItemDTO,
+    DashboardStateWidgetDTO,
+    DashboardStateWidgetStateDTO,
+    _json_array_to_tuple,
+)
+from datalens_sdk._runtime.wizard_structure import WizardFieldStructure, WizardVisualizationRegistry
+from datalens_sdk.errors import NotSupportedError
+from datalens_sdk.serialization.json_types import JsonValue
+
+
+_UNVALIDATED_NONE_DEFAULT: Any = None
+{_emit_wizard_dto(metadata)}
+{_emit_dashboard_dto(metadata)}
+{_emit_dataset_data_dto(metadata)}
+{_emit_chart_data_dto(metadata)}
+{_emit_permissions_dto(metadata)}
+{_emit_screenshot_dto(metadata)}"""
 
 
 def emit_dto(metadata: Metadata) -> str:
@@ -6720,7 +6731,9 @@ _SLOT_NAME_HELPERS: frozenset[str] = frozenset({"axis_title", "axis_scale", "gri
 
 def _wizard_builder_structure(metadata: Metadata) -> dict[str, WizardVisualizationStructure] | None:
     structures = [
-        info["wizard"]["visualization_structure"] for info in metadata["installations"].values() if "wizard" in info
+        info["wizard"]["visualization_structure"]
+        for name, info in metadata["installations"].items()
+        if "wizard" in info and not (name == "enterprise" and "enterprise" in metadata)
     ]
     if not structures:
         return None
@@ -7345,6 +7358,8 @@ def write_outputs(output_root: Path, metadata: Metadata) -> None:
     persisted_metadata = {"installations": metadata["installations"]}
     (generated / "installations.json").write_text(json.dumps(persisted_metadata, indent=2, sort_keys=True) + "\n")
     (generated / "dto.py").write_text(emit_dto(metadata))
+    if "enterprise" in metadata:
+        (generated / "enterprise_dto.py").write_text(emit_enterprise_dto(metadata["enterprise"]))
     for installation, info in metadata["installations"].items():
         (builders / f"{installation}.py").write_text(emit_builder_module(installation, info))
     (builders / "dataset_sources.py").write_text(emit_dataset_sources(metadata))

@@ -78,10 +78,13 @@ def test_chart_data_contract_matches_public_installations_and_retains_source_typ
     enterprise = _contract(_spec("enterprise"))
     yacloud = _contract(_spec())
 
-    assert enterprise["schemas"] == yacloud["schemas"]
+    properties = _node(_schemas(_spec("enterprise")), "GetChartDataArgs", "properties")
+    assert set(properties) in ({"chartId", "params"}, {"chartId", "params", "branch", "revId"})
+    branch_schemas = {"EntryBranch"} if "branch" in properties else set()
+    assert "EntryBranch" in yacloud["schemas"]
     assert enterprise["roots"] == yacloud["roots"]
     assert enterprise["roots"] == ["GetChartDataArgs", "GetChartDataResult"]
-    assert set(enterprise["schemas"]) == {*enterprise["roots"], *VARIANTS.values(), "EntryBranch"}
+    assert set(enterprise["schemas"]) == {*enterprise["roots"], *VARIANTS.values(), *branch_schemas}
     wizard_type = _node(
         enterprise["schemas"],
         "GetWizardChartDataResult",
@@ -95,7 +98,8 @@ def test_chart_data_contract_matches_public_installations_and_retains_source_typ
         "type",
     )
     assert "integer" in cast(list[str], wizard_type["enum"])
-    assert set(_node(enterprise["schemas"], "GetChartDataArgs", "properties")) == {
+    assert set(_node(enterprise["schemas"], "GetChartDataArgs", "properties")) == set(properties)
+    assert set(_node(yacloud["schemas"], "GetChartDataArgs", "properties")) == {
         "branch",
         "chartId",
         "params",
@@ -236,8 +240,11 @@ def test_chart_data_rejects_discriminator_drift(mutation: str) -> None:
 
 
 @pytest.mark.parametrize("drift", ["request", "wizard_type", "annotation"])
-def test_chart_data_compares_original_contract_before_read_normalization(tmp_path: Path, drift: str) -> None:
-    changed = _spec("enterprise")
+def test_chart_data_compares_original_contract_before_read_normalization(
+    tmp_path: Path, drift: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
+    changed = _spec()
     if drift == "request":
         _node(_schemas(changed), "GetChartDataArgs", "properties")["future"] = {"type": "string"}
     elif drift == "wizard_type":
@@ -259,7 +266,7 @@ def test_chart_data_compares_original_contract_before_read_normalization(tmp_pat
     with pytest.raises(ValueError, match="getChartData schemas differ"):
         codegen.build_metadata(
             {
-                "enterprise": _write_spec(tmp_path, changed, "enterprise"),
+                "other": _write_spec(tmp_path, changed, "other"),
                 "yacloud": _write_spec(tmp_path, _spec(), "yacloud"),
             }
         )

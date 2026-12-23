@@ -63,6 +63,10 @@ with DataLensClientEnterprise(base_url="https://datalens.example.com") as client
     print(workbook.name)
 ```
 
+The bundled Enterprise client targets the 26.11.0 candidate. Use workbooks for
+charts and dashboards. Check `client.capabilities["namespaces"]` before using
+folder or HTML page operations.
+
 ## Authentication
 
 Yandex Cloud users can choose among the following providers:
@@ -426,8 +430,23 @@ nox -s update-specs -- yacloud
 nox -s update-specs -- enterprise
 ```
 
-While Enterprise uses the same API version with a restricted connector and
-dataset-source catalog, update both specifications from YaCloud with:
+Enterprise downloads default to [staging](https://staging.enterprise.dev.datalens.tech/api/docs/swagger/json)
+so SDK development can start before an Enterprise release. Choose the
+[release environment](https://enterprise.dev.datalens.tech/api/docs/swagger/json)
+to target the latest deployed release tag. Verify the deployed version if
+you need an exact match with a published distribution.
+
+```bash
+nox -s update-specs -- enterprise --enterprise-source staging
+nox -s update-specs -- enterprise --enterprise-source release
+```
+
+Both commands update `spec/enterprise.json` only. Without arguments,
+`nox -s update-specs` still refreshes only Yandex Cloud.
+
+Enterprise and Yandex Cloud ship different routes, request schemas and
+connector catalogs even when both report API v3. The following legacy command
+is only for comparing installations with matching contracts.
 
 ```bash
 nox -s update-specs -- --derive-enterprise

@@ -48,6 +48,9 @@ for rendering. `dataset.get_dataset_data()` also executes by ID; see
 
 ## Selecting a revision
 
+Yandex Cloud and the Enterprise 26.11.0 candidate support revision selection.
+For Enterprise 26.10.0, omit `branch` and `rev_id`.
+
 ```python
 result = client.data.get_chart_data(chart_id="<saved-chart-id>", rev_id="<revision-id>")
 
@@ -195,7 +198,10 @@ Editor `module` resources contain reusable JavaScript and never have chart
 data. Where an installation exposes Modules, exclude them from data export;
 adding `Editor.setRawData()` does not turn a Module into a visual chart.
 
-The operation specifies these aggregate response limits: 100,000 rows,
+Enterprise 26.10.0 returns Editor tables. The Enterprise 26.11.0 candidate
+also supports raw Editor results and Wizard pivot aggregation metadata.
+
+The Yandex Cloud operation specifies these aggregate response limits: 100,000 rows,
 100,000 cells, 1,000 tables, and 100,000 schema columns, with at most 800 columns
 per table. All limits apply simultaneously across the response: if every row
 has two cells, the cell limit allows at most 50,000 rows in total. Exceeding a

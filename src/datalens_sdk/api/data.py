@@ -9,6 +9,7 @@ from datalens_sdk.domain.data import DatasetData, DatasetDataQuery
 from datalens_sdk.domain.ports import DataOperations
 from datalens_sdk.errors import (
     DataLensValidationError,
+    NotSupportedError,
     translate_dto_validation_error,
     translate_invalid_response_error,
 )
@@ -38,6 +39,13 @@ class DataAPI:
         )
 
 
+def _check_revision_support(error: ValidationError, operation: str) -> None:
+    # A generated request DTO rejects selectors omitted by this installation's OpenAPI.
+    for issue in error.errors():
+        if issue["type"] == "extra_forbidden" and issue["loc"] in (("branch",), ("revId",)):
+            raise NotSupportedError(f"{operation} does not support revision selection on this installation") from error
+
+
 class DataService(DataOperations):
     def __init__(self, *, api: DataAPI, dto_module: DataDtoModule | None = None) -> None:
         self._api = api
@@ -47,7 +55,12 @@ class DataService(DataOperations):
         # Preserve the existing dataset request/response exception boundary.
         try:
             payload = DatasetDataConverter.request_payload(query, dto_module=self._dto_module)
-            response = self._api.get_dataset_data(payload)
+        except ValidationError as exc:
+            _check_revision_support(exc, "getDatasetData")
+            raise translate_dto_validation_error(operation="getDatasetData", reason=str(exc)) from exc
+
+        response = self._api.get_dataset_data(payload)
+        try:
             return DatasetDataConverter.result(response, dto_module=self._dto_module)
         except ValidationError as exc:
             raise translate_dto_validation_error(operation="getDatasetData", reason=str(exc)) from exc
@@ -56,6 +69,7 @@ class DataService(DataOperations):
         try:
             payload = ChartDataConverter.request_payload(query, dto_module=self._dto_module)
         except ValidationError as exc:
+            _check_revision_support(exc, "getChartData")
             raise DataLensValidationError(f"Invalid getChartData request: {exc}") from exc
         response = self._api.get_chart_data(payload)
         try:

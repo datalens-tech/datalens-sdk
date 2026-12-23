@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- Download Enterprise OpenAPI from staging by default when refreshing Enterprise.
+  Use `--enterprise-source release` to select the release environment.
+- Refresh Enterprise from the 26.11.0 candidate. Generate Enterprise models for
+  Wizard charts, dashboards, data queries, screenshots and permissions.
+- Add Enterprise StarRocks connections, table and subselect sources, and
+  `ai_access_level` on supported connection builders.
+- Support the Activities tab for Advanced Editor charts on Enterprise 26.11.0.
+- Use workbook locations for Enterprise charts and dashboards. The bundled
+  contract omits folder operations, standalone HTML pages and entry ACLs.
+
 ## 3.4.0 - 2026-12-16
 
 ### Added

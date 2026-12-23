@@ -53,17 +53,25 @@ def test_entry_move_read_dto_follows_openapi(tmp_path: Path) -> None:
     assert "extra='ignore'" in block
 
 
-def test_entry_move_codegen_rejects_installation_schema_drift(tmp_path: Path) -> None:
+def test_entry_move_codegen_rejects_installation_schema_drift(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
     installations: dict[str, Path] = {}
-    for name in ("enterprise", "yacloud"):
-        spec = _load_spec(name)
-        if name == "enterprise":
+    for name in ("other", "yacloud"):
+        spec = _load_spec("yacloud")
+        if name == "other":
             properties = cast(dict[str, dict[str, object]], _move_result_schema(spec)["properties"])
             properties["futureField"] = {"type": "string"}
         installations[name] = _write_spec(tmp_path, spec, name)
 
     with pytest.raises(ValueError, match="moveFolderEntry schemas differ"):
         codegen.build_metadata(installations)
+
+
+def test_enterprise_rejects_partial_folder_routes(tmp_path: Path) -> None:
+    spec = _load_spec("enterprise")
+    cast(dict[str, object], spec["paths"])["/rpc/listDirectory"] = {}
+    with pytest.raises(ValueError, match="moveFolderEntry is missing"):
+        codegen.build_metadata({"enterprise": _write_spec(tmp_path, spec, "enterprise")})
 
 
 def test_entry_move_codegen_rejects_missing_installation_route(tmp_path: Path) -> None:
