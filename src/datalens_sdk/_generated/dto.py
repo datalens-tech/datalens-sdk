@@ -235,6 +235,76 @@ class DatasetReadDTO(BaseModel):
         return value
 
 
+class DatasetDirectJoinOperandReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    calc_mode: Literal['direct']
+    source: str
+
+class DatasetFormulaJoinOperandReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    calc_mode: Literal['formula']
+    formula: str
+
+class DatasetResultFieldJoinOperandReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    calc_mode: Literal['result_field']
+    field_id: str
+
+DatasetJoinOperandReadDTO = DatasetDirectJoinOperandReadDTO | DatasetFormulaJoinOperandReadDTO | DatasetResultFieldJoinOperandReadDTO
+
+class DatasetJoinConditionReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    left: DatasetJoinOperandReadDTO
+    operator: Literal['eq', 'gt', 'gte', 'lt', 'lte', 'ne']
+    right: DatasetJoinOperandReadDTO
+    type: Literal['binary']
+
+class DatasetJoinReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    conditions: list[DatasetJoinConditionReadDTO] = _UNVALIDATED_NONE_DEFAULT
+    id: str
+    join_type: Literal['full', 'inner', 'left', 'right'] = _UNVALIDATED_NONE_DEFAULT
+    left_avatar_id: str = _UNVALIDATED_NONE_DEFAULT
+    required: bool = False
+    right_avatar_id: str = _UNVALIDATED_NONE_DEFAULT
+
+class DatasetRLS2SubjectReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    subject_id: str
+    subject_name: None | str = None
+    subject_type: Literal['all', 'group', 'notfound', 'unknown', 'user', 'userid'] = _UNVALIDATED_NONE_DEFAULT
+
+class DatasetRLS2RuleReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    allowed_value: None | str = None
+    field_guid: None | str = None
+    pattern_type: Literal['all', 'userid', 'value'] = 'value'
+    subject: DatasetRLS2SubjectReadDTO
+
+class DatasetSourceAvatarReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    id: str
+    is_root: bool = _UNVALIDATED_NONE_DEFAULT
+    managed_by: Literal['compiler_runtime', 'feature', 'user', None]
+    source_id: str = _UNVALIDATED_NONE_DEFAULT
+    title: str = _UNVALIDATED_NONE_DEFAULT
+    valid: bool = _UNVALIDATED_NONE_DEFAULT
+
+class DatasetSectionsReadDTO(BaseModel):
+    model_config = ConfigDict(extra='ignore', populate_by_name=True, strict=True)
+
+    avatar_relations: list[DatasetJoinReadDTO] = _UNVALIDATED_NONE_DEFAULT
+    rls2: dict[str, list[DatasetRLS2RuleReadDTO]] = _UNVALIDATED_NONE_DEFAULT
+    source_avatars: list[DatasetSourceAvatarReadDTO] = _UNVALIDATED_NONE_DEFAULT
+
 
 class AccessExtBatchListMembersArgsDTO(BaseModel):
     model_config = ConfigDict(extra='forbid', populate_by_name=True, strict=True)

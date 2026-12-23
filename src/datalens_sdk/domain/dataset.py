@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 import contextlib
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
-from typing import Literal, overload
+from typing import Literal
 from uuid import uuid4
 
+from datalens_sdk.domain._dataset_read import DatasetSectionValidator
 from datalens_sdk.domain.connection import Connection, _optional_str
 from datalens_sdk.domain.data import (
     DatasetData,
@@ -16,6 +17,10 @@ from datalens_sdk.domain.data import (
     DatasetDataQuery,
     DatasetDataSort,
 )
+from datalens_sdk.domain.dataset_rls import SavedRLSRule, saved_rls_rules
+from datalens_sdk.domain.dataset_structure import AvatarsProxy, JoinsProxy
+from datalens_sdk.domain.dataset_structure import Source as Source
+from datalens_sdk.domain.dataset_structure import SourcesProxy as SourcesProxy
 from datalens_sdk.domain.dataset_types import (
     Aggregation,
     CacheInvalidationSource,
@@ -30,7 +35,6 @@ from datalens_sdk.domain.dataset_types import (
     NumberFormatUnit,
     ParameterDataType,
     ParameterValue,
-    RawSchemaColumnPayload,
     RLSPatternType,
     RLSSubjectType,
     SettingName,
@@ -58,48 +62,6 @@ from datalens_sdk.serialization.artifacts import ArtifactPath, write_dataset_art
 from datalens_sdk.serialization.json_types import JsonValue
 
 _UNBOUND = "Object is not bound to client operations. Use a client namespace."
-
-
-@dataclass(slots=True)
-class Source:
-    id: str
-    source_type: str
-    title: str
-    connection_id: str | None
-    connection_type: str
-    parameters: Mapping[str, object] = field(default_factory=dict)
-    raw_schema: tuple[RawSchemaColumnPayload, ...] = ()
-    valid: bool = True
-
-    @property
-    def fields(self) -> FieldsProxy:
-        return FieldsProxy(self.raw_schema)
-
-
-class SourcesProxy(Sequence[Source]):
-    def __init__(self, sources: Sequence[Source]) -> None:
-        self._sources = tuple(sources)
-
-    def by_alias(self, alias: str) -> Source:
-        for source in self._sources:
-            if source.title == alias or source.id == alias:
-                return source
-        raise ValueError(f"Source with alias {alias!r} not found")
-
-    def __iter__(self) -> Iterator[Source]:
-        return iter(self._sources)
-
-    def __len__(self) -> int:
-        return len(self._sources)
-
-    @overload
-    def __getitem__(self, index: int) -> Source: ...
-
-    @overload
-    def __getitem__(self, index: slice) -> Sequence[Source]: ...
-
-    def __getitem__(self, index: int | slice) -> Source | Sequence[Source]:
-        return self._sources[index]
 
 
 SourceRef = Source | str
@@ -429,6 +391,13 @@ class DatasetCreate:
 
 @dataclass(slots=True)
 class Dataset:
+    """A loaded dataset.
+
+    Read saved rules through ``rls_rules``, source instances through ``avatars``
+    and internal relationships through ``joins``. The original ``rls2``,
+    ``source_avatars`` and ``avatar_relations`` mappings remain available.
+    """
+
     id: str | None
     name: str | None = None
     installation: str = ""
@@ -455,6 +424,7 @@ class Dataset:
     rev_id: str | None = None
     saved_id: str | None = None
     _operations: DatasetOperations | None = field(default=None, repr=False, compare=False)
+    _section_validator: DatasetSectionValidator | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.name is None:
@@ -488,7 +458,29 @@ class Dataset:
         )
 
     @property
+    def rls_rules(self) -> Mapping[str, tuple[SavedRLSRule, ...]]:
+        """Read saved RLS entries grouped by field GUID, including duplicates."""
+        if self._section_validator is not None:
+            self._section_validator.validate_rules(self.rls2)
+        return saved_rls_rules(self.rls2)
+
+    @property
+    def avatars(self) -> AvatarsProxy:
+        """Read source instances by field avatar ID from this snapshot."""
+        if self._section_validator is not None:
+            self._section_validator.validate_avatars(self.source_avatars)
+        return AvatarsProxy(self.source_avatars)
+
+    @property
+    def joins(self) -> JoinsProxy:
+        """Read internal JOINs. Reuse this collection for repeated lookups by avatar."""
+        if self._section_validator is not None:
+            self._section_validator.validate_joins(self.avatar_relations)
+        return JoinsProxy(self.avatar_relations)
+
+    @property
     def relations(self) -> tuple[Mapping[str, object], ...]:
+        """Raw internal relations. Use joins for typed access."""
         return self.avatar_relations
 
     @property
@@ -647,6 +639,7 @@ class Dataset:
         return None
 
     def find_source_avatar(self, title_or_id: str) -> Mapping[str, object] | None:
+        """Match ID, source ID or title. Use avatars.by_id for an exact instance ID."""
         avatars = list(self.source_avatars)
         for avatar in avatars:
             if avatar.get("id") == title_or_id:

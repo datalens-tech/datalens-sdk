@@ -74,6 +74,12 @@ class DatasetField:
         if self.default_value is not None and not isinstance(self.default_value, (str, int, float, bool, tuple)):
             object.__setattr__(self, "default_value", _coerce_to_hashable(self.default_value))
 
+    @property
+    def valid(self) -> bool | None:
+        """Return the reported validity, or None when the field has no verdict."""
+        value = self.raw.get("valid")
+        return value if isinstance(value, bool) else None
+
 
 @dataclass(frozen=True, slots=True)
 class WizardLocalField:

@@ -4,6 +4,7 @@ import argparse
 import ast
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
+from dataclasses import MISSING, fields
 from enum import Enum
 import hashlib
 import json
@@ -11,7 +12,7 @@ import keyword
 from pathlib import Path
 import re
 import symtable
-from typing import Annotated, Literal, TypedDict, TypeVar, cast
+from typing import Annotated, Literal, TypedDict, TypeVar, cast, get_args, get_type_hints
 
 from pydantic import BaseModel, Field, TypeAdapter
 from pydantic_core import SchemaError
@@ -35,6 +36,9 @@ from datalens_sdk._runtime.wizard_structure import (
     WizardVisualizationStructure,
 )
 from datalens_sdk.api_version import API_VERSION
+from datalens_sdk.domain.dataset_rls import SavedRLSRule
+from datalens_sdk.domain.dataset_structure import DatasetJoin, DatasetJoinCondition, JoinOperand, SourceAvatar
+from datalens_sdk.domain.dataset_types import CalcMode
 from datalens_sdk.serialization.json_types import JsonValue, normalize_json_object, normalize_json_value
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -332,6 +336,11 @@ class DashboardContractMeta(TypedDict):
     schemas: dict[str, JsonValue]
 
 
+class DatasetReadContractMeta(TypedDict):
+    roots: list[str]
+    schemas: dict[str, JsonValue]
+
+
 class DatasetDataContractMeta(TypedDict):
     roots: list[str]
     schemas: dict[str, JsonValue]
@@ -461,6 +470,7 @@ class InstallationMetadata(TypedDict):
 class Metadata(TypedDict):
     installations: dict[str, InstallationMetadata]
     dashboard: NotRequired[DashboardContractMeta]
+    dataset_read: NotRequired[DatasetReadContractMeta]
     dataset_data: NotRequired[DatasetDataContractMeta]
     chart_data: NotRequired[ChartDataContractMeta]
     permissions: NotRequired[PermissionsContractMeta]
@@ -2193,6 +2203,265 @@ def build_entry_move_contract_meta(spec: Mapping[str, object]) -> EntryMoveContr
     }
 
 
+def _expect_dataset_read(path: str, actual: object, expected: object) -> None:
+    # Defaults must distinguish a missing key from null, and false from 0.
+    if actual != expected or type(actual) is not type(expected):
+        raise ValueError(f"{path}: expected {expected!r}, got {actual!r}")
+
+
+class _DatasetReadSchema:
+    """Follow only properties consumed by the typed views, keeping a diagnostic path."""
+
+    def __init__(
+        self,
+        schemas: dict[str, dict[str, object]],
+        value: object,
+        path: str,
+        kind: str | None = "object",
+        *,
+        nullable: bool = False,
+    ) -> None:
+        self.schemas = schemas
+        seen: set[str] = set()
+        siblings: dict[str, object] = {}
+        self.name: str | None = None
+        while isinstance(value, dict) and "$ref" in value:
+            self.name = _schema_ref_name(value, context=path)
+            if self.name in seen:
+                raise ValueError(f"{path}: expected an acyclic schema, got recursive reference to {self.name!r}")
+            for key, item in value.items():
+                if key == "$ref" or _wizard_schema_feature_state(key) is _WizardSchemaFeatureState.DOCUMENTATION_ONLY:
+                    continue
+                if key not in {"type", "readOnly", "default", "enum", "minLength", "maxLength", "minItems", "maxItems"}:
+                    raise ValueError(f"{path}.{key}: unsupported getDataset constraint next to $ref")
+                _expect_dataset_read(f"{path}.{key}", item, siblings.setdefault(key, item))
+            seen.add(self.name)
+            path = f"{path}.{self.name}"
+            value = schemas.get(self.name)
+        if not isinstance(value, dict):
+            raise ValueError(f"{path}: expected a {kind} schema, got {value!r}")
+        self.schema = _string_object_dict(value, context=path)
+        for key, item in siblings.items():
+            _expect_dataset_read(f"{path}.{key}", item, self.schema.setdefault(key, item))
+        self.path = path
+        types = self.schema.get("type")
+        actual_type = sorted(types, key=str) if isinstance(types, list) else types
+        if kind is None:
+            # Required wire-only properties such as managed_by have no domain counterpart.
+            variants = types if isinstance(types, list) else [types]
+            nullable = "null" in variants
+            kind = next((t for t in variants if isinstance(t, str) and t != "null"), None)
+            if kind not in ("string", "boolean", "integer", "number"):
+                raise ValueError(f"{path}.type: expected a scalar, got {types!r}")
+        _expect_dataset_read(f"{path}.type", actual_type, sorted([kind, "null"]) if nullable else kind)
+
+        # Only accept constraints we can carry through to the read DTO.
+        allowed = {"type", "readOnly"}
+        if kind == "object":
+            allowed.update(("properties", "required", "additionalProperties", "oneOf", "discriminator"))
+        elif kind == "array":
+            allowed.add("items")
+        else:
+            allowed.update(("default", "enum"))
+        bounds = {"string": ("minLength", "maxLength"), "array": ("minItems", "maxItems")}.get(kind, ())
+        for key, item in self.schema.items():
+            if key in bounds:
+                if type(item) is not int or item < 0:
+                    raise ValueError(f"{path}.{key}: expected a non-negative integer, got {item!r}")
+            elif (
+                key not in allowed
+                and _wizard_schema_feature_state(key) is not _WizardSchemaFeatureState.DOCUMENTATION_ONLY
+            ):
+                raise ValueError(f"{path}.{key}: unsupported getDataset constraint")
+
+    def child(self, key: str, kind: str = "object") -> _DatasetReadSchema:
+        return _DatasetReadSchema(self.schemas, self.schema.get(key), f"{self.path}.{key}", kind)
+
+    def field(
+        self,
+        name: str,
+        kind: str = "string",
+        *,
+        required: bool = False,
+        nullable: bool = False,
+        enum: Iterable[str] | None = None,
+        default: object = ...,
+    ) -> _DatasetReadSchema:
+        path = f"{self.path}.{name}"
+        properties = _string_object_dict(self.schema.get("properties"), context=f"{self.path}.properties")
+        required_fields = _string_list(self.schema.get("required", []), context=f"{self.path}.required")
+        _expect_dataset_read(f"{path}.required", name in required_fields, required)
+        node = _DatasetReadSchema(self.schemas, properties.get(name), path, kind, nullable=nullable)
+        _expect_dataset_read(f"{path}.default", node.schema.get("default", ...), default)
+        values = node.schema.get("enum")
+        actual_enum = sorted(values, key=str) if isinstance(values, list) else values
+        _expect_dataset_read(f"{path}.enum", actual_enum, sorted(enum) if enum is not None else None)
+        return node
+
+    def variants(self, key: str, *, tags: Iterable[str] | None = None) -> dict[str, _DatasetReadSchema]:
+        path = f"{self.path}.discriminator"
+        discriminator = _string_object_dict(self.schema.get("discriminator"), context=path)
+        _expect_dataset_read(f"{path}.propertyName", discriminator.get("propertyName"), key)
+        mapping = _string_mapping(discriminator.get("mapping"), context=f"{path}.mapping")
+        branches = self.schema.get("oneOf")
+        if not isinstance(branches, list) or not branches:
+            raise ValueError(f"{self.path}.oneOf: expected a list of schemas, got {branches!r}")
+        refs = [_schema_ref_name(branch, context=f"{self.path}.oneOf") for branch in branches]
+        mapped = [_schema_ref_name({"$ref": ref}, context=f"{path}.mapping.{tag}") for tag, ref in mapping.items()]
+        if tags is not None:
+            _expect_dataset_read(f"{path}.mapping", sorted(mapping), sorted(tags))
+            _expect_dataset_read(f"{path}.mapping", sorted(mapped), sorted(refs))
+        # Installation-specific source catalogs can expose a subset of oneOf.
+        elif not mapping or not set(mapped).issubset(refs):
+            raise ValueError(f"{path}.mapping: expected references into {refs!r}, got {mapped!r}")
+        # Resolve the actual oneOf branch so $ref siblings are not lost.
+        by_name = dict(zip(refs, branches, strict=True))
+        return {
+            tag: _DatasetReadSchema(self.schemas, by_name[_ref_name(ref)], f"{path}.mapping.{tag}")
+            for tag, ref in mapping.items()
+        }
+
+    def project(
+        self,
+        model: type[SourceAvatar | DatasetJoin | DatasetJoinCondition | SavedRLSRule | JoinOperand],
+        *,
+        nested: Mapping[str, object] | None = None,
+        subject: bool = False,
+    ) -> dict[str, object]:
+        """Select view fields from the response, keeping the wire schema and its required fields."""
+        properties = dict(nested or {})
+        hints = get_type_hints(model)
+        for field in fields(model):
+            name = field.name
+            if name in properties or (model is SavedRLSRule and name.startswith("subject_") != subject):
+                continue
+            hint = hints[name]
+            if type(None) in get_args(hint):
+                hint = get_args(hint)[0]
+            # The bucket key supplies a missing field_guid. Nullable strings in saved rules
+            # have explicit null defaults; other optional attributes may only be omitted.
+            nullable = model is SavedRLSRule and name in {"allowed_value", "field_guid", "subject_name"}
+            required = field.default is MISSING and not nullable
+            default: object = ...
+            if nullable:
+                default = None
+            elif not required and field.default is not None:
+                default = field.default
+            properties[name] = self.field(
+                name,
+                "boolean" if hint is bool else "string",
+                required=required,
+                nullable=nullable,
+                default=default,
+                enum=get_args(hint) or None,
+            ).schema
+        required_names = _string_list(self.schema.get("required", []), context=self.path)
+        for name in set(required_names) - properties.keys():
+            # Required wire-only fields (e.g. managed_by) must still be validated.
+            raw = _string_object_dict(self.schema.get("properties"), context=self.path)
+            properties[name] = _DatasetReadSchema(self.schemas, raw.get(name), f"{self.path}.{name}", kind=None).schema
+        return {**self.schema, "properties": properties}
+
+
+def build_dataset_read_contract_meta(spec: Mapping[str, object], *, installation: str = "") -> DatasetReadContractMeta:
+    """Extract the three lazily read sections from the actual getDataset response."""
+    path = installation
+    response: object = spec
+    for key in ("paths", "/rpc/getDataset", "post", "responses", "200", "content", "application/json", "schema"):
+        path = f"{path}.{key}" if path else key
+        if not isinstance(response, Mapping) or key not in response:
+            raise ValueError(f"{path}: expected a response schema path, got a missing key")
+        response = response[key]
+    root = _DatasetReadSchema(_schemas(spec), response, path)
+    dataset = root.field("dataset", "object", required=True)
+
+    schemas: dict[str, JsonValue] = {}
+
+    def component(name: str, schema: dict[str, object]) -> dict[str, str]:
+        normalized = _normalize_wizard_schema(schema)
+        if name in schemas:
+            _expect_dataset_read(f"{dataset.path}.{name}", normalized, schemas[name])
+        schemas[name] = normalized
+        return {"$ref": f"#/components/schemas/{name}"}
+
+    policies = dataset.field("rls2", "object")
+    entries = policies.child("additionalProperties", "array")
+    rule = entries.child("items")
+    subject = rule.field("subject", "object", required=True)
+    subject_ref = component("DatasetRLS2Subject", subject.project(SavedRLSRule, subject=True))
+    rule_ref = component("DatasetRLS2Rule", rule.project(SavedRLSRule, nested={"subject": subject_ref}))
+
+    avatars = dataset.field("source_avatars", "array")
+    avatar = avatars.child("items")
+    avatar_ref = component("DatasetSourceAvatar", avatar.project(SourceAvatar))
+
+    relations = dataset.field("avatar_relations", "array")
+    relation = relations.child("items")
+    conditions = relation.field("conditions", "array")
+    condition = conditions.child("items")
+    binary = condition.field("type", required=True, enum=("binary",))
+    sides: dict[str, object] = {"type": binary.schema}
+    operands = {get_args(get_type_hints(model)["calc_mode"])[0]: model for model in get_args(JoinOperand)}
+    for side in ("left", "right"):
+        part = condition.field(side, "object", required=True)
+        # The emitted union keeps only its branches. Shared requirements would be lost.
+        _expect_dataset_read(f"{part.path}.required", part.schema.get("required", []), [])
+        additional = part.schema.get("additionalProperties", True)
+        if additional is not True and additional != {}:
+            raise ValueError(f"{part.path}.additionalProperties: unsupported constraint on JOIN operand oneOf")
+        branches = []
+        for tag, operand in part.variants("calc_mode", tags=operands).items():
+            # Each branch lists all tags. Only the mapping identifies its actual literal.
+            tag_field = operand.field("calc_mode", required=True, enum=operands)
+            model = operands[tag]
+            branch = operand.project(model, nested={"calc_mode": {**tag_field.schema, "enum": [tag]}})
+            branches.append(component(f"Dataset{model.__name__}", branch))
+        # Pydantic 2.0 supports a nested plain union with distinct literal tags.
+        sides[side] = component("DatasetJoinOperand", {"oneOf": branches})
+
+    condition_ref = component("DatasetJoinCondition", condition.project(DatasetJoinCondition, nested=sides))
+    relation_ref = component(
+        "DatasetJoin",
+        relation.project(
+            DatasetJoin,
+            nested={"conditions": {**conditions.schema, "items": condition_ref}},
+        ),
+    )
+    component(
+        "DatasetSections",
+        {
+            "type": "object",
+            "properties": {
+                "rls2": {**policies.schema, "additionalProperties": {**entries.schema, "items": rule_ref}},
+                "source_avatars": {**avatars.schema, "items": avatar_ref},
+                "avatar_relations": {**relations.schema, "items": relation_ref},
+            },
+        },
+    )
+
+    # Source catalogs vary by installation. Check the existing views without emitting their full graphs.
+    fields = dataset.field("result_schema", "array").child("items")
+    for mode, field in fields.variants("calc_mode", tags=get_args(CalcMode)).items():
+        field.field("guid")
+        field.field("valid", "boolean", nullable=True)
+        if mode == "direct":
+            field.field("avatar_id", nullable=True)
+            field.field("source")
+
+    sources = dataset.field("sources", "array").child("items")
+    table_parameters = {"SQLParameters", "SchematizedParameters", "BigQueryTableParameters", "SnowFlakeTableParameters"}
+    for source in sources.variants("source_type").values():
+        source.field("id", required=True)
+        source.field("valid", "boolean", default=True)
+        parameters = source.field("parameters", "object")
+        properties = _string_object_dict(parameters.schema.get("properties", {}), context=parameters.path)
+        if parameters.name == "SubselectParameters" or "subsql" in properties:
+            parameters.field("subsql")
+        if parameters.name in table_parameters or "table_name" in properties:
+            parameters.field("table_name", nullable=True)
+    return {"roots": ["DatasetSections"], "schemas": schemas}
+
+
 def validate_dataset_update_mode_contract(spec: Mapping[str, object]) -> None:
     """Validate data.mode from the RPC exporter without changing downloaded specs.
 
@@ -3637,6 +3906,7 @@ def build_metadata(
     configs = tuple(rpc_namespace_configs)
     rpc_namespace_contracts: dict[str, tuple[str, RpcNamespaceContractMeta]] = {}
     dashboard_contracts: list[tuple[str, DashboardContractMeta]] = []
+    dataset_read_contracts: list[tuple[str, DatasetReadContractMeta]] = []
     dataset_data_contracts: list[tuple[str, DatasetDataContractMeta]] = []
     dataset_data_missing: list[str] = []
     chart_data_contracts: list[tuple[str, ChartDataContractMeta]] = []
@@ -3667,6 +3937,7 @@ def build_metadata(
             rpc_namespace_contracts[namespace] = (installation, contract)
         schemas = _schemas(spec)
         validate_dataset_update_mode_contract(spec)
+        dataset_read_contracts.append((installation, build_dataset_read_contract_meta(spec, installation=installation)))
         dashboard_contract = build_dashboard_contract_meta(spec)
         dashboard_contracts.append((installation, dashboard_contract))
         entry_revisions_contracts.append((installation, build_entry_revisions_contract_meta(spec)))
@@ -3743,6 +4014,14 @@ def build_metadata(
             _visualization_factory_methods(sorted(wizard_structure), family="Wizard").values()
         )
         out["installations"][installation] = installation_metadata
+    if dataset_read_contracts:
+        canonical_installation, canonical_dataset_read = dataset_read_contracts[0]
+        for installation, candidate in dataset_read_contracts[1:]:
+            if candidate != canonical_dataset_read:
+                raise ValueError(
+                    f"getDataset read schemas differ between {canonical_installation!r} and {installation!r}"
+                )
+        out["dataset_read"] = canonical_dataset_read
     if dashboard_contracts:
         canonical_installation, canonical_dashboard = dashboard_contracts[0]
         for installation, candidate in dashboard_contracts[1:]:
@@ -5987,6 +6266,18 @@ def _emit_entry_move_result_dto(metadata: Metadata) -> str:
     ).emit(("MoveEntryResultEntry",))
 
 
+def _emit_dataset_read_dto(metadata: Metadata) -> str:
+    contract = metadata.get("dataset_read")
+    if contract is None:
+        return ""
+    return _PydanticSchemaEmitter(
+        contract["schemas"],
+        read=True,
+        contract="getDataset",
+        use_schema_defaults=True,
+    ).emit(contract["roots"])
+
+
 def emit_dto(metadata: Metadata) -> str:
     installations = metadata["installations"]
     connectors = {name: sorted(info["connectors"]) for name, info in sorted(installations.items())}
@@ -6215,6 +6506,7 @@ class DatasetReadDTO(BaseModel):
         return value
 
 
+{_emit_dataset_read_dto(metadata)}
 {permissions_dto_block}
 {dataset_data_dto_block}
 {chart_data_dto_block}

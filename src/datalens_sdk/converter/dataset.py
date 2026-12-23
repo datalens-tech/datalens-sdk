@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol, cast
 from uuid import uuid4
+
+from pydantic import ValidationError
 
 from datalens_sdk._generated import dto as generated_dto
 from datalens_sdk.converter._dataset_policy import with_supported_rls2_state
@@ -35,6 +38,7 @@ from datalens_sdk.domain.fields import FieldsProxy
 from datalens_sdk.domain.ports import DatasetOperations
 from datalens_sdk.domain.specs.dataset import DatasetCreateSpec, DatasetUpdateSpec
 from datalens_sdk.domain.specs.raw_resource import RawCreateSpec, RawReplaceSpec
+from datalens_sdk.errors import DataLensValidationError
 from datalens_sdk.serialization.artifacts import DatasetSnapshotView
 from datalens_sdk.serialization.json_types import JsonValue, normalize_json_object
 
@@ -110,6 +114,10 @@ class DatasetReadDTOClass(Protocol):
     def model_validate(self, obj: object) -> DatasetReadDTOProtocol: ...
 
 
+class DatasetSectionsReadDTOClass(Protocol):
+    def model_validate(self, obj: object) -> object: ...
+
+
 class DatasetUpdateDataDTOClass(Protocol):
     def __call__(
         self,
@@ -133,12 +141,81 @@ class DatasetDtoModule(Protocol):
     DatasetContentDTO: DatasetContentDTOClass
     DatasetCreateDTO: DatasetCreateDTOClass
     DatasetReadDTO: DatasetReadDTOClass
+    DatasetSectionsReadDTO: DatasetSectionsReadDTOClass
     DatasetUpdateDataDTO: DatasetUpdateDataDTOClass
     DatasetUpdateDTO: DatasetUpdateDTOClass
 
 
 def _dto_module(dto_module: DatasetDtoModule | None) -> DatasetDtoModule:
     return cast(DatasetDtoModule, generated_dto if dto_module is None else dto_module)
+
+
+def _section_error(exc: ValidationError) -> str:
+    errors = exc.errors()
+    first = errors[0]
+    loc = first["loc"]
+    match loc:
+        case ("avatar_relations", _, "conditions", _, "left" | "right", _, *_):
+            operand = loc[:5]
+        case _:
+            return f"{'.'.join(map(str, loc))}: {first['msg']}"
+
+    # Pydantic reports every branch of the plain union. Only the matching branch
+    # has no calc_mode error. Ignore failures from other operands in the section.
+    path = ".".join(map(str, operand))
+    failures = [item for item in errors if item["loc"][:-2] == operand]
+    if not failures:
+        return f"{path}: expected a JOIN operand object"
+    mismatched = {item["loc"][-2] for item in failures if item["loc"][-1] == "calc_mode"}
+    for item in failures:
+        branch, field = item["loc"][-2:]
+        if branch not in mismatched:
+            return f"{path}.{field}: {item['msg']}"
+    return f"{path}.calc_mode: missing or unsupported JOIN operand type"
+
+
+# Keep legacy projections usable, but mark any loss of structure on the value
+# itself. Replacing it, even with an empty dict or tuple, clears the error.
+class _InvalidRules(dict[str, object]):
+    """Empty fallback for a present, non-object rls2."""
+
+
+class _IncompleteItems(tuple[Mapping[str, object], ...]):
+    """Retained objects and the first dropped index, or None for a non-array."""
+
+    invalid_index: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _DatasetSectionValidator:
+    model: DatasetSectionsReadDTOClass
+
+    def _validate(self, section: str, value: object) -> None:
+        try:
+            self.model.model_validate({section: value})
+            return
+        except ValidationError as exc:
+            reason = _section_error(exc)
+        # Keep raw input out of the exception chain.
+        raise DataLensValidationError(f"Invalid dataset {reason}")
+
+    def validate_rules(self, entries: Mapping[str, object]) -> None:
+        if isinstance(entries, _InvalidRules):
+            raise DataLensValidationError("Invalid dataset rls2: expected an object")
+        self._validate("rls2", dict(entries))
+
+    def _validate_items(self, section: str, items: Sequence[Mapping[str, object]]) -> None:
+        if isinstance(items, _IncompleteItems):
+            if items.invalid_index is None:
+                raise DataLensValidationError(f"Invalid dataset {section}: expected an array")
+            raise DataLensValidationError(f"Invalid dataset {section}.{items.invalid_index}: expected an object")
+        self._validate(section, list(items))
+
+    def validate_avatars(self, items: Sequence[Mapping[str, object]]) -> None:
+        self._validate_items("source_avatars", items)
+
+    def validate_joins(self, items: Sequence[Mapping[str, object]]) -> None:
+        self._validate_items("avatar_relations", items)
 
 
 def _dict_with_string_keys(value: object) -> dict[str, object]:
@@ -182,6 +259,17 @@ def _list_of_mappings(value: object) -> tuple[Mapping[str, object], ...]:
     if not isinstance(value, list):
         return ()
     return tuple(_dict_with_string_keys(item) for item in value if isinstance(item, Mapping))
+
+
+def _section_items(value: object) -> tuple[Mapping[str, object], ...]:
+    if not isinstance(value, list):
+        return _IncompleteItems()
+    items = _list_of_mappings(value)
+    if len(items) == len(value):
+        return items
+    partial = _IncompleteItems(items)
+    partial.invalid_index = next(i for i, item in enumerate(value) if not isinstance(item, Mapping))
+    return partial
 
 
 def _raw_schema(value: object) -> tuple[RawSchemaColumnPayload, ...]:
@@ -418,7 +506,8 @@ class DatasetConverter:
                         valid=bool(source_data.get("valid", True)),
                     )
                 )
-        rls2 = _dict_with_string_keys(dataset.get("rls2"))
+        raw_rules = dataset.get("rls2", {})
+        rls2 = _dict_with_string_keys(raw_rules) if isinstance(raw_rules, Mapping) else _InvalidRules()
         key = _optional_str(data.get("key"))
         domain_location = resolve_entry_location_from_api_fields(
             dir_path=_optional_str(data.get("dir_path")),
@@ -434,8 +523,8 @@ class DatasetConverter:
             description=str(dataset.get("description") or ""),
             location=domain_location,
             sources=SourcesProxy(sources),
-            source_avatars=_list_of_mappings(dataset.get("source_avatars")),
-            avatar_relations=_list_of_mappings(dataset.get("avatar_relations")),
+            source_avatars=_section_items(dataset.get("source_avatars", [])),
+            avatar_relations=_section_items(dataset.get("avatar_relations", [])),
             result_schema=_list_of_mappings(dataset.get("result_schema")),
             obligatory_filters=_list_of_mappings(dataset.get("obligatory_filters")),
             rls2=rls2,
@@ -449,6 +538,7 @@ class DatasetConverter:
             rev_id=_optional_str(data.get("revId")),
             saved_id=_optional_str(data.get("savedId")),
             _operations=operations,
+            _section_validator=_DatasetSectionValidator(generated.DatasetSectionsReadDTO),
         )
 
     @staticmethod

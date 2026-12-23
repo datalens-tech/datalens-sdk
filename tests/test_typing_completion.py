@@ -890,6 +890,33 @@ def test_yacloud_client_namespaces_are_visible_to_static_tools() -> None:
     assert_type(dataset.fields, FieldsProxy)
     assert_type(dataset.parameters, FieldsProxy)
     assert_type(dataset.find_source_avatar("source-1"), Mapping[str, object] | None)
+    if TYPE_CHECKING:
+        assert_type(dataset.rls_rules, Mapping[str, tuple[sdk.SavedRLSRule, ...]])
+        rule = dataset.rls_rules["guid"][0]
+        assert_type(rule.subject_type, sdk.SavedRLSSubjectType | None)
+        assert_type(rule.pattern_type, sdk.RLSPatternType)
+        assert_type(dataset.fields[0].valid, bool | None)
+        assert_type(dataset.avatars, sdk.AvatarsProxy)
+        avatar = assert_type(dataset.avatars.by_id("avatar"), sdk.SourceAvatar)
+        assert_type(avatar.valid, bool | None)
+        if avatar.source_id is not None:
+            source = assert_type(dataset.sources.by_id(avatar.source_id), sdk.Source)
+            assert_type(source.table_name, str | None)
+            assert_type(source.subsql, str | None)
+        assert_type(dataset.joins, sdk.JoinsProxy)
+        assert_type(dataset.joins.for_avatar(avatar.id), tuple[sdk.DatasetJoin, ...])
+        for join in dataset.joins:
+            assert_type(join.join_type, sdk.JoinType | None)
+            assert_type(join.conditions, tuple[sdk.DatasetJoinCondition, ...])
+            for condition in join.conditions:
+                assert_type(condition.operator, sdk.JoinOperator)
+                operand = assert_type(condition.left, sdk.JoinOperand)
+                if operand.calc_mode == "direct":
+                    assert_type(operand.source, str)
+                elif operand.calc_mode == "formula":
+                    assert_type(operand.formula, str)
+                else:
+                    assert_type(operand.field_id, str)
     assert_type(dataset.update, DatasetUpdate)
     assert_type(dataset.update.clear_rls(), DatasetUpdate)
     assert_type(dataset.update.clear_rls().add_rls(field="region", subject_id="user-1"), DatasetUpdate)
