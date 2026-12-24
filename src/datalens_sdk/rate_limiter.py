@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from http import HTTPStatus
 import math
 import re
@@ -20,6 +21,18 @@ def _reset_seconds(value: str) -> float | None:
         return None
     seconds = float(value)
     return seconds if math.isfinite(seconds) else None
+
+
+@dataclass(slots=True)
+class _Admission:
+    deadline: float
+    not_before: float
+    reserve: float
+    queued: bool = False
+
+    def allows(self, start: float) -> bool:
+        # An immediate first render can use an explicitly short user timeout.
+        return start < self.deadline and (not self.queued or self.deadline - start >= self.reserve)
 
 
 class RateLimiter:
@@ -44,32 +57,35 @@ class RateLimiter:
         # Keyed by the last start allowed before each reset, independent of response order.
         self._windows: dict[int, float] = {}
 
-    def _wait(self, *, deadline: float, not_before: float, reserve: float) -> bool:
+    def _wait(self, admission: _Admission) -> bool:
         """Wait before authentication, without reserving a slot."""
-        queued = False
         while True:
             with self._lock:
                 now = time.perf_counter()
-                start = max(now, self._next_start, not_before)
-                queued = queued or start > now
-                if start >= deadline or (queued and deadline - start < reserve):
+                start = max(now, self._next_start, admission.not_before)
+                if start > now:
+                    admission.queued = True
+                if not admission.allows(start):
                     return False
                 if start == now:
                     return True
             # A concurrent response can extend the wait while we sleep.
             time.sleep(start - now)
 
-    def _try_acquire(self, *, deadline: float) -> int | None:
+    def _try_acquire(self, admission: _Admission) -> tuple[int, float] | None:
         """Claim a slot only if the authenticated request can be sent now."""
         with self._lock:
             now = time.perf_counter()
-            if now >= deadline or now < self._next_start:
+            if now < self._next_start:
+                admission.queued = True
+                return None
+            if not admission.allows(now):
                 return None
             self._sequence += 1
             self._in_flight[self._sequence] = len(self._in_flight)
             reset = self._windows.pop(self._sequence, 0.0)
             self._next_start = max(now + self._interval, reset)
-            return self._sequence
+            return self._sequence, admission.deadline - now
 
     def _finish(self, sequence: int) -> None:
         """Release tracking after a failed send without refunding its slot."""

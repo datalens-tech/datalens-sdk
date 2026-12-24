@@ -166,12 +166,15 @@ def test_auth_rebuilt_rpc_uses_quota_but_token_exchange_does_not() -> None:
     class Auth(httpx.Auth):
         def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
             yield httpx.Request("POST", "https://auth.test/token", extensions=request.extensions)
-            yield httpx.Request(request.method, request.url, headers=request.headers, content=request.content)
+            url = request.url.copy_add_param("signature", "signed-query")
+            yield httpx.Request(request.method, url, headers=request.headers, content=request.content)
 
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append((request.url.path, time.time()))
         if request.url.path == "/token":
             return httpx.Response(200, headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "90"})
+        if request.url.path == "/rpc/modifyPermissions":
+            raise httpx.ReadTimeout("interrupted")
         return httpx.Response(200, json={})
 
     with dl.DataLensHTTPClient(
@@ -182,9 +185,11 @@ def test_auth_rebuilt_rpc_uses_quota_but_token_exchange_does_not() -> None:
         transport=httpx.MockTransport(handle),
         rate_limiter=dl.RateLimiter(max_rps=1),
     ) as client:
-        for _ in range(2):
-            assert client.post_json_with_metadata("/rpc/getDashboard", {}).attempts == 1
-    assert calls == [("/token", 0), ("/rpc/getDashboard", 0), ("/token", 1), ("/rpc/getDashboard", 1)]
+        assert client.post_json_with_metadata("/rpc/getDashboard", {}).attempts == 1
+        with pytest.raises(dl.DataLensTransportError) as error:
+            client.post_json("/rpc/modifyPermissions", {})
+    assert error.value.attempts == 1
+    assert calls == [("/token", 0), ("/rpc/getDashboard", 0), ("/token", 1), ("/rpc/modifyPermissions", 1)]
 
 
 def test_digest_challenge_continues_without_restarting_the_first_send() -> None:

@@ -415,3 +415,63 @@ def test_finished_sends_do_not_reduce_a_subsequent_quota(clock: Clock, transport
             client.post_json("/rpc/getDashboard", {})
 
     assert starts == [0, 0.125, 0.25, 12.125]
+
+
+def test_slow_hook_after_queued_screenshot_wait_cannot_use_the_render_reserve(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    renders: list[float] = []
+
+    def slow_hook(request: httpx.Request | httpx.Response) -> None:
+        if renders:
+            clock.sleep(0.6)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rpc/getDashScreenshot":
+            renders.append(clock.now)
+            return httpx.Response(429, headers={"Retry-After": "2", "RateLimit-Reset": "3.8", "x-request-id": "render"})
+        return httpx.Response(200, json={"entry": {"entryId": "dash-1", "key": "/Reports/Sales", "data": {}}})
+
+    with dl.DataLensClientYC(
+        auth=None,
+        transport=httpx.MockTransport(handle),
+        event_hooks={"request": [slow_hook]},
+        rate_limiter=dl.RateLimiter(max_rps=8),
+    ) as client:
+        dashboard = client.get.dashboard(by_id="dash-1")
+        with pytest.raises(dl.RateLimitError) as error:
+            dashboard.screenshot(timeout=5)
+    assert error.value.context.request_id == "render"
+    assert renders == [0.125]
+
+
+def test_expired_admission_does_not_spend_the_last_quota_slot(clock: Clock) -> None:
+    starts: list[float] = []
+    hooks = 0
+
+    def expire(request: httpx.Request | httpx.Response) -> None:
+        nonlocal hooks
+        hooks += 1
+        if hooks == 2:
+            clock.sleep(1)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        starts.append(clock.now)
+        return httpx.Response(200, headers={"RateLimit-Remaining": "1", "RateLimit-Reset": "60"}, json={})
+
+    with dl.DataLensHTTPClient(
+        installation="enterprise",
+        sdk_version="test",
+        base_url="https://datalens.test",
+        transport=httpx.MockTransport(handle),
+        event_hooks={"request": [expire]},
+        rate_limiter=dl.RateLimiter(max_rps=8),
+    ) as client:
+        policy = dl.RetryPolicy(total_timeout=1)
+        client.post_json("/rpc/getDashboard", {})
+        with pytest.raises(dl.DataLensTransportError) as skipped:
+            client.post_json("/rpc/getDashboard", {}, retry_policy=policy)
+        assert skipped.value.attempts == 0
+        client.post_json("/rpc/getDashboard", {}, retry_policy=policy)
+    assert starts == [0, 1.125]

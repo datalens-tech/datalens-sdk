@@ -26,7 +26,7 @@ from datalens_sdk.errors import (
     DataLensTransportError,
     translate_invalid_response_error,
 )
-from datalens_sdk.rate_limiter import RateLimiter
+from datalens_sdk.rate_limiter import RateLimiter, _Admission
 
 LOGGER = logging.getLogger(__name__)
 
@@ -263,9 +263,7 @@ class _AdmissionTimeout(DataLensTransportError):
 class _AttemptTiming:
     """Keep the server hint even if reading the response body fails."""
 
-    deadline: float
-    not_before: float
-    reserve: float
+    admission: _Admission
     sends: int = 0
     sequence: int = 0
     received_at: float = 0.0
@@ -394,17 +392,12 @@ class DataLensHTTPClient:
         timing = request.extensions.get("datalens.timing")
         if not isinstance(timing, _AttemptTiming):
             return
-        while (sequence := self._rate_limiter._try_acquire(deadline=timing.deadline)) is None:
+        while (slot := self._rate_limiter._try_acquire(timing.admission)) is None:
             # Restart an unsent request with fresh credentials. Once HTTPX has sent
             # a challenge request, we must continue the same auth flow or stop.
-            if not timing.sends or not self._rate_limiter._wait(
-                deadline=timing.deadline, not_before=timing.not_before, reserve=timing.reserve
-            ):
+            if not timing.sends or not self._rate_limiter._wait(timing.admission):
                 raise _SlotUnavailable
-        timing.sequence = sequence
-        remaining = timing.deadline - time.perf_counter()
-        if remaining <= 0:
-            raise _SlotUnavailable
+        timing.sequence, remaining = slot
         timing.sends += 1
         for phase, limit in request.extensions["timeout"].items():
             request.extensions["timeout"][phase] = min(limit, remaining) if limit is not None else remaining
@@ -430,9 +423,7 @@ class DataLensHTTPClient:
         limiter = self._rate_limiter
         # Resolve both waits before authentication. Another caller can claim the
         # slot during auth, so the final hook must still check it under the lock.
-        while limiter is None or limiter._wait(
-            deadline=timing.deadline, not_before=timing.not_before, reserve=timing.reserve
-        ):
+        while limiter is None or limiter._wait(timing.admission):
             try:
                 return self._client.post(path, json=dict(body), timeout=timeout, extensions={"datalens.timing": timing})
             except _SlotUnavailable:
@@ -465,7 +456,7 @@ class DataLensHTTPClient:
             delay = timing.retry_delay(policy, iteration, now) if timing is not None else 0.0
             if iteration > 1 and delay >= deadline - now:
                 break
-            timing = _AttemptTiming(deadline, now + delay, reserve)
+            timing = _AttemptTiming(_Admission(deadline, now + delay, reserve))
             remaining = budget
             if self._rate_limiter is None and attempts:
                 if delay > 0:
