@@ -52,9 +52,6 @@ be absent from the configuration the server executes.
 
 ## Selecting a revision
 
-Yandex Cloud and the Enterprise 26.11.0 candidate support revision selection.
-For Enterprise 26.10.0, omit `branch` and `rev_id`.
-
 ```python
 result = client.data.get_dataset_data(
     dataset_id=dataset.id,

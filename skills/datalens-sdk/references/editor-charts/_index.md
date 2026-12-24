@@ -109,7 +109,7 @@ Every listed tab method is available on both create and update for that
 `wire_type`. All accept `str`. Pass `None` to `activities` to omit that tab
 from the replacement payload.
 
-| Factory | `chart.wire_type` | Use for | SDK tab methods on both installations | Additional tabs on Yandex Cloud and Enterprise 26.11.0 | Renderer leaf |
+| Factory | `chart.wire_type` | Use for | SDK tab methods on both installations | Additional tabs when supported by the installation | Renderer leaf |
 |---|---|---|---|---|---|
 | `advanced_chart` | `advanced-chart_node` | custom HTML or SVG | `controls`, `meta`, `params`, `prepare`, `sources` | `activities` | [advanced-chart.md](advanced-chart.md) |
 | `gravity_charts` | `d3_node` | general charts | `activities`, `config`, `controls`, `meta`, `params`, `prepare`, `sources` | | [gravity-charts.md](gravity-charts.md) |

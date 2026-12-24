@@ -63,8 +63,10 @@ with DataLensClientEnterprise(base_url="https://datalens.example.com") as client
     print(workbook.name)
 ```
 
-The bundled Enterprise client targets the 26.11.0 candidate. Use workbooks for
-charts and dashboards. Check `client.capabilities["namespaces"]` before using
+Each SDK release is compatible with the latest DataLens Enterprise release.
+The Enterprise distribution includes the compatible SDK.
+
+Use workbooks for Enterprise charts and dashboards. Check `client.capabilities["namespaces"]` before using
 folder or HTML page operations.
 
 ## Authentication
@@ -433,8 +435,7 @@ nox -s update-specs -- enterprise
 Enterprise downloads default to [staging](https://staging.enterprise.dev.datalens.tech/api/docs/swagger/json)
 so SDK development can start before an Enterprise release. Choose the
 [release environment](https://enterprise.dev.datalens.tech/api/docs/swagger/json)
-to target the latest deployed release tag. Verify the deployed version if
-you need an exact match with a published distribution.
+to refresh the specification from the latest deployed release tag.
 
 ```bash
 nox -s update-specs -- enterprise --enterprise-source staging
