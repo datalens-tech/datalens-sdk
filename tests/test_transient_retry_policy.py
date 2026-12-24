@@ -18,6 +18,7 @@ def test_dashboard_rename_retries_only_the_follow_up_read(
 ) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: 0.0)
     requests: list[httpx.Request] = []
     responses = [
         _dashboard("Sales"),

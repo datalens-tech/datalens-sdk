@@ -235,6 +235,27 @@ def _legacy_json_response(
     return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
+@dataclass(slots=True)
+class _AttemptTiming:
+    """Keep the server hint even if reading the response body fails."""
+
+    retry_after: float | None = None
+    retry_at: float | None = None
+
+    def observe(self, response: httpx.Response) -> None:
+        received_at = time.perf_counter()
+        self.retry_after = retry_after_seconds(response.headers.get("retry-after"))
+        self.retry_at = None
+        if self.retry_after is not None and response.status_code in (
+            HTTPStatus.TOO_MANY_REQUESTS,
+            HTTPStatus.SERVICE_UNAVAILABLE,
+        ):
+            self.retry_at = received_at + self.retry_after
+
+    def remaining_delay(self, now: float) -> float | None:
+        return None if self.retry_at is None else max(0.0, self.retry_at - now)
+
+
 class DataLensHTTPClient:
     """Thin synchronous transport shared by the DataLens API namespaces."""
 
@@ -264,6 +285,13 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
+        # HTTPX runs response hooks after headers and before buffering the body.
+        self._client.event_hooks["response"].insert(0, self._observe_response)
+
+    @staticmethod
+    def _observe_response(response: httpx.Response) -> None:
+        timing: _AttemptTiming = response.request.extensions["datalens.timing"]
+        timing.observe(response)
 
     def close(self) -> None:
         self._client.close()
@@ -299,10 +327,11 @@ class DataLensHTTPClient:
         policy: RetryPolicy,
         attempt: int,
         deadline: float,
-        retry_after: float | None = None,
+        timing: _AttemptTiming,
     ) -> httpx.Timeout | None:
-        delay = policy.backoff_before_attempt(attempt, retry_after=retry_after)
-        remaining = deadline - time.perf_counter()
+        now = time.perf_counter()
+        delay = policy.backoff_before_attempt(attempt, retry_after=timing.remaining_delay(now))
+        remaining = deadline - now
         if delay >= remaining:
             return None
         if delay > 0:
@@ -335,7 +364,8 @@ class DataLensHTTPClient:
         context.request_id = response.headers.get("x-request-id")
         context.request_method = response.request.method
         context.attempts = attempts
-        context.retry_after = retry_after_seconds(response.headers.get("retry-after"))
+        timing: _AttemptTiming = response.request.extensions["datalens.timing"]
+        context.retry_after = timing.retry_after
         return DataLensAPIError(context)
 
     @classmethod
@@ -430,8 +460,11 @@ class DataLensHTTPClient:
                 url,
                 attempt,
             )
+            timing = _AttemptTiming()
             try:
-                response = self._client.post(path, json=dict(body), timeout=attempt_timeout)
+                response = self._client.post(
+                    path, json=dict(body), timeout=attempt_timeout, extensions={"datalens.timing": timing}
+                )
             except httpx.TransportError as exc:
                 duration = time.perf_counter() - started
                 next_timeout = None
@@ -440,6 +473,7 @@ class DataLensHTTPClient:
                         policy=retry_policy,
                         attempt=attempt + 1,
                         deadline=deadline,
+                        timing=timing,
                     )
                 if next_timeout is not None:
                     LOGGER.warning(
@@ -491,9 +525,7 @@ class DataLensHTTPClient:
                     policy=retry_policy,
                     attempt=attempt + 1,
                     deadline=deadline,
-                    retry_after=retry_after_seconds(response.headers.get("retry-after"))
-                    if response.status_code in (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE)
-                    else None,
+                    timing=timing,
                 )
             if next_timeout is not None:
                 LOGGER.warning(

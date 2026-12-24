@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 import logging
 import ssl
 
@@ -105,6 +105,7 @@ def test_retry_after_is_a_minimum_even_above_the_backoff_cap(
 ) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr("datalens_sdk.http.time.time", lambda: 0.0)
+    monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: 0.0)
     monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
     responses = [
         httpx.Response(status, headers={"Retry-After": retry_after}),
@@ -120,6 +121,53 @@ def test_retry_after_is_a_minimum_even_above_the_backoff_cap(
         assert DatasetAPI(client).get("dataset-1")["id"] == "dataset-1"
 
     assert sleeps == [24.0]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("retry_after", ["24", "Thu, 01 Jan 1970 00:00:24 GMT"])
+@pytest.mark.parametrize(("body_delay", "interrupted"), [(3.0, False), (23.0, False), (3.0, True)])
+def test_retry_after_includes_response_hooks_and_body_reads(
+    monkeypatch: pytest.MonkeyPatch, status: int, retry_after: str, body_delay: float, interrupted: bool
+) -> None:
+    now = 0.0
+    starts: list[float] = []
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def on_response(response: httpx.Request | httpx.Response) -> None:
+        if len(starts) == 1:
+            advance(2.0)
+
+    def body() -> Iterator[bytes]:
+        advance(body_delay)
+        if interrupted:
+            raise httpx.ReadError("interrupted after headers")
+        yield b"{}"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        starts.append(now)
+        if len(starts) == 1:
+            return httpx.Response(status, headers={"Retry-After": retry_after}, content=body())
+        assert request.extensions["timeout"]["read"] == 27.0 - now
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: now)
+    # A wall-clock adjustment after the headers must not move an HTTP-date deadline.
+    monkeypatch.setattr("datalens_sdk.http.time.time", lambda: 0.0)
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", advance)
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        transport=httpx.MockTransport(handle),
+        event_hooks={"response": [on_response]},
+        transient_retry_policy=RetryPolicy(max_attempts=2, total_timeout=27, jitter="none"),
+    ) as client:
+        DatasetAPI(client).get("dataset-1")
+
+    assert starts == [0.0, max(24.0, 2.0 + body_delay)]
 
 
 @pytest.mark.parametrize("header", [None, "-1", "later", "nan", "inf"])
@@ -160,14 +208,25 @@ def test_retry_after_can_be_ignored_and_jitter_disabled() -> None:
     assert policy.backoff_before_attempt(3, retry_after=9) == 10
 
 
-def test_retry_after_outside_the_budget_preserves_the_original_error(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("header", ["100", "Thu, 01 Jan 1970 00:01:40 GMT"])
+def test_retry_after_outside_the_budget_preserves_the_original_error(
+    monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    now = 0.0
+
+    def on_response(response: httpx.Request | httpx.Response) -> None:
+        nonlocal now
+        now += 5.0
+
     def handle(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             429,
-            headers={"Retry-After": "100", "x-request-id": "limited"},
+            headers={"Retry-After": header, "x-request-id": "limited"},
             json={"code": "ERR.RATE_LIMIT", "message": "slow down"},
         )
 
+    monkeypatch.setattr("datalens_sdk.http.time.time", lambda: now)
+    monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: now)
     monkeypatch.setattr("datalens_sdk.http.time.sleep", lambda delay: pytest.fail("unexpected sleep"))
     with (
         DataLensHTTPClient(
@@ -175,6 +234,7 @@ def test_retry_after_outside_the_budget_preserves_the_original_error(monkeypatch
             sdk_version="test",
             base_url="https://example.test",
             transport=httpx.MockTransport(handle),
+            event_hooks={"response": [on_response]},
         ) as client,
         pytest.raises(RateLimitError) as raised,
     ):
