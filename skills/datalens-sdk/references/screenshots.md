@@ -169,7 +169,9 @@ link.
 Yandex Cloud currently accepts 3 screenshots per minute for charts and 3 per
 minute for dashboards. `get_temp_s3_url()` counts as one. When the server
 answers that the limit is reached, the SDK waits for the time the server names
-and sends the request again, as long as that wait fits in `timeout`. A fourth
+and sends the request again, as long as that wait fits in `timeout`. The client
+counts the delay from receipt of the response headers. Time spent in response
+hooks or reading the body counts toward the wait. A fourth
 screenshot in a row can therefore take up to a minute longer. When the wait
 does not fit, or the server names none, the call fails with `RateLimitError`;
 `error.context.retry_after` holds the named seconds. Do not add your own retry

@@ -12,7 +12,8 @@
   To retain the old local delays use `max_attempts=3`, `backoff_factor=0.1`,
   `max_backoff=1` and `jitter="none"`. Set `respect_retry_after=False` to
   ignore server delays or customize `retryable_status_codes` if needed.
-  Mutations keep their single attempt and screenshots keep their render policy.
+  Ordinary writes keep their single attempt. Screenshots count the 429 wait
+  from receipt of the headers and never repeat a started render.
 
 ## 3.4.0 - 2026-12-16
 
