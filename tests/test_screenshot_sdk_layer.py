@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 import json
 from pathlib import Path
 import time
@@ -443,6 +444,81 @@ def rate_limited(retry_after: str | None, *, wrapped: bool = False) -> httpx.Res
     return httpx.Response(429, headers=headers, json={"message": message})
 
 
+@pytest.mark.parametrize(("delay", "expected"), [(1, [0.0, 1.0]), (10, [0.0])])
+def test_overridden_screenshot_post_keeps_local_wait_and_deadline(
+    monkeypatch: pytest.MonkeyPatch, delay: int, expected: list[float]
+) -> None:
+    now = 0.0
+    sends: list[float] = []
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    class Injected(DataLensHTTPClient):
+        def post_json_object(
+            self,
+            path: str,
+            body: Mapping[str, object],
+            *,
+            retry_policy: RetryPolicy = dl.DEFAULT_RETRY_POLICY,
+            accept_response: dl.ResponseAcceptancePredicate | None = None,
+        ) -> dict[str, object]:
+            sends.append(now)
+            assert len(sends) <= 2
+            raise dl.RateLimitError(dl.APIErrorContext(429, None, "rejected", retry_after=delay))
+
+    monkeypatch.setattr(time, "perf_counter", lambda: now)
+    monkeypatch.setattr(time, "sleep", advance)
+    with (
+        Injected(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            rate_limiter=dl.RateLimiter(max_rps=8),
+            transport=httpx.MockTransport(lambda request: pytest.fail("unexpected request")),
+        ) as client,
+        pytest.raises(dl.RateLimitError),
+    ):
+        ScreenshotService(api=ScreenshotAPI(client)).get_screenshot(
+            ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", timeout=2)
+        )
+    assert sends == expected
+
+
+def test_nested_rate_limit_from_response_hook_never_replays_a_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda delay: pytest.fail("unexpected retry"))
+    paths: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/rpc/nested":
+            return httpx.Response(429, headers={"Retry-After": "1", "x-request-id": "nested"})
+        return httpx.Response(200, json={"data": PNG_BASE64})
+
+    def hook(response: httpx.Request | httpx.Response) -> None:
+        nested.post_json("/rpc/nested", {})
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud", sdk_version="test", base_url="https://test", transport=httpx.MockTransport(handle)
+        ) as nested,
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            transport=httpx.MockTransport(handle),
+            event_hooks={"response": [hook]},
+        ) as client,
+        pytest.raises(dl.RateLimitError) as raised,
+    ):
+        ScreenshotService(api=ScreenshotAPI(client)).get_screenshot(
+            ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1")
+        )
+    assert paths == ["/rpc/getChartScreenshot", "/rpc/nested"]
+    assert raised.value.context.request_id == "nested"
+
+
 @pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize(("retry_after", "expected_wait"), [("7", 7.0), ("0", 1.0)])
 def test_screenshot_waits_out_the_rate_limit_named_by_the_server(
@@ -558,13 +634,9 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_is_unknown_or_leaves_n
 
 
 def test_screenshot_raises_rate_limit_error_when_the_wait_overruns_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = iter([0.0, 0.0, 3.0])
     sleeps: list[float] = []
-    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
-    monkeypatch.setattr(
-        "datalens_sdk.api.screenshot.time",
-        SimpleNamespace(perf_counter=clock.__next__, sleep=sleeps.append),
-    )
+    monkeypatch.setattr(time, "perf_counter", lambda: 3.0 if sleeps else 0.0)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     recorder = RecordedTransport(
         screenshot_routes(
             "/rpc/getDashScreenshot",

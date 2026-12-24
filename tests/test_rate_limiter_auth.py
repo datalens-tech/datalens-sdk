@@ -92,6 +92,33 @@ def test_write_reauthenticates_if_another_client_starts_a_cooldown_during_auth()
     assert error.value.context.attempts == 1
 
 
+def test_nested_rpc_in_request_hook_does_not_replay_the_hook() -> None:
+    limiter = dl.RateLimiter(max_rps=1)
+    sends: list[tuple[str, float]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append((request.url.path, time.time()))
+        return httpx.Response(200, json={})
+
+    def preflight(request: httpx.Request | httpx.Response) -> None:
+        other.post_json("/rpc/preflight", {})
+
+    def client(hooks: list[Callable[[httpx.Request | httpx.Response], object]]) -> dl.DataLensHTTPClient:
+        return dl.DataLensHTTPClient(
+            installation="enterprise",
+            sdk_version="test",
+            base_url="https://datalens.test",
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter,
+            event_hooks={"request": hooks},
+        )
+
+    with client([]) as other, client([preflight]) as outer:
+        outer.post_json("/rpc/modifyPermissions", {}, retry_policy=dl.RetryPolicy(total_timeout=3))
+
+    assert sends == [("/rpc/preflight", 0), ("/rpc/modifyPermissions", 1)]
+
+
 def test_auth_timeout_does_not_discard_503_retry_deadline() -> None:
     starts: list[float] = []
     auth_times: list[float] = []

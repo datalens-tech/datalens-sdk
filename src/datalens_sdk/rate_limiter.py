@@ -37,6 +37,7 @@ class RateLimiter:
             raise ValueError("max_rps must be a finite positive number")
         self._condition = Condition()
         self._next_start = 0.0
+        self._cooldown = 0.0
         self._preparing: int | None = None
 
     def _prepare(self, admission: _Admission) -> bool:
@@ -44,7 +45,7 @@ class RateLimiter:
         while True:
             with self._condition:
                 now = time.perf_counter()
-                start = max(now, self._next_start, admission.not_before)
+                start = max(now, self._next_start, self._cooldown, admission.not_before)
                 if not admission.allows(start):
                     return False
                 if start == now:
@@ -64,15 +65,23 @@ class RateLimiter:
                 self._preparing = None
                 self._condition.notify_all()
 
-    def _try_acquire(self, admission: _Admission) -> float | None:
-        """Check the latest cooldown and claim the slot immediately before sending."""
-        with self._condition:
-            now = time.perf_counter()
-            if now < self._next_start or not admission.allows(now):
-                return None
-            self._next_start = now + self._interval
-            self._release()
-            return admission.deadline - now
+    def _acquire(self, admission: _Admission, *, sent: bool) -> float | None:
+        """Wait out ordinary spacing in place. A new cooldown can stale credentials."""
+        while True:
+            with self._condition:
+                now = time.perf_counter()
+                if not sent and now < self._cooldown:
+                    return None
+                start = max(now, self._next_start, self._cooldown)
+                if not admission.allows(start):
+                    return None
+                if start == now:
+                    self._next_start = now + self._interval
+                    self._release()
+                    return admission.deadline - now
+            # A nested call can consume the slot. Never replay its enclosing hook
+            # just to wait for spacing, or the nested call will take every slot.
+            time.sleep(start - now)
 
     def _observe(
         self,
@@ -89,5 +98,6 @@ class RateLimiter:
         reset = headers.get("RateLimit-Reset", "").strip()
         if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", reset) and math.isfinite(seconds := float(reset)):
             delay = max(delay, seconds)
-        with self._condition:
-            self._next_start = max(self._next_start, received_at + delay)
+        if delay > 0:
+            with self._condition:
+                self._cooldown = max(self._cooldown, received_at + delay)

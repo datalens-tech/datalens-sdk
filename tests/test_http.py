@@ -114,6 +114,8 @@ def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
             if signed_path:
                 url = request.url.copy_with(path=signed_path).copy_add_param("signature", "signed-query")
                 request = httpx.Request(request.method, url, headers=request.headers, content=request.content)
+                if signed_path.startswith("/proxy"):
+                    request.extensions["timeout"] = {"read": 90.0, "connect": 1.0}
             yield request
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -121,6 +123,8 @@ def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
         if request.url.path == "/token":
             return httpx.Response(200, headers={"Retry-After": "1000"})
         assert request.extensions["timeout"]["read"] == 30
+        if signed_path and signed_path.startswith("/proxy"):
+            assert request.extensions["timeout"]["connect"] == 1
         if len(calls) == 2:
             return httpx.Response(429, headers={"Retry-After": "3"})
         return httpx.Response(403, headers={"x-request-id": "denied"})
