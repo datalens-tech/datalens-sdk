@@ -7,7 +7,6 @@ import httpx
 import pytest
 
 import datalens_sdk as dl
-from datalens_sdk._generated import enterprise_dto
 
 
 class RecordedTransport:
@@ -335,11 +334,7 @@ def test_dataset_data_sends_the_revision_selector(
     dataset = dl.Dataset(id="dataset-1", rev_id="loaded", _operations=client.dataset_ops)
     assert dataset.rev_id == "loaded"
 
-    if (
-        client_cls is dl.DataLensClientEnterprise
-        and wire
-        and "branch" not in enterprise_dto.DatasetDataArgsDTO.model_fields
-    ):
+    if wire and "dataset_revisions" in client.capabilities["unsupported_features"]:
         with pytest.raises(dl.NotSupportedError, match="getDatasetData"):
             cast(Callable[..., object], client.data.get_dataset_data)(
                 dataset_id="dataset-1", columns=["sales"], **selector

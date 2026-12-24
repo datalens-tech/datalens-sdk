@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 import datalens_sdk as dl
-from datalens_sdk._generated import enterprise_dto
 from datalens_sdk.api.data import DataAPI, DataService
 from datalens_sdk.client import DataLensClientBase
 from datalens_sdk.converter.chart_data import ChartDataConverter
@@ -341,11 +340,7 @@ def test_chart_data_sends_the_revision_selector(
     client = make_client(recorder, client_cls)
     chart = dl.WizardChart(id="chart-1", raw={"revId": "loaded"}, _operations=client.chart_ops)
 
-    if (
-        client_cls is dl.DataLensClientEnterprise
-        and wire
-        and "branch" not in enterprise_dto.GetChartDataArgsDTO.model_fields
-    ):
+    if wire and "chart_revisions" in client.capabilities["unsupported_features"]:
         with pytest.raises(dl.NotSupportedError, match="getChartData"):
             cast(Callable[..., object], client.data.get_chart_data)(
                 chart_id="chart-1", params={"region": "East"}, **selector

@@ -168,9 +168,15 @@ def _is_visualization_structure(value: object) -> bool:
     )
 
 
-def validate_wizard_generated_contract(dto_module: object | None = None) -> WizardGeneratedContract:
+def validate_wizard_generated_contract(
+    dto_module: object | None = None, *, visualization_structure: WizardVisualizationRegistry | None = None
+) -> WizardGeneratedContract:
     module = generated_dto if dto_module is None else dto_module
-    registry = getattr(module, "WIZARD_VISUALIZATION_STRUCTURE", None)
+    registry = (
+        visualization_structure
+        if visualization_structure is not None
+        else getattr(module, "WIZARD_VISUALIZATION_STRUCTURE", None)
+    )
     if not isinstance(registry, Mapping):
         raise DataLensConfigurationError("Generated Wizard visualization registry is missing or invalid.")
     for visualization_type, raw in registry.items():

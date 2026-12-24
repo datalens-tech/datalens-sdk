@@ -240,11 +240,8 @@ def test_chart_data_rejects_discriminator_drift(mutation: str) -> None:
 
 
 @pytest.mark.parametrize("drift", ["request", "wizard_type", "annotation"])
-def test_chart_data_compares_original_contract_before_read_normalization(
-    tmp_path: Path, drift: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
-    changed = _spec()
+def test_chart_data_compares_original_contract_before_read_normalization(tmp_path: Path, drift: str) -> None:
+    changed = _spec("enterprise")
     if drift == "request":
         _node(_schemas(changed), "GetChartDataArgs", "properties")["future"] = {"type": "string"}
     elif drift == "wizard_type":
@@ -266,7 +263,7 @@ def test_chart_data_compares_original_contract_before_read_normalization(
     with pytest.raises(ValueError, match="getChartData schemas differ"):
         codegen.build_metadata(
             {
-                "other": _write_spec(tmp_path, changed, "other"),
+                "enterprise": _write_spec(tmp_path, changed, "enterprise"),
                 "yacloud": _write_spec(tmp_path, _spec(), "yacloud"),
             }
         )

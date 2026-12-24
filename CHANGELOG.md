@@ -4,10 +4,13 @@
 
 ### Changed
 
-- Download Enterprise OpenAPI from staging by default when refreshing Enterprise.
-  Use `--enterprise-source release` to select the release environment.
-- Refresh the Enterprise specification and generate separate models for
-  Wizard charts, dashboards, data queries, screenshots and permissions.
+- Run `nox -s update-specs` to download both Yandex Cloud and Enterprise
+  specifications and regenerate the SDK. Enterprise defaults to staging.
+  Use `--enterprise-source release` to download the release contract.
+  Direct downloads replace the `--derive-enterprise` option.
+- Share generated models across installations and check their contracts
+  for incompatible changes. Apply installation-specific ID rules to
+  screenshots and entry state.
 - Add Enterprise StarRocks connections, table and subselect sources, and
   `ai_access_level` on supported connection builders.
 - Support the Activities tab for Advanced Editor charts on Enterprise.

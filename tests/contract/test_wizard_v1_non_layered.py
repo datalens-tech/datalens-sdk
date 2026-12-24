@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 import json
 from typing import Any, cast
 
 import httpx
 import pytest
 
-from datalens_sdk import DataLensClientEnterprise
+from datalens_sdk import DataLensClientEnterprise, DataLensConfigurationError
 from datalens_sdk._generated.builders.charts import WizardChartCreateFactory
 from datalens_sdk._generated.dto import WIZARD_VISUALIZATION_STRUCTURE
 from datalens_sdk.converter.wizard.converter import WizardChartConverter
@@ -382,3 +383,24 @@ def test_area_update_without_y_changes_preserves_saved_colors(*, legacy_empty_co
     changed = WizardChartConverter.from_domain_update(chart.update.legend(mode="hide")).to_payload()
 
     assert cast(dict[str, Any], changed["data"])["visualization"]["colors"] == visualization["colors"]
+
+
+def test_enterprise_rejects_cloud_only_line_markers_before_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected_http(request: httpx.Request) -> httpx.Response:
+        pytest.fail(f"Unexpected request to {request.url.path}")
+
+    with DataLensClientEnterprise(
+        base_url="https://datalens.test", auth=None, transport=httpx.MockTransport(unexpected_http)
+    ) as client:
+        dataset = _dataset()
+        builder = (
+            client.create.wizard_chart.line(name="Line", location=EntryLocation.workbook("workbook-1"))
+            .dataset(dataset)
+            .x([dataset.fields.by_name("Date")])
+            .y([dataset.fields.by_name("Amount")])
+        )
+        spec = replace(builder.to_spec(), slot_settings={"shapes": {"markers": {"radius": 4}}})
+        WizardChartConverter.from_domain_create(spec)
+        monkeypatch.setattr(builder, "to_spec", lambda: spec)
+        with pytest.raises(DataLensConfigurationError, match="markers"):
+            builder.build()

@@ -62,19 +62,17 @@ def test_permissions_codegen_rejects_wrong_route_roots() -> None:
         codegen.build_permissions_contract_meta(spec)
 
 
-def test_permissions_codegen_rejects_installation_schema_drift(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
-    other = _load_spec()
-    participant = _schemas(other)["DlsPermissionParticipant"]
-    properties = cast(dict[str, dict[str, object]], participant["properties"])
+@pytest.mark.parametrize("required", [False, True])
+def test_permissions_codegen_rejects_installation_schema_drift(tmp_path: Path, required: bool) -> None:
+    enterprise = _load_spec("enterprise")
+    request = _schemas(enterprise)["ListWorkbookAccessBindingsArgs"]
+    properties = cast(dict[str, dict[str, object]], request["properties"])
     properties["futureFlag"] = {"type": "boolean"}
-
+    if required:
+        cast(list[str], request["required"]).append("futureFlag")
     with pytest.raises(ValueError, match="Permissions schemas differ"):
         codegen.build_metadata(
-            {
-                "other": _write_spec(tmp_path, other, "other"),
-                "yacloud": ROOT / "spec" / "yacloud.json",
-            }
+            {"enterprise": _write_spec(tmp_path, enterprise, "enterprise"), "yacloud": ROOT / "spec" / "yacloud.json"}
         )
 
 
@@ -89,7 +87,7 @@ def test_permissions_codegen_preserves_upstream_required_metadata() -> None:
     metadata = codegen.build_metadata(
         {installation: ROOT / "spec" / f"{installation}.json" for installation in ("enterprise", "yacloud")}
     )
-    enterprise = metadata["enterprise"]["permissions"]
+    enterprise = codegen.build_permissions_contract_meta(_load_spec("enterprise"), entry_acl=False)
     assert "DlsPermissionParticipant" not in enterprise["schemas"]
     assert "DlsSuggestResult" not in enterprise["roots"]
     assert "ListIamAccessBindingsResult" in enterprise["roots"]
@@ -322,17 +320,13 @@ def test_permissions_generated_result_preserves_continuation(
         "DatalensOperation",
         "GetPermissionsBulkResult",
         "AccessExtSubjectClaims",
-        "DlsSuggestResult",
     ],
 )
-def test_permissions_codegen_rejects_new_family_drift(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schema_name: str
-) -> None:
-    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
-    other = _load_spec()
-    _schemas(other)[schema_name]["description"] = "Upstream changed contract"
+def test_permissions_codegen_rejects_new_family_drift(tmp_path: Path, schema_name: str) -> None:
+    enterprise = _load_spec("enterprise")
+    _schemas(enterprise)[schema_name]["description"] = "Upstream changed contract"
     # Descriptions are documentation only, so add a behavioral field for drift.
-    schema = _schemas(other)[schema_name]
+    schema = _schemas(enterprise)[schema_name]
     if schema.get("type") == "array":
         schema["minItems"] = 1
     else:
@@ -341,7 +335,7 @@ def test_permissions_codegen_rejects_new_family_drift(
     with pytest.raises(ValueError, match="Permissions schemas differ"):
         codegen.build_metadata(
             {
-                "other": _write_spec(tmp_path, other, "other"),
+                "enterprise": _write_spec(tmp_path, enterprise, "enterprise"),
                 "yacloud": ROOT / "spec" / "yacloud.json",
             }
         )

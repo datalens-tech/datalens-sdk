@@ -11,6 +11,7 @@ from datalens_sdk._runtime.chart_builder_base import (
     _BaseWizardChartCreate,
 )
 from datalens_sdk._runtime.chart_constants import is_ql_wire_type
+from datalens_sdk._runtime.wizard_structure import WizardVisualizationRegistry
 from datalens_sdk.api.entries import EntriesService, validate_visualization_location
 from datalens_sdk.converter.editor_chart import (
     EditorChartConverter,
@@ -155,7 +156,7 @@ class ChartService(ChartOperations):
         screenshot_operations: ScreenshotOperations,
         data_operations: ChartDataOperations,
         dto_module: WizardChartDtoModule | None = None,
-        wizard_dto_module: WizardChartDtoModule | None = None,
+        wizard_structure: WizardVisualizationRegistry | None = None,
     ) -> None:
         self._installation = installation
         self._api = api
@@ -165,7 +166,7 @@ class ChartService(ChartOperations):
         self._screenshot_operations = screenshot_operations
         self._data_operations = data_operations
         self._dto_module = dto_module
-        self._wizard_contract = validate_wizard_generated_contract(wizard_dto_module or dto_module)
+        self._wizard_contract = validate_wizard_generated_contract(dto_module, visualization_structure=wizard_structure)
 
     def get_chart_data(self, query: ChartDataQuery) -> ChartData:
         return self._data_operations.get_chart_data(query)

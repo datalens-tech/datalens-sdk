@@ -54,6 +54,11 @@ result = client.data.get_chart_data(chart_id="<saved-chart-id>", rev_id="<revisi
 result = chart.get_chart_data(branch="saved")
 ```
 
+If `chart_revisions` appears in `client.capabilities.get("unsupported_features", [])`,
+the installation contract omits revision selection. Passing `rev_id` or `branch`
+raises `NotSupportedError` before HTTP. Omit the selector only when the default
+revision is acceptable.
+
 Both entrypoints accept one revision selector as a keyword argument.
 `rev_id` runs one revision; take the ID from `chart.get_revisions()` or from
 `chart.rev_id` to run the revision loaded into the object. `branch="saved"`

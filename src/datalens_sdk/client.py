@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING, ClassVar, Generic, Protocol, TypedDict, TypeVa
 import warnings
 
 import httpx
-from typing_extensions import Self
+from typing_extensions import NotRequired, Self
 
+from datalens_sdk._runtime.wizard_structure import WizardVisualizationRegistry
 from datalens_sdk.api.chart import ChartAPI, ChartService
 from datalens_sdk.api.cloud_environment import CloudEnvironmentAPI, CloudEnvironmentService
 from datalens_sdk.api.cloud_environment_storage import CloudEnvironmentStorageAPI, CloudEnvironmentStorageService
@@ -222,6 +223,9 @@ class InstallationInfo(TypedDict):
     dataset_sources: dict[str, object]
     namespaces: list[str]
     chart_factories: ChartFactoryCapabilities
+    unsupported_features: NotRequired[list[str]]
+    id_patterns: NotRequired[dict[str, str]]
+    wizard_structure: NotRequired[WizardVisualizationRegistry]
 
 
 def _class_name(value: str, suffix: str) -> str:
@@ -269,18 +273,29 @@ def _load_installations(generated_package: str) -> dict[str, InstallationInfo]:
     for name, info in installations.items():
         if not isinstance(name, str) or not isinstance(info, Mapping):
             raise TypeError("installations metadata is invalid")
+        patterns = _string_keyed_dict(info.get("id_patterns", {}), context=f"{name}.id_patterns")
+        if not all(isinstance(value, str) for value in patterns.values()):
+            raise TypeError(f"{name}.id_patterns must map schema names to patterns")
+        wizard = _string_keyed_dict(info.get("wizard", {}), context=f"{name}.wizard")
         result[name] = {
+            "id_patterns": cast(dict[str, str], patterns),
             "connectors": _string_keyed_dict(info.get("connectors"), context=f"{name}.connectors"),
             "dataset_sources": _string_keyed_dict(
                 info.get("dataset_sources"),
                 context=f"{name}.dataset_sources",
             ),
             "namespaces": _string_list(info.get("namespaces"), context=f"{name}.namespaces"),
+            "unsupported_features": _string_list(
+                info.get("unsupported_features", []), context=f"{name}.unsupported_features"
+            ),
             "chart_factories": _chart_factory_capabilities(
                 info.get("chart_factories"),
                 context=f"{name}.chart_factories",
             ),
         }
+        if "visualization_structure" in wizard:
+            # The converter validates the nested registry before using it.
+            result[name]["wizard_structure"] = cast(WizardVisualizationRegistry, wizard["visualization_structure"])
     return result
 
 
@@ -1261,15 +1276,13 @@ class DataLensClientBase:
             )
             self._owns_http_client = True
         dto_module = import_module(f"{self.GENERATED_PACKAGE}.dto")
-        installation_dto = (
-            import_module(f"{self.GENERATED_PACKAGE}.enterprise_dto")
-            if self.INSTALLATION == "enterprise"
-            else dto_module
-        )
+        unavailable = self._installation_info.get("unsupported_features", [])
         namespaces = self._installation_info["namespaces"]
         entries_api = EntriesAPI(self._http, folders="folders" in namespaces)
+        id_patterns = self._installation_info.get("id_patterns")
         entries_service = EntriesService(
             api=entries_api,
+            id_patterns=id_patterns,
             dto_module=cast(EntriesDtoModule, dto_module),
         )
         collection_api = CollectionAPI(self._http)
@@ -1296,7 +1309,9 @@ class DataLensClientBase:
         )
         self._data_service = DataService(
             api=DataAPI(self._http),
-            dto_module=cast(DataDtoModule, installation_dto),
+            chart_revisions="chart_revisions" not in unavailable,
+            dataset_revisions="dataset_revisions" not in unavailable,
+            dto_module=cast(DataDtoModule, dto_module),
         )
         self._dataset_service = DatasetService(
             installation=self.INSTALLATION,
@@ -1308,18 +1323,19 @@ class DataLensClientBase:
         )
         screenshot_service = ScreenshotService(
             api=ScreenshotAPI(self._http),
-            dto_module=cast(ScreenshotDtoModule, installation_dto),
+            id_patterns=id_patterns,
+            dto_module=cast(ScreenshotDtoModule, dto_module),
         )
         self._chart_service = ChartService(
             installation=self.INSTALLATION,
             api=ChartAPI(self._http),
-            workbook_only="folders" not in namespaces,
+            workbook_only="folder_visualizations" in unavailable,
             entries_service=entries_service,
             navigation_operations=self._navigation_service,
             screenshot_operations=screenshot_service,
             data_operations=self._data_service,
             dto_module=cast(WizardChartDtoModule, dto_module),
-            wizard_dto_module=cast(WizardChartDtoModule, installation_dto),
+            wizard_structure=self._installation_info.get("wizard_structure"),
         )
         dashboard_bundle_exporter = DashboardBundleExporter(
             navigation_operations=self._navigation_service,
@@ -1333,7 +1349,7 @@ class DataLensClientBase:
         self._dashboard_service = DashboardService(
             installation=self.INSTALLATION,
             api=DashboardAPI(self._http),
-            workbook_only="folders" not in namespaces,
+            workbook_only="folder_visualizations" in unavailable,
             entries_service=entries_service,
             navigation_operations=self._navigation_service,
             bundle_exporter=dashboard_bundle_exporter,
@@ -1341,7 +1357,7 @@ class DataLensClientBase:
             chart_operations=self._chart_service,
             dataset_operations=self._dataset_service,
             ui_base_url=(ui_base_url or self.DEFAULT_UI_BASE_URL).rstrip("/") or None,
-            dto_module=cast(DashboardDtoModule, installation_dto),
+            dto_module=cast(DashboardDtoModule, dto_module),
         )
         self._folder_service = FolderService(
             installation=self.INSTALLATION,
@@ -1408,10 +1424,8 @@ class DataLensClientBase:
         self.navigation = NavigationNamespace(self._navigation_service)
         if "permissions" in self._installation_info["namespaces"]:
             self.permissions = PermissionsNamespace(
-                entries_service if hasattr(installation_dto, "GetPermissionsArgsDTO") else None,
-                PermissionsService(
-                    api=PermissionsAPI(self._http), dto_module=cast(PermissionsDtoModule, installation_dto)
-                ),
+                None if "entry_acl" in unavailable else entries_service,
+                PermissionsService(api=PermissionsAPI(self._http), dto_module=cast(PermissionsDtoModule, dto_module)),
             )
         if "shared_entries" in self._installation_info["namespaces"]:
             self.shared_entries = SharedEntriesService(

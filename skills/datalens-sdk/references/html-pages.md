@@ -94,6 +94,9 @@ edits need the original document.
 
 ## Update and delete
 
+Yandex Cloud requires a page ID of exactly 13 lowercase ASCII letters or
+digits for both content and revision updates.
+
 Follow the [shared revision lifecycle](core-concepts.md#revision-lifecycle)
 to choose a content update or publication of an existing revision. Content
 updates need authored HTML; metadata reads do not return it:

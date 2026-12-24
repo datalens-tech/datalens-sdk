@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
+import re
 from typing import Literal, Protocol
 
 from pydantic import ValidationError
@@ -67,6 +68,11 @@ def _next_recursive_acl_page(token: str, page: int | None, response: JSONRespons
     else:
         return next_page
     raise permission_response_error("modifyPermissions", response, reason, invalid_response=True)
+
+
+def validate_entry_id(entry_id: str, pattern: str | None) -> None:
+    if pattern is not None and re.fullmatch(pattern, entry_id) is None:
+        raise DataLensValidationError(f"Entry ID must match {pattern}")
 
 
 def validate_visualization_location(location: EntryLocation, *, workbook_only: bool) -> None:
@@ -162,7 +168,9 @@ class EntriesService:
         *,
         api: EntriesAPI,
         dto_module: EntriesDtoModule | None = None,
+        id_patterns: Mapping[str, str] | None = None,
     ) -> None:
+        self._id_patterns = id_patterns or {}
         self._api = api
         self._dto_module = dto_module
 
@@ -213,17 +221,21 @@ class EntriesService:
         return Pager(load)
 
     def get_entry_state(self, entry_id: str, hash: str) -> EntryStateRecord:
+        validate_entry_id(entry_id, self._id_patterns.get("GetStateArgs"))
         try:
             payload = EntryStateConverter.get_payload(entry_id, hash, dto_module=self._dto_module)
         except ValidationError as exc:
             raise DataLensValidationError(str(exc)) from exc
         response = self._api.get_state(payload)
         try:
-            return EntryStateConverter.to_record(response, dto_module=self._dto_module)
-        except ValidationError as exc:
+            record = EntryStateConverter.to_record(response, dto_module=self._dto_module)
+            validate_entry_id(record.entry_id, self._id_patterns.get("GetStateResult"))
+            return record
+        except (ValidationError, DataLensValidationError) as exc:
             raise translate_dto_validation_error(operation="getEntryState", reason=str(exc)) from exc
 
     def create_entry_state(self, entry_id: str, data: Mapping[str, object]) -> str:
+        validate_entry_id(entry_id, self._id_patterns.get("CreateStateArgs"))
         try:
             payload = EntryStateConverter.create_payload(entry_id, data, dto_module=self._dto_module)
         except ValidationError as exc:

@@ -138,14 +138,11 @@ def test_dataset_data_codegen_rejects_unresolvable_schema_refs(
         codegen.emit_dto(codegen.build_metadata({"yacloud": spec_path}))
 
 
-def test_dataset_data_codegen_rejects_installation_schema_drift(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(codegen.NAMESPACES, "other", codegen.NAMESPACES["yacloud"])
+def test_dataset_data_codegen_rejects_installation_schema_drift(tmp_path: Path) -> None:
     installations: dict[str, Path] = {}
-    for name in ("other", "yacloud"):
-        spec = _load_spec("yacloud")
-        if name == "other":
+    for name in ("enterprise", "yacloud"):
+        spec = _load_spec(name)
+        if name == "enterprise":
             request_schema, _ = _dataset_data_schemas(spec)
             properties = cast(dict[str, dict[str, object]], request_schema["properties"])
             properties["future"] = {"type": "string"}

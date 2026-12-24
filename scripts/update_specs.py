@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
 from dataclasses import dataclass, replace
 import json
 from pathlib import Path
@@ -18,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 class SpecSource:
     url: str
     destination: Path
-    default: bool = True
 
 
 @dataclass(frozen=True)
@@ -41,7 +39,6 @@ SOURCES: dict[str, SpecSource] = {
     "enterprise": SpecSource(
         url=ENTERPRISE_URLS["staging"],
         destination=ROOT / "spec" / "enterprise.json",
-        default=False,
     ),
 }
 
@@ -76,77 +73,19 @@ def format_spec(document: Mapping[str, object]) -> str:
     return json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
-def discriminator_mapping(document: Mapping[str, object], schema: str) -> dict[str, str]:
-    value: object = document
-    for key in ("components", "schemas", schema, "discriminator", "mapping"):
-        if not isinstance(value, dict) or key not in value:
-            raise SpecUpdateError(f"{schema}: missing discriminator mapping")
-        value = value[key]
-    if (
-        not isinstance(value, dict)
-        or not value
-        or not all(isinstance(key, str) and isinstance(ref, str) for key, ref in value.items())
-    ):
-        raise SpecUpdateError(f"{schema}: expected a non-empty mapping of names to schema references")
-    return cast(dict[str, str], value)
-
-
-def derive_enterprise_spec(
-    yacloud: Mapping[str, object],
-    existing_enterprise: Mapping[str, object],
-) -> dict[str, object]:
-    document = deepcopy(dict(yacloud))
-    for schema in ("ConnectionCreate", "DataSourceStrict"):
-        allowed = discriminator_mapping(existing_enterprise, schema)
-        available = discriminator_mapping(document, schema)
-        missing = allowed.keys() - available.keys()
-        if missing:
-            raise SpecUpdateError(f"{schema}: Enterprise variants missing from YaCloud: {', '.join(sorted(missing))}")
-        selected = {name: available[name] for name in allowed}
-        available.clear()
-        available.update(selected)
-    return document
-
-
-def resolve_installations(
-    requested: Sequence[str],
-    *,
-    sources: Mapping[str, SpecSource] = SOURCES,
-) -> list[str]:
-    if requested:
-        return list(dict.fromkeys(requested))
-    return [name for name, source in sources.items() if source.default]
-
-
 def update_specs(
     installations: Sequence[str],
     *,
     sources: Mapping[str, SpecSource] = SOURCES,
-    derive_enterprise: bool = False,
 ) -> list[UpdateResult]:
-    installations = list(dict.fromkeys(installations))
-    if derive_enterprise:
-        installations = list(dict.fromkeys(["yacloud", *installations, "enterprise"]))
-    documents: dict[str, dict[str, object]] = {}
-    for installation in installations:
-        if derive_enterprise and installation == "enterprise":
-            continue
-        documents[installation] = parse_spec(download(sources[installation].url), installation=installation)
-    if derive_enterprise:
-        path = sources["enterprise"].destination
-        try:
-            payload = path.read_bytes()
-        except OSError as error:
-            raise SpecUpdateError(f"Cannot read Enterprise subset from {path}: {error}") from error
-        documents["enterprise"] = derive_enterprise_spec(
-            documents["yacloud"], parse_spec(payload, installation="enterprise")
-        )
-    formatted_specs: dict[str, str] = {}
-    for installation in installations:
-        formatted_specs[installation] = format_spec(documents[installation])
+    selected = list(dict.fromkeys(installations or sources))
+    # Validate every download before replacing either checked-in specification.
+    formatted_specs = {
+        name: format_spec(parse_spec(download(sources[name].url), installation=name)) for name in selected
+    }
 
     results: list[UpdateResult] = []
-    for installation in installations:
+    for installation in selected:
         source = sources[installation]
         formatted = formatted_specs[installation]
         current = source.destination.read_text(encoding="utf-8") if source.destination.exists() else None
@@ -165,23 +104,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         raise argparse.ArgumentTypeError(f"invalid choice: {value!r} (choose from {choices})")
 
     parser = argparse.ArgumentParser(description="Download and normalize DataLens OpenAPI specifications.")
-    enterprise = parser.add_mutually_exclusive_group()
-    enterprise.add_argument(
+    parser.add_argument(
         "--enterprise-source",
         choices=tuple(ENTERPRISE_URLS),
         help="download Enterprise from the selected environment (default for enterprise: staging)",
-    )
-    enterprise.add_argument(
-        "--derive-enterprise",
-        action="store_true",
-        help="update both specs from YaCloud, preserving the existing Enterprise connector and source subsets",
     )
     parser.add_argument(
         "installations",
         nargs="*",
         type=installation,
         metavar="{" + ",".join(sorted(SOURCES)) + "}",
-        help="installations to update (default: yacloud)",
+        help="installations to update (default: yacloud and enterprise)",
     )
     args = parser.parse_args(argv)
     if args.enterprise_source:
@@ -194,12 +127,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    installations = resolve_installations(cast(list[str], args.installations))
     sources = SOURCES.copy()
     if args.enterprise_source:
         sources["enterprise"] = replace(sources["enterprise"], url=ENTERPRISE_URLS[args.enterprise_source])
     try:
-        results = update_specs(installations, sources=sources, derive_enterprise=args.derive_enterprise)
+        results = update_specs(args.installations, sources=sources)
     except SpecUpdateError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

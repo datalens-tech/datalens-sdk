@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 from typing import cast
 
+from pydantic import ValidationError
 import pytest
 
+from datalens_sdk._generated import dto
 from datalens_sdk.codegen import build_html_page_contract_meta
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -96,6 +98,7 @@ def test_html_page_content_lock_token_remains_optional(with_token: bool) -> None
     schemas = cast(dict[str, object], components["schemas"])
     update = cast(dict[str, object], schemas["UpdateHtmlPageArgs"])
     branches = cast(list[dict[str, object]], update["anyOf"])
+    branches.sort(key=lambda branch: "content" not in cast(list[str], branch["required"]))
     properties = cast(dict[str, object], branches[0]["properties"])
     properties.pop("lockToken", None)
     if with_token:
@@ -114,6 +117,7 @@ def test_html_page_content_lock_token_rejects_contract_drift(shape: str) -> None
     schemas = cast(dict[str, object], components["schemas"])
     update = cast(dict[str, object], schemas["UpdateHtmlPageArgs"])
     branches = cast(list[dict[str, object]], update["anyOf"])
+    branches.sort(key=lambda branch: "content" not in cast(list[str], branch["required"]))
     content = cast(dict[str, object], branches[0]["properties"])
     content["lockToken"] = {"type": "string"}
     if shape == "required":
@@ -129,3 +133,10 @@ def test_html_page_content_lock_token_rejects_contract_drift(shape: str) -> None
 
     with pytest.raises(ValueError, match="UpdateHtmlPageArgs"):
         build_html_page_contract_meta(spec)
+
+
+def test_html_page_update_limits_allowed_dataset_ids() -> None:
+    payload = {"entryId": "page000000001", "content": "test"}
+    dto.UpdateHtmlPageArgsAnyOf0DTO.model_validate({**payload, "allowedEntryIds": ["a"] * 5})
+    with pytest.raises(ValidationError, match="allowedEntryIds"):
+        dto.UpdateHtmlPageArgsAnyOf0DTO.model_validate({**payload, "allowedEntryIds": ["a"] * 6})

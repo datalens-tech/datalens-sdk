@@ -246,7 +246,7 @@ def test_editor_content_publish_never_includes_revision_selector(wire_type: str,
 
 def _html_entry(*, rev_id: str = "loaded-revision") -> dict[str, object]:
     return {
-        "entryId": "html",
+        "entryId": "html000000001",
         "scope": "artifact",
         "type": "html-page",
         "key": "/Synthetic/HTML",
@@ -279,11 +279,13 @@ def test_html_publish_revision_sends_only_older_revision_selector() -> None:
             ),
         }
     )
-    page = _client(recorder).get.html_page(by_id="html")
+    page = _client(recorder).get.html_page(by_id="html000000001")
 
     result = page.publish_revision(rev_id=selected_rev_id)
 
-    assert recorder.bodies("/rpc/updateHtmlPage") == [{"entryId": "html", "revId": selected_rev_id, "mode": "publish"}]
+    assert recorder.bodies("/rpc/updateHtmlPage") == [
+        {"entryId": "html000000001", "revId": selected_rev_id, "mode": "publish"}
+    ]
     assert page.rev_id == "loaded-revision"
     assert result.rev_id == selected_rev_id
 
@@ -336,11 +338,11 @@ def test_html_current_content_publish_has_no_revision_selector() -> None:
             ),
         }
     )
-    page = _client(recorder).get.html_page(by_id="html")
+    page = _client(recorder).get.html_page(by_id="html000000001")
 
     result = page.update.content("<p>Authored current content</p>").mode("publish").execute()
 
     assert recorder.bodies("/rpc/updateHtmlPage") == [
-        {"entryId": "html", "content": "<p>Authored current content</p>", "mode": "publish"}
+        {"entryId": "html000000001", "content": "<p>Authored current content</p>", "mode": "publish"}
     ]
     assert result.rev_id == "new-revision"

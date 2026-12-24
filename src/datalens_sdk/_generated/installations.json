@@ -2287,6 +2287,10 @@
         "shared_entries",
         "workbooks"
       ],
+      "unsupported_features": [
+        "entry_acl",
+        "folder_visualizations"
+      ],
       "wizard": {
         "field_structure": {
           "direct_properties": [
@@ -24685,6 +24689,13 @@
           "schema": "YQ_TABLE"
         }
       },
+      "id_patterns": {
+        "CreateStateArgs": "^[0-9a-z]{13}$",
+        "GetChartScreenshotArgs": "^[0-9a-z]{13}$",
+        "GetDashScreenshotArgs": "^[0-9a-z]{13}$",
+        "GetStateArgs": "^[0-9a-z]{13}$",
+        "GetStateResult": "^[0-9a-z]{13}$"
+      },
       "name": "yacloud",
       "namespaces": [
         "collections",
@@ -24743,13 +24754,13 @@
             "type"
           ]
         },
-        "fingerprint": "c38c707bf38179070948533ac97f44d933588470244ca3788b5510af80118c50",
+        "fingerprint": "bc1a60b8a43ee7520827babe051e2134e67746f60a6c2641c05f262814ddf67e",
         "manifest": {
           "api_version": "3",
           "combined_layer_variants": {
-            "area": "/schemas/WizardV1CombinedChartLayerSchema/oneOf/2",
-            "column": "/schemas/WizardV1CombinedChartLayerSchema/oneOf/0",
-            "line": "/schemas/WizardV1CombinedChartLayerSchema/oneOf/1"
+            "area": "/schemas/WizardV1CombinedChartLayerSchema/oneOf/0",
+            "column": "/schemas/WizardV1CombinedChartLayerSchema/oneOf/1",
+            "line": "/schemas/WizardV1CombinedChartLayerSchema/oneOf/2"
           },
           "combined_layers": [
             "area",
@@ -28726,6 +28737,543 @@
                             "fieldGuid": {
                               "type": "string"
                             },
+                            "fill": {
+                              "properties": {
+                                "opacity": {
+                                  "maximum": 100,
+                                  "minimum": 0,
+                                  "type": "number"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "gradient",
+                                    "solid"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "opacity",
+                                "type"
+                              ],
+                              "type": "object"
+                            },
+                            "gradientMode": {
+                              "enum": [
+                                "2-point",
+                                "3-point"
+                              ],
+                              "type": "string"
+                            },
+                            "gradientPalette": {
+                              "type": "string"
+                            },
+                            "leftThreshold": {
+                              "type": "string"
+                            },
+                            "middleThreshold": {
+                              "type": "string"
+                            },
+                            "mountedColors": {
+                              "additionalProperties": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            "nullMode": {
+                              "enum": [
+                                "as-0",
+                                "ignore"
+                              ],
+                              "type": "string"
+                            },
+                            "palette": {
+                              "type": "string"
+                            },
+                            "paletteManualValues": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "polygonBorders": {
+                              "enum": [
+                                "hide",
+                                "show"
+                              ],
+                              "type": "string"
+                            },
+                            "reversed": {
+                              "type": "boolean"
+                            },
+                            "rightThreshold": {
+                              "type": "string"
+                            },
+                            "thresholdsMode": {
+                              "enum": [
+                                "auto",
+                                "manual"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "labels": {
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "$ref": "#/components/schemas/WizardLabelsItemSchema"
+                          },
+                          "type": "array"
+                        },
+                        "settings": {
+                          "properties": {
+                            "labelsDisplayMode": {
+                              "enum": [
+                                "all",
+                                "selective"
+                              ],
+                              "type": "string"
+                            },
+                            "labelsSelectionRules": {
+                              "items": {
+                                "enum": [
+                                  "first",
+                                  "last",
+                                  "max",
+                                  "min"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "overlap": {
+                              "enum": [
+                                "off",
+                                "on"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "layerSettings": {
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "shapes": {
+                      "properties": {
+                        "settings": {
+                          "properties": {
+                            "interpolation": {
+                              "enum": [
+                                "linear",
+                                "monotone",
+                                "step"
+                              ],
+                              "type": "string"
+                            },
+                            "lineWidth": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "auto"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                }
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "sort": {
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "$ref": "#/components/schemas/WizardSortItemSchema"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": {
+                      "enum": [
+                        "area"
+                      ],
+                      "type": "string"
+                    },
+                    "x": {
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "$ref": "#/components/schemas/WizardFieldSchema"
+                          },
+                          "type": "array"
+                        },
+                        "settings": {
+                          "properties": {
+                            "axisFormatMode": {
+                              "enum": [
+                                "auto",
+                                "by-field",
+                                "manual"
+                              ],
+                              "type": "string"
+                            },
+                            "axisLabelDateFormat": {
+                              "type": "string"
+                            },
+                            "axisLabelFormatting": {
+                              "properties": {
+                                "format": {
+                                  "enum": [
+                                    "number",
+                                    "percent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "labelMode": {
+                                  "enum": [
+                                    "absolute",
+                                    "percent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "postfix": {
+                                  "type": "string"
+                                },
+                                "precision": {
+                                  "type": "number"
+                                },
+                                "prefix": {
+                                  "type": "string"
+                                },
+                                "showRankDelimiter": {
+                                  "type": "boolean"
+                                },
+                                "unit": {
+                                  "enum": [
+                                    "auto",
+                                    "b",
+                                    "k",
+                                    "m",
+                                    "t"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "axisModeMap": {
+                              "additionalProperties": {
+                                "enum": [
+                                  "continuous",
+                                  "discrete"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            "axisVisibility": {
+                              "enum": [
+                                "hide",
+                                "show"
+                              ],
+                              "type": "string"
+                            },
+                            "grid": {
+                              "enum": [
+                                "off",
+                                "on"
+                              ],
+                              "type": "string"
+                            },
+                            "gridStep": {
+                              "enum": [
+                                "auto",
+                                "manual"
+                              ],
+                              "type": "string"
+                            },
+                            "gridStepValue": {
+                              "type": "number"
+                            },
+                            "hideLabels": {
+                              "enum": [
+                                "no",
+                                "yes"
+                              ],
+                              "type": "string"
+                            },
+                            "holidays": {
+                              "enum": [
+                                "off",
+                                "on"
+                              ],
+                              "type": "string"
+                            },
+                            "labelsView": {
+                              "enum": [
+                                "angle",
+                                "auto",
+                                "horizontal",
+                                "vertical"
+                              ],
+                              "type": "string"
+                            },
+                            "title": {
+                              "enum": [
+                                "auto",
+                                "manual",
+                                "off"
+                              ],
+                              "type": "string"
+                            },
+                            "titleValue": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "enum": [
+                                "linear",
+                                "logarithmic"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    "y": {
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "$ref": "#/components/schemas/WizardFieldSchema"
+                          },
+                          "type": "array"
+                        },
+                        "settings": {
+                          "properties": {
+                            "axisFormatMode": {
+                              "enum": [
+                                "auto",
+                                "by-field",
+                                "manual"
+                              ],
+                              "type": "string"
+                            },
+                            "axisLabelDateFormat": {
+                              "type": "string"
+                            },
+                            "axisLabelFormatting": {
+                              "properties": {
+                                "format": {
+                                  "enum": [
+                                    "number",
+                                    "percent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "labelMode": {
+                                  "enum": [
+                                    "absolute",
+                                    "percent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "postfix": {
+                                  "type": "string"
+                                },
+                                "precision": {
+                                  "type": "number"
+                                },
+                                "prefix": {
+                                  "type": "string"
+                                },
+                                "showRankDelimiter": {
+                                  "type": "boolean"
+                                },
+                                "unit": {
+                                  "enum": [
+                                    "auto",
+                                    "b",
+                                    "k",
+                                    "m",
+                                    "t"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "axisVisibility": {
+                              "enum": [
+                                "hide",
+                                "show"
+                              ],
+                              "type": "string"
+                            },
+                            "grid": {
+                              "enum": [
+                                "off",
+                                "on"
+                              ],
+                              "type": "string"
+                            },
+                            "gridStep": {
+                              "enum": [
+                                "auto",
+                                "manual"
+                              ],
+                              "type": "string"
+                            },
+                            "gridStepValue": {
+                              "type": "number"
+                            },
+                            "hideLabels": {
+                              "enum": [
+                                "no",
+                                "yes"
+                              ],
+                              "type": "string"
+                            },
+                            "labelsView": {
+                              "enum": [
+                                "angle",
+                                "auto",
+                                "horizontal",
+                                "vertical"
+                              ],
+                              "type": "string"
+                            },
+                            "nulls": {
+                              "enum": [
+                                "as-0",
+                                "connect",
+                                "ignore",
+                                "use-previous"
+                              ],
+                              "type": "string"
+                            },
+                            "scale": {
+                              "enum": [
+                                "auto",
+                                "manual"
+                              ],
+                              "type": "string"
+                            },
+                            "scaleValue": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "0-max",
+                                    "data-min-max",
+                                    "min-max"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "prefixItems": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "string"
+                                    }
+                                  ],
+                                  "type": "array"
+                                }
+                              ]
+                            },
+                            "title": {
+                              "enum": [
+                                "auto",
+                                "manual",
+                                "off"
+                              ],
+                              "type": "string"
+                            },
+                            "titleValue": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "enum": [
+                                "linear",
+                                "logarithmic"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "layerSettings",
+                    "type",
+                    "x"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "colors": {
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "$ref": "#/components/schemas/WizardFieldSchema"
+                          },
+                          "type": "array"
+                        },
+                        "settings": {
+                          "properties": {
+                            "colorMode": {
+                              "enum": [
+                                "gradient",
+                                "palette"
+                              ],
+                              "type": "string"
+                            },
+                            "coloredByMeasure": {
+                              "type": "boolean"
+                            },
+                            "fieldGuid": {
+                              "type": "string"
+                            },
                             "gradientMode": {
                               "enum": [
                                 "2-point",
@@ -29396,6 +29944,38 @@
                                     "unset"
                                   ],
                                   "type": "string"
+                                },
+                                "markers": {
+                                  "properties": {
+                                    "borderColor": {
+                                      "type": "string"
+                                    },
+                                    "borderWidth": {
+                                      "maximum": 12,
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    "fillColor": {
+                                      "type": "string"
+                                    },
+                                    "radius": {
+                                      "maximum": 30,
+                                      "minimum": 1,
+                                      "type": "number"
+                                    },
+                                    "shape": {
+                                      "enum": [
+                                        "circle",
+                                        "diamond",
+                                        "none",
+                                        "square",
+                                        "triangle",
+                                        "triangle-down"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
                                 }
                               },
                               "type": "object",
@@ -29454,6 +30034,38 @@
                                 "type": "string"
                               },
                               "type": "array"
+                            },
+                            "markers": {
+                              "properties": {
+                                "borderColor": {
+                                  "type": "string"
+                                },
+                                "borderWidth": {
+                                  "maximum": 12,
+                                  "minimum": 0,
+                                  "type": "number"
+                                },
+                                "fillColor": {
+                                  "type": "string"
+                                },
+                                "radius": {
+                                  "maximum": 30,
+                                  "minimum": 1,
+                                  "type": "number"
+                                },
+                                "shape": {
+                                  "enum": [
+                                    "circle",
+                                    "diamond",
+                                    "none",
+                                    "square",
+                                    "triangle",
+                                    "triangle-down"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
                             },
                             "mountedShapes": {
                               "additionalProperties": {
@@ -29799,522 +30411,6 @@
                       "type": "object"
                     },
                     "y2": {
-                      "properties": {
-                        "items": {
-                          "items": {
-                            "$ref": "#/components/schemas/WizardFieldSchema"
-                          },
-                          "type": "array"
-                        },
-                        "settings": {
-                          "properties": {
-                            "axisFormatMode": {
-                              "enum": [
-                                "auto",
-                                "by-field",
-                                "manual"
-                              ],
-                              "type": "string"
-                            },
-                            "axisLabelDateFormat": {
-                              "type": "string"
-                            },
-                            "axisLabelFormatting": {
-                              "properties": {
-                                "format": {
-                                  "enum": [
-                                    "number",
-                                    "percent"
-                                  ],
-                                  "type": "string"
-                                },
-                                "labelMode": {
-                                  "enum": [
-                                    "absolute",
-                                    "percent"
-                                  ],
-                                  "type": "string"
-                                },
-                                "postfix": {
-                                  "type": "string"
-                                },
-                                "precision": {
-                                  "type": "number"
-                                },
-                                "prefix": {
-                                  "type": "string"
-                                },
-                                "showRankDelimiter": {
-                                  "type": "boolean"
-                                },
-                                "unit": {
-                                  "enum": [
-                                    "auto",
-                                    "b",
-                                    "k",
-                                    "m",
-                                    "t"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "axisVisibility": {
-                              "enum": [
-                                "hide",
-                                "show"
-                              ],
-                              "type": "string"
-                            },
-                            "grid": {
-                              "enum": [
-                                "off",
-                                "on"
-                              ],
-                              "type": "string"
-                            },
-                            "gridStep": {
-                              "enum": [
-                                "auto",
-                                "manual"
-                              ],
-                              "type": "string"
-                            },
-                            "gridStepValue": {
-                              "type": "number"
-                            },
-                            "hideLabels": {
-                              "enum": [
-                                "no",
-                                "yes"
-                              ],
-                              "type": "string"
-                            },
-                            "labelsView": {
-                              "enum": [
-                                "angle",
-                                "auto",
-                                "horizontal",
-                                "vertical"
-                              ],
-                              "type": "string"
-                            },
-                            "nulls": {
-                              "enum": [
-                                "as-0",
-                                "connect",
-                                "ignore",
-                                "use-previous"
-                              ],
-                              "type": "string"
-                            },
-                            "scale": {
-                              "enum": [
-                                "auto",
-                                "manual"
-                              ],
-                              "type": "string"
-                            },
-                            "scaleValue": {
-                              "anyOf": [
-                                {
-                                  "enum": [
-                                    "0-max",
-                                    "data-min-max",
-                                    "min-max"
-                                  ],
-                                  "type": "string"
-                                },
-                                {
-                                  "prefixItems": [
-                                    {
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "string"
-                                    }
-                                  ],
-                                  "type": "array"
-                                }
-                              ]
-                            },
-                            "title": {
-                              "enum": [
-                                "auto",
-                                "manual",
-                                "off"
-                              ],
-                              "type": "string"
-                            },
-                            "titleValue": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "enum": [
-                                "linear",
-                                "logarithmic"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "items"
-                      ],
-                      "type": "object"
-                    }
-                  },
-                  "required": [
-                    "layerSettings",
-                    "type",
-                    "x"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "colors": {
-                      "properties": {
-                        "items": {
-                          "items": {
-                            "$ref": "#/components/schemas/WizardFieldSchema"
-                          },
-                          "type": "array"
-                        },
-                        "settings": {
-                          "properties": {
-                            "colorMode": {
-                              "enum": [
-                                "gradient",
-                                "palette"
-                              ],
-                              "type": "string"
-                            },
-                            "coloredByMeasure": {
-                              "type": "boolean"
-                            },
-                            "fieldGuid": {
-                              "type": "string"
-                            },
-                            "gradientMode": {
-                              "enum": [
-                                "2-point",
-                                "3-point"
-                              ],
-                              "type": "string"
-                            },
-                            "gradientPalette": {
-                              "type": "string"
-                            },
-                            "leftThreshold": {
-                              "type": "string"
-                            },
-                            "middleThreshold": {
-                              "type": "string"
-                            },
-                            "mountedColors": {
-                              "additionalProperties": {
-                                "type": "string"
-                              },
-                              "type": "object"
-                            },
-                            "nullMode": {
-                              "enum": [
-                                "as-0",
-                                "ignore"
-                              ],
-                              "type": "string"
-                            },
-                            "palette": {
-                              "type": "string"
-                            },
-                            "paletteManualValues": {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            },
-                            "polygonBorders": {
-                              "enum": [
-                                "hide",
-                                "show"
-                              ],
-                              "type": "string"
-                            },
-                            "reversed": {
-                              "type": "boolean"
-                            },
-                            "rightThreshold": {
-                              "type": "string"
-                            },
-                            "thresholdsMode": {
-                              "enum": [
-                                "auto",
-                                "manual"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "labels": {
-                      "properties": {
-                        "items": {
-                          "items": {
-                            "$ref": "#/components/schemas/WizardLabelsItemSchema"
-                          },
-                          "type": "array"
-                        },
-                        "settings": {
-                          "properties": {
-                            "labelsDisplayMode": {
-                              "enum": [
-                                "all",
-                                "selective"
-                              ],
-                              "type": "string"
-                            },
-                            "labelsSelectionRules": {
-                              "items": {
-                                "enum": [
-                                  "first",
-                                  "last",
-                                  "max",
-                                  "min"
-                                ],
-                                "type": "string"
-                              },
-                              "type": "array"
-                            },
-                            "overlap": {
-                              "enum": [
-                                "off",
-                                "on"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "layerSettings": {
-                      "properties": {
-                        "id": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name"
-                      ],
-                      "type": "object"
-                    },
-                    "shapes": {
-                      "properties": {
-                        "settings": {
-                          "properties": {
-                            "interpolation": {
-                              "enum": [
-                                "linear",
-                                "monotone",
-                                "step"
-                              ],
-                              "type": "string"
-                            },
-                            "lineWidth": {
-                              "anyOf": [
-                                {
-                                  "enum": [
-                                    "auto"
-                                  ],
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "number"
-                                }
-                              ]
-                            }
-                          },
-                          "type": "object"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "sort": {
-                      "properties": {
-                        "items": {
-                          "items": {
-                            "$ref": "#/components/schemas/WizardSortItemSchema"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "type": "object"
-                    },
-                    "type": {
-                      "enum": [
-                        "area"
-                      ],
-                      "type": "string"
-                    },
-                    "x": {
-                      "properties": {
-                        "items": {
-                          "items": {
-                            "$ref": "#/components/schemas/WizardFieldSchema"
-                          },
-                          "type": "array"
-                        },
-                        "settings": {
-                          "properties": {
-                            "axisFormatMode": {
-                              "enum": [
-                                "auto",
-                                "by-field",
-                                "manual"
-                              ],
-                              "type": "string"
-                            },
-                            "axisLabelDateFormat": {
-                              "type": "string"
-                            },
-                            "axisLabelFormatting": {
-                              "properties": {
-                                "format": {
-                                  "enum": [
-                                    "number",
-                                    "percent"
-                                  ],
-                                  "type": "string"
-                                },
-                                "labelMode": {
-                                  "enum": [
-                                    "absolute",
-                                    "percent"
-                                  ],
-                                  "type": "string"
-                                },
-                                "postfix": {
-                                  "type": "string"
-                                },
-                                "precision": {
-                                  "type": "number"
-                                },
-                                "prefix": {
-                                  "type": "string"
-                                },
-                                "showRankDelimiter": {
-                                  "type": "boolean"
-                                },
-                                "unit": {
-                                  "enum": [
-                                    "auto",
-                                    "b",
-                                    "k",
-                                    "m",
-                                    "t"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            },
-                            "axisModeMap": {
-                              "additionalProperties": {
-                                "enum": [
-                                  "continuous",
-                                  "discrete"
-                                ],
-                                "type": "string"
-                              },
-                              "type": "object"
-                            },
-                            "axisVisibility": {
-                              "enum": [
-                                "hide",
-                                "show"
-                              ],
-                              "type": "string"
-                            },
-                            "grid": {
-                              "enum": [
-                                "off",
-                                "on"
-                              ],
-                              "type": "string"
-                            },
-                            "gridStep": {
-                              "enum": [
-                                "auto",
-                                "manual"
-                              ],
-                              "type": "string"
-                            },
-                            "gridStepValue": {
-                              "type": "number"
-                            },
-                            "hideLabels": {
-                              "enum": [
-                                "no",
-                                "yes"
-                              ],
-                              "type": "string"
-                            },
-                            "holidays": {
-                              "enum": [
-                                "off",
-                                "on"
-                              ],
-                              "type": "string"
-                            },
-                            "labelsView": {
-                              "enum": [
-                                "angle",
-                                "auto",
-                                "horizontal",
-                                "vertical"
-                              ],
-                              "type": "string"
-                            },
-                            "title": {
-                              "enum": [
-                                "auto",
-                                "manual",
-                                "off"
-                              ],
-                              "type": "string"
-                            },
-                            "titleValue": {
-                              "type": "string"
-                            },
-                            "type": {
-                              "enum": [
-                                "linear",
-                                "logarithmic"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "items"
-                      ],
-                      "type": "object"
-                    },
-                    "y": {
                       "properties": {
                         "items": {
                           "items": {
@@ -33698,6 +33794,27 @@
                                 "fieldGuid": {
                                   "type": "string"
                                 },
+                                "fill": {
+                                  "properties": {
+                                    "opacity": {
+                                      "maximum": 100,
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "gradient",
+                                        "solid"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "opacity",
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
                                 "gradientMode": {
                                   "enum": [
                                     "2-point",
@@ -33860,6 +33977,648 @@
                         "type": {
                           "enum": [
                             "area"
+                          ],
+                          "type": "string"
+                        },
+                        "x": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardFieldSchema"
+                              },
+                              "type": "array"
+                            },
+                            "settings": {
+                              "properties": {
+                                "axisFormatMode": {
+                                  "enum": [
+                                    "auto",
+                                    "by-field",
+                                    "manual"
+                                  ],
+                                  "type": "string"
+                                },
+                                "axisLabelDateFormat": {
+                                  "type": "string"
+                                },
+                                "axisLabelFormatting": {
+                                  "properties": {
+                                    "format": {
+                                      "enum": [
+                                        "number",
+                                        "percent"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "labelMode": {
+                                      "enum": [
+                                        "absolute",
+                                        "percent"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "postfix": {
+                                      "type": "string"
+                                    },
+                                    "precision": {
+                                      "type": "number"
+                                    },
+                                    "prefix": {
+                                      "type": "string"
+                                    },
+                                    "showRankDelimiter": {
+                                      "type": "boolean"
+                                    },
+                                    "unit": {
+                                      "enum": [
+                                        "auto",
+                                        "b",
+                                        "k",
+                                        "m",
+                                        "t"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "axisModeMap": {
+                                  "additionalProperties": {
+                                    "enum": [
+                                      "continuous",
+                                      "discrete"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "axisVisibility": {
+                                  "enum": [
+                                    "hide",
+                                    "show"
+                                  ],
+                                  "type": "string"
+                                },
+                                "grid": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
+                                },
+                                "gridStep": {
+                                  "enum": [
+                                    "auto",
+                                    "manual"
+                                  ],
+                                  "type": "string"
+                                },
+                                "gridStepValue": {
+                                  "type": "number"
+                                },
+                                "hideLabels": {
+                                  "enum": [
+                                    "no",
+                                    "yes"
+                                  ],
+                                  "type": "string"
+                                },
+                                "holidays": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
+                                },
+                                "labelsView": {
+                                  "enum": [
+                                    "angle",
+                                    "auto",
+                                    "horizontal",
+                                    "vertical"
+                                  ],
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "enum": [
+                                    "auto",
+                                    "manual",
+                                    "off"
+                                  ],
+                                  "type": "string"
+                                },
+                                "titleValue": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "linear",
+                                    "logarithmic"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "y": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardFieldSchema"
+                              },
+                              "type": "array"
+                            },
+                            "settings": {
+                              "properties": {
+                                "axisFormatMode": {
+                                  "enum": [
+                                    "auto",
+                                    "by-field",
+                                    "manual"
+                                  ],
+                                  "type": "string"
+                                },
+                                "axisLabelDateFormat": {
+                                  "type": "string"
+                                },
+                                "axisLabelFormatting": {
+                                  "properties": {
+                                    "format": {
+                                      "enum": [
+                                        "number",
+                                        "percent"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "labelMode": {
+                                      "enum": [
+                                        "absolute",
+                                        "percent"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "postfix": {
+                                      "type": "string"
+                                    },
+                                    "precision": {
+                                      "type": "number"
+                                    },
+                                    "prefix": {
+                                      "type": "string"
+                                    },
+                                    "showRankDelimiter": {
+                                      "type": "boolean"
+                                    },
+                                    "unit": {
+                                      "enum": [
+                                        "auto",
+                                        "b",
+                                        "k",
+                                        "m",
+                                        "t"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "axisVisibility": {
+                                  "enum": [
+                                    "hide",
+                                    "show"
+                                  ],
+                                  "type": "string"
+                                },
+                                "grid": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
+                                },
+                                "gridStep": {
+                                  "enum": [
+                                    "auto",
+                                    "manual"
+                                  ],
+                                  "type": "string"
+                                },
+                                "gridStepValue": {
+                                  "type": "number"
+                                },
+                                "hideLabels": {
+                                  "enum": [
+                                    "no",
+                                    "yes"
+                                  ],
+                                  "type": "string"
+                                },
+                                "labelsView": {
+                                  "enum": [
+                                    "angle",
+                                    "auto",
+                                    "horizontal",
+                                    "vertical"
+                                  ],
+                                  "type": "string"
+                                },
+                                "nulls": {
+                                  "enum": [
+                                    "as-0",
+                                    "connect",
+                                    "ignore",
+                                    "use-previous"
+                                  ],
+                                  "type": "string"
+                                },
+                                "scale": {
+                                  "enum": [
+                                    "auto",
+                                    "manual"
+                                  ],
+                                  "type": "string"
+                                },
+                                "scaleValue": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "0-max",
+                                        "data-min-max",
+                                        "min-max"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "prefixItems": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "string"
+                                        }
+                                      ],
+                                      "type": "array"
+                                    }
+                                  ]
+                                },
+                                "title": {
+                                  "enum": [
+                                    "auto",
+                                    "manual",
+                                    "off"
+                                  ],
+                                  "type": "string"
+                                },
+                                "titleValue": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "enum": [
+                                    "linear",
+                                    "logarithmic"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "x"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "chartSettings": {
+                          "properties": {
+                            "feed": {
+                              "type": "string"
+                            },
+                            "legendMode": {
+                              "enum": [
+                                "hide",
+                                "show"
+                              ],
+                              "type": "string"
+                            },
+                            "legendPosition": {
+                              "enum": [
+                                "auto",
+                                "bottom",
+                                "left",
+                                "right",
+                                "top"
+                              ],
+                              "type": "string"
+                            },
+                            "navigatorSettings": {
+                              "properties": {
+                                "linesMode": {
+                                  "enum": [
+                                    "all",
+                                    "selected"
+                                  ],
+                                  "type": "string"
+                                },
+                                "navigatorMode": {
+                                  "enum": [
+                                    "hide",
+                                    "show"
+                                  ],
+                                  "type": "string"
+                                },
+                                "periodSettings": {
+                                  "properties": {
+                                    "period": {
+                                      "enum": [
+                                        "day",
+                                        "hour",
+                                        "month",
+                                        "quarter",
+                                        "week",
+                                        "year"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "array_float",
+                                        "array_int",
+                                        "array_str",
+                                        "boolean",
+                                        "date",
+                                        "datetimetz",
+                                        "float",
+                                        "genericdatetime",
+                                        "geopoint",
+                                        "geopolygon",
+                                        "heatmap",
+                                        "hierarchy",
+                                        "integer",
+                                        "markup",
+                                        "string",
+                                        "tree_float",
+                                        "tree_int",
+                                        "tree_str",
+                                        "uinteger",
+                                        "unsupported"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "period",
+                                    "type",
+                                    "value"
+                                  ],
+                                  "type": "object"
+                                },
+                                "selectedLines": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "linesMode",
+                                "navigatorMode",
+                                "periodSettings",
+                                "selectedLines"
+                              ],
+                              "type": "object"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "titleMode": {
+                              "enum": [
+                                "hide",
+                                "show"
+                              ],
+                              "type": "string"
+                            },
+                            "tooltip": {
+                              "enum": [
+                                "hide",
+                                "show"
+                              ],
+                              "type": "string"
+                            },
+                            "tooltipSum": {
+                              "enum": [
+                                "off",
+                                "on"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "colors": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardFieldSchema"
+                              },
+                              "type": "array"
+                            },
+                            "settings": {
+                              "properties": {
+                                "colorMode": {
+                                  "enum": [
+                                    "gradient",
+                                    "palette"
+                                  ],
+                                  "type": "string"
+                                },
+                                "coloredByMeasure": {
+                                  "type": "boolean"
+                                },
+                                "fieldGuid": {
+                                  "type": "string"
+                                },
+                                "fill": {
+                                  "properties": {
+                                    "opacity": {
+                                      "maximum": 100,
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "gradient",
+                                        "solid"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "opacity",
+                                    "type"
+                                  ],
+                                  "type": "object"
+                                },
+                                "gradientMode": {
+                                  "enum": [
+                                    "2-point",
+                                    "3-point"
+                                  ],
+                                  "type": "string"
+                                },
+                                "gradientPalette": {
+                                  "type": "string"
+                                },
+                                "leftThreshold": {
+                                  "type": "string"
+                                },
+                                "middleThreshold": {
+                                  "type": "string"
+                                },
+                                "mountedColors": {
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "nullMode": {
+                                  "enum": [
+                                    "as-0",
+                                    "ignore"
+                                  ],
+                                  "type": "string"
+                                },
+                                "palette": {
+                                  "type": "string"
+                                },
+                                "paletteManualValues": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                },
+                                "polygonBorders": {
+                                  "enum": [
+                                    "hide",
+                                    "show"
+                                  ],
+                                  "type": "string"
+                                },
+                                "reversed": {
+                                  "type": "boolean"
+                                },
+                                "rightThreshold": {
+                                  "type": "string"
+                                },
+                                "thresholdsMode": {
+                                  "enum": [
+                                    "auto",
+                                    "manual"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "labels": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardLabelsItemSchema"
+                              },
+                              "type": "array"
+                            },
+                            "settings": {
+                              "properties": {
+                                "overlap": {
+                                  "enum": [
+                                    "off",
+                                    "on"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "segments": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardFieldSchema"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "shapes": {
+                          "properties": {
+                            "settings": {
+                              "properties": {
+                                "interpolation": {
+                                  "enum": [
+                                    "linear",
+                                    "monotone",
+                                    "step"
+                                  ],
+                                  "type": "string"
+                                },
+                                "lineWidth": {
+                                  "anyOf": [
+                                    {
+                                      "enum": [
+                                        "auto"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                }
+                              },
+                              "type": "object"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "sort": {
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/WizardSortItemSchema"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "type": {
+                          "enum": [
+                            "area100p"
                           ],
                           "type": "string"
                         },
@@ -34505,6 +35264,38 @@
                                         "unset"
                                       ],
                                       "type": "string"
+                                    },
+                                    "markers": {
+                                      "properties": {
+                                        "borderColor": {
+                                          "type": "string"
+                                        },
+                                        "borderWidth": {
+                                          "maximum": 12,
+                                          "minimum": 0,
+                                          "type": "number"
+                                        },
+                                        "fillColor": {
+                                          "type": "string"
+                                        },
+                                        "radius": {
+                                          "maximum": 30,
+                                          "minimum": 1,
+                                          "type": "number"
+                                        },
+                                        "shape": {
+                                          "enum": [
+                                            "circle",
+                                            "diamond",
+                                            "none",
+                                            "square",
+                                            "triangle",
+                                            "triangle-down"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "type": "object"
                                     }
                                   },
                                   "type": "object",
@@ -34563,6 +35354,38 @@
                                     "type": "string"
                                   },
                                   "type": "array"
+                                },
+                                "markers": {
+                                  "properties": {
+                                    "borderColor": {
+                                      "type": "string"
+                                    },
+                                    "borderWidth": {
+                                      "maximum": 12,
+                                      "minimum": 0,
+                                      "type": "number"
+                                    },
+                                    "fillColor": {
+                                      "type": "string"
+                                    },
+                                    "radius": {
+                                      "maximum": 30,
+                                      "minimum": 1,
+                                      "type": "number"
+                                    },
+                                    "shape": {
+                                      "enum": [
+                                        "circle",
+                                        "diamond",
+                                        "none",
+                                        "square",
+                                        "triangle",
+                                        "triangle-down"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
                                 },
                                 "mountedShapes": {
                                   "additionalProperties": {
@@ -34908,627 +35731,6 @@
                           "type": "object"
                         },
                         "y2": {
-                          "properties": {
-                            "items": {
-                              "items": {
-                                "$ref": "#/components/schemas/WizardFieldSchema"
-                              },
-                              "type": "array"
-                            },
-                            "settings": {
-                              "properties": {
-                                "axisFormatMode": {
-                                  "enum": [
-                                    "auto",
-                                    "by-field",
-                                    "manual"
-                                  ],
-                                  "type": "string"
-                                },
-                                "axisLabelDateFormat": {
-                                  "type": "string"
-                                },
-                                "axisLabelFormatting": {
-                                  "properties": {
-                                    "format": {
-                                      "enum": [
-                                        "number",
-                                        "percent"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "labelMode": {
-                                      "enum": [
-                                        "absolute",
-                                        "percent"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "postfix": {
-                                      "type": "string"
-                                    },
-                                    "precision": {
-                                      "type": "number"
-                                    },
-                                    "prefix": {
-                                      "type": "string"
-                                    },
-                                    "showRankDelimiter": {
-                                      "type": "boolean"
-                                    },
-                                    "unit": {
-                                      "enum": [
-                                        "auto",
-                                        "b",
-                                        "k",
-                                        "m",
-                                        "t"
-                                      ],
-                                      "type": "string"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "axisVisibility": {
-                                  "enum": [
-                                    "hide",
-                                    "show"
-                                  ],
-                                  "type": "string"
-                                },
-                                "grid": {
-                                  "enum": [
-                                    "off",
-                                    "on"
-                                  ],
-                                  "type": "string"
-                                },
-                                "gridStep": {
-                                  "enum": [
-                                    "auto",
-                                    "manual"
-                                  ],
-                                  "type": "string"
-                                },
-                                "gridStepValue": {
-                                  "type": "number"
-                                },
-                                "hideLabels": {
-                                  "enum": [
-                                    "no",
-                                    "yes"
-                                  ],
-                                  "type": "string"
-                                },
-                                "labelsView": {
-                                  "enum": [
-                                    "angle",
-                                    "auto",
-                                    "horizontal",
-                                    "vertical"
-                                  ],
-                                  "type": "string"
-                                },
-                                "nulls": {
-                                  "enum": [
-                                    "as-0",
-                                    "connect",
-                                    "ignore",
-                                    "use-previous"
-                                  ],
-                                  "type": "string"
-                                },
-                                "scale": {
-                                  "enum": [
-                                    "auto",
-                                    "manual"
-                                  ],
-                                  "type": "string"
-                                },
-                                "scaleValue": {
-                                  "anyOf": [
-                                    {
-                                      "enum": [
-                                        "0-max",
-                                        "data-min-max",
-                                        "min-max"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    {
-                                      "prefixItems": [
-                                        {
-                                          "type": "string"
-                                        },
-                                        {
-                                          "type": "string"
-                                        }
-                                      ],
-                                      "type": "array"
-                                    }
-                                  ]
-                                },
-                                "title": {
-                                  "enum": [
-                                    "auto",
-                                    "manual",
-                                    "off"
-                                  ],
-                                  "type": "string"
-                                },
-                                "titleValue": {
-                                  "type": "string"
-                                },
-                                "type": {
-                                  "enum": [
-                                    "linear",
-                                    "logarithmic"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "items"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "type",
-                        "x"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "properties": {
-                        "chartSettings": {
-                          "properties": {
-                            "feed": {
-                              "type": "string"
-                            },
-                            "legendMode": {
-                              "enum": [
-                                "hide",
-                                "show"
-                              ],
-                              "type": "string"
-                            },
-                            "legendPosition": {
-                              "enum": [
-                                "auto",
-                                "bottom",
-                                "left",
-                                "right",
-                                "top"
-                              ],
-                              "type": "string"
-                            },
-                            "navigatorSettings": {
-                              "properties": {
-                                "linesMode": {
-                                  "enum": [
-                                    "all",
-                                    "selected"
-                                  ],
-                                  "type": "string"
-                                },
-                                "navigatorMode": {
-                                  "enum": [
-                                    "hide",
-                                    "show"
-                                  ],
-                                  "type": "string"
-                                },
-                                "periodSettings": {
-                                  "properties": {
-                                    "period": {
-                                      "enum": [
-                                        "day",
-                                        "hour",
-                                        "month",
-                                        "quarter",
-                                        "week",
-                                        "year"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "type": {
-                                      "enum": [
-                                        "array_float",
-                                        "array_int",
-                                        "array_str",
-                                        "boolean",
-                                        "date",
-                                        "datetimetz",
-                                        "float",
-                                        "genericdatetime",
-                                        "geopoint",
-                                        "geopolygon",
-                                        "heatmap",
-                                        "hierarchy",
-                                        "integer",
-                                        "markup",
-                                        "string",
-                                        "tree_float",
-                                        "tree_int",
-                                        "tree_str",
-                                        "uinteger",
-                                        "unsupported"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "value": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "period",
-                                    "type",
-                                    "value"
-                                  ],
-                                  "type": "object"
-                                },
-                                "selectedLines": {
-                                  "items": {
-                                    "type": "string"
-                                  },
-                                  "type": "array"
-                                }
-                              },
-                              "required": [
-                                "linesMode",
-                                "navigatorMode",
-                                "periodSettings",
-                                "selectedLines"
-                              ],
-                              "type": "object"
-                            },
-                            "title": {
-                              "type": "string"
-                            },
-                            "titleMode": {
-                              "enum": [
-                                "hide",
-                                "show"
-                              ],
-                              "type": "string"
-                            },
-                            "tooltip": {
-                              "enum": [
-                                "hide",
-                                "show"
-                              ],
-                              "type": "string"
-                            },
-                            "tooltipSum": {
-                              "enum": [
-                                "off",
-                                "on"
-                              ],
-                              "type": "string"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "colors": {
-                          "properties": {
-                            "items": {
-                              "items": {
-                                "$ref": "#/components/schemas/WizardFieldSchema"
-                              },
-                              "type": "array"
-                            },
-                            "settings": {
-                              "properties": {
-                                "colorMode": {
-                                  "enum": [
-                                    "gradient",
-                                    "palette"
-                                  ],
-                                  "type": "string"
-                                },
-                                "coloredByMeasure": {
-                                  "type": "boolean"
-                                },
-                                "fieldGuid": {
-                                  "type": "string"
-                                },
-                                "gradientMode": {
-                                  "enum": [
-                                    "2-point",
-                                    "3-point"
-                                  ],
-                                  "type": "string"
-                                },
-                                "gradientPalette": {
-                                  "type": "string"
-                                },
-                                "leftThreshold": {
-                                  "type": "string"
-                                },
-                                "middleThreshold": {
-                                  "type": "string"
-                                },
-                                "mountedColors": {
-                                  "additionalProperties": {
-                                    "type": "string"
-                                  },
-                                  "type": "object"
-                                },
-                                "nullMode": {
-                                  "enum": [
-                                    "as-0",
-                                    "ignore"
-                                  ],
-                                  "type": "string"
-                                },
-                                "palette": {
-                                  "type": "string"
-                                },
-                                "paletteManualValues": {
-                                  "items": {
-                                    "type": "string"
-                                  },
-                                  "type": "array"
-                                },
-                                "polygonBorders": {
-                                  "enum": [
-                                    "hide",
-                                    "show"
-                                  ],
-                                  "type": "string"
-                                },
-                                "reversed": {
-                                  "type": "boolean"
-                                },
-                                "rightThreshold": {
-                                  "type": "string"
-                                },
-                                "thresholdsMode": {
-                                  "enum": [
-                                    "auto",
-                                    "manual"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "labels": {
-                          "properties": {
-                            "items": {
-                              "items": {
-                                "$ref": "#/components/schemas/WizardLabelsItemSchema"
-                              },
-                              "type": "array"
-                            },
-                            "settings": {
-                              "properties": {
-                                "overlap": {
-                                  "enum": [
-                                    "off",
-                                    "on"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "segments": {
-                          "properties": {
-                            "items": {
-                              "items": {
-                                "$ref": "#/components/schemas/WizardFieldSchema"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "shapes": {
-                          "properties": {
-                            "settings": {
-                              "properties": {
-                                "interpolation": {
-                                  "enum": [
-                                    "linear",
-                                    "monotone",
-                                    "step"
-                                  ],
-                                  "type": "string"
-                                },
-                                "lineWidth": {
-                                  "anyOf": [
-                                    {
-                                      "enum": [
-                                        "auto"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "number"
-                                    }
-                                  ]
-                                }
-                              },
-                              "type": "object"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "sort": {
-                          "properties": {
-                            "items": {
-                              "items": {
-                                "$ref": "#/components/schemas/WizardSortItemSchema"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "type": "object"
-                        },
-                        "type": {
-                          "enum": [
-                            "area100p"
-                          ],
-                          "type": "string"
-                        },
-                        "x": {
-                          "properties": {
-                            "items": {
-                              "items": {
-                                "$ref": "#/components/schemas/WizardFieldSchema"
-                              },
-                              "type": "array"
-                            },
-                            "settings": {
-                              "properties": {
-                                "axisFormatMode": {
-                                  "enum": [
-                                    "auto",
-                                    "by-field",
-                                    "manual"
-                                  ],
-                                  "type": "string"
-                                },
-                                "axisLabelDateFormat": {
-                                  "type": "string"
-                                },
-                                "axisLabelFormatting": {
-                                  "properties": {
-                                    "format": {
-                                      "enum": [
-                                        "number",
-                                        "percent"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "labelMode": {
-                                      "enum": [
-                                        "absolute",
-                                        "percent"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "postfix": {
-                                      "type": "string"
-                                    },
-                                    "precision": {
-                                      "type": "number"
-                                    },
-                                    "prefix": {
-                                      "type": "string"
-                                    },
-                                    "showRankDelimiter": {
-                                      "type": "boolean"
-                                    },
-                                    "unit": {
-                                      "enum": [
-                                        "auto",
-                                        "b",
-                                        "k",
-                                        "m",
-                                        "t"
-                                      ],
-                                      "type": "string"
-                                    }
-                                  },
-                                  "type": "object"
-                                },
-                                "axisModeMap": {
-                                  "additionalProperties": {
-                                    "enum": [
-                                      "continuous",
-                                      "discrete"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": "object"
-                                },
-                                "axisVisibility": {
-                                  "enum": [
-                                    "hide",
-                                    "show"
-                                  ],
-                                  "type": "string"
-                                },
-                                "grid": {
-                                  "enum": [
-                                    "off",
-                                    "on"
-                                  ],
-                                  "type": "string"
-                                },
-                                "gridStep": {
-                                  "enum": [
-                                    "auto",
-                                    "manual"
-                                  ],
-                                  "type": "string"
-                                },
-                                "gridStepValue": {
-                                  "type": "number"
-                                },
-                                "hideLabels": {
-                                  "enum": [
-                                    "no",
-                                    "yes"
-                                  ],
-                                  "type": "string"
-                                },
-                                "holidays": {
-                                  "enum": [
-                                    "off",
-                                    "on"
-                                  ],
-                                  "type": "string"
-                                },
-                                "labelsView": {
-                                  "enum": [
-                                    "angle",
-                                    "auto",
-                                    "horizontal",
-                                    "vertical"
-                                  ],
-                                  "type": "string"
-                                },
-                                "title": {
-                                  "enum": [
-                                    "auto",
-                                    "manual",
-                                    "off"
-                                  ],
-                                  "type": "string"
-                                },
-                                "titleValue": {
-                                  "type": "string"
-                                },
-                                "type": {
-                                  "enum": [
-                                    "linear",
-                                    "logarithmic"
-                                  ],
-                                  "type": "string"
-                                }
-                              },
-                              "type": "object"
-                            }
-                          },
-                          "required": [
-                            "items"
-                          ],
-                          "type": "object"
-                        },
-                        "y": {
                           "properties": {
                             "items": {
                               "items": {
@@ -37353,7 +37555,9 @@
                                   "enum": [
                                     "previous",
                                     "rolling",
-                                    "to-date"
+                                    "to-date",
+                                    "today-week-ago",
+                                    "yesterday-week-ago"
                                   ],
                                   "type": "string"
                                 },
@@ -37392,7 +37596,7 @@
                                 "negativeColor": {
                                   "properties": {
                                     "color": {
-                                      "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                      "pattern": "^#(?:[\\da-fA-F]{3}|[\\da-fA-F]{6})$",
                                       "type": "string"
                                     },
                                     "colorIndex": {
@@ -37439,7 +37643,7 @@
                                 "positiveColor": {
                                   "properties": {
                                     "color": {
-                                      "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                      "pattern": "^#(?:[\\da-fA-F]{3}|[\\da-fA-F]{6})$",
                                       "type": "string"
                                     },
                                     "colorIndex": {
@@ -38691,6 +38895,38 @@
                     "unset"
                   ],
                   "type": "string"
+                },
+                "markers": {
+                  "properties": {
+                    "borderColor": {
+                      "type": "string"
+                    },
+                    "borderWidth": {
+                      "maximum": 12,
+                      "minimum": 0,
+                      "type": "number"
+                    },
+                    "fillColor": {
+                      "type": "string"
+                    },
+                    "radius": {
+                      "maximum": 30,
+                      "minimum": 1,
+                      "type": "number"
+                    },
+                    "shape": {
+                      "enum": [
+                        "circle",
+                        "diamond",
+                        "none",
+                        "square",
+                        "triangle",
+                        "triangle-down"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
                 }
               },
               "type": "object"
@@ -38698,7 +38934,7 @@
           },
           "visualization_variants": {
             "area": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/5",
-            "area100p": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/7",
+            "area100p": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/6",
             "bar": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/2",
             "bar100p": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/4",
             "column": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/1",
@@ -38708,7 +38944,7 @@
             "flatTable": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/10",
             "funnel": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/0",
             "geolayer": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/13",
-            "line": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/6",
+            "line": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/7",
             "metric": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/15",
             "pie": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/12",
             "pivotTable": "/schemas/WizardV1ConfigSchema/properties/visualization/oneOf/14",
@@ -38811,6 +39047,7 @@
                   },
                   "coloredByMeasure": {},
                   "fieldGuid": {},
+                  "fill": {},
                   "gradientMode": {
                     "enum": [
                       "2-point",
@@ -39090,6 +39327,7 @@
                   },
                   "coloredByMeasure": {},
                   "fieldGuid": {},
+                  "fill": {},
                   "gradientMode": {
                     "enum": [
                       "2-point",
@@ -40472,6 +40710,7 @@
                       },
                       "coloredByMeasure": {},
                       "fieldGuid": {},
+                      "fill": {},
                       "gradientMode": {
                         "enum": [
                           "2-point",
@@ -41047,6 +41286,7 @@
                         ]
                       },
                       "manualValues": {},
+                      "markers": {},
                       "mountedShapes": {}
                     }
                   },
@@ -42398,6 +42638,7 @@
                     ]
                   },
                   "manualValues": {},
+                  "markers": {},
                   "mountedShapes": {}
                 }
               },
@@ -42682,7 +42923,9 @@
                     "enum": [
                       "previous",
                       "rolling",
-                      "to-date"
+                      "to-date",
+                      "today-week-ago",
+                      "yesterday-week-ago"
                     ]
                   },
                   "dateField": {},

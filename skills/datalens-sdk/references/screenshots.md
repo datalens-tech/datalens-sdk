@@ -5,6 +5,10 @@ dashboard: checking how a result looks, attaching a picture to a report, or
 capturing a dashboard with specific filter values. The API is experimental.
 It renders the entity on the server and never changes it.
 
+Yandex Cloud requires a chart or dashboard ID of exactly 13 lowercase
+ASCII letters or digits. Use the ID returned by the installation. The
+Enterprise contract does not impose this pattern.
+
 ## Result-handling permission is mandatory
 
 A screenshot shows the user's data. Always save it to a file at the path the

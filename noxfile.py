@@ -98,6 +98,8 @@ def check(session: nox.Session) -> None:
 @nox.session(name="update-specs")
 def update_specs(session: nox.Session) -> None:
     session.run("python", "scripts/update_specs.py", *session.posargs)
+    if not session.posargs:
+        session.notify("generate")
 
 
 @nox.session
@@ -134,8 +136,6 @@ def check_artifact_contract(
         "datalens_sdk",
         "--required-wheel-member",
         "datalens_sdk/_generated/installations.json",
-        "--required-wheel-member",
-        "datalens_sdk/_generated/enterprise_dto.py",
         "--required-wheel-member",
         "datalens_sdk/codegen.py",
         "--required-wheel-member",

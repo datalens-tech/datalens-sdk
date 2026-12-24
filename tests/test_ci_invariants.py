@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 import datalens_sdk as dl
 from datalens_sdk import domain
-from datalens_sdk._generated import dto, enterprise_dto
+from datalens_sdk._generated import dto
 from datalens_sdk.domain import dashboard_types, entry_types
 from datalens_sdk.domain.common_types import SortDirection, UILanguage, UITheme
 from datalens_sdk.domain.dataset_types import WhereOperation
@@ -473,11 +473,11 @@ def test_dataset_data_domain_literals_match_spec_enums() -> None:
         assert set(get_args(SortDirection)) == set(cast(list[str], sort_properties["direction"]["enum"]))
 
 
-def test_enterprise_dto_references_resolve() -> None:
+def test_shared_dto_references_resolve() -> None:
     models = [
         model
-        for model in vars(enterprise_dto).values()
-        if isinstance(model, type) and model.__module__ == enterprise_dto.__name__ and issubclass(model, BaseModel)
+        for model in vars(dto).values()
+        if isinstance(model, type) and model.__module__ == dto.__name__ and issubclass(model, BaseModel)
     ]
     assert models
     for model in models:
