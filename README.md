@@ -118,7 +118,7 @@ state by content hash. Creating, updating or deleting a dashboard and changing
 permissions each get one attempt. If a follow-up read fails, only that read
 can repeat. Screenshots have their own timeout and 429 handling.
 
-The built-in policy retries HTTP 408, 429, 500, 502, 503 and 504, HTTPX timeouts,
+The built-in policy retries HTTP 408, 429, 500, 502, 503, 504 and 521, HTTPX timeouts,
 network errors and remote protocol errors. On 429 or 503, a valid `Retry-After`
 in seconds or as an HTTP date takes precedence over local backoff. Otherwise
 full jitter picks a delay uniformly from 0–1 seconds, then 0–2 seconds.

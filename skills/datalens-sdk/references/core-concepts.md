@@ -273,7 +273,7 @@ duplicates, publish extra revisions, or reapply non-idempotent actions.
 The API layer selects a policy for each RPC.
 
 - Writes such as dashboard mutations and permission changes get one attempt. A failed follow-up read never causes the transport to replay the write.
-- Reads and explicitly retryable operations such as `validateDataset` and content-deduplicated `createEntryState` get up to three attempts by default. The SDK retries 408, 429, 500, 502, 503 and 504, timeouts, network errors and remote protocol errors.
+- Reads and explicitly retryable operations such as `validateDataset` and content-deduplicated `createEntryState` get up to three attempts by default. The SDK retries 408, 429, 500, 502, 503, 504 and 521, timeouts, network errors and remote protocol errors.
 - On 429 and 503 the client waits for `Retry-After` (seconds or HTTP date) when present and valid. Otherwise it picks a random delay of 0–1 seconds, then 0–2 seconds. The 100-second budget covers requests and waits for one RPC.
 - Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 

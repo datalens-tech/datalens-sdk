@@ -36,7 +36,7 @@ def test_retry_policy_validates_and_calculates_capped_backoff() -> None:
     assert DEFAULT_RETRY_POLICY.request_timeout == 30.0
     assert DEFAULT_RETRY_POLICY.connect_timeout == 30.0
     assert [policy.backoff_before_attempt(attempt) for attempt in range(1, 5)] == [0.0, 0.25, 0.4, 0.4]
-    assert policy.retryable_status_codes == frozenset({408, 429, 500, 502, 503, 504})
+    assert policy.retryable_status_codes == frozenset({408, 429, 500, 502, 503, 504, 521})
     assert policy.can_retry_error(503)
     assert not policy.can_retry_error(505)
     with pytest.raises(ValueError, match="max_attempts"):
@@ -122,7 +122,7 @@ def test_retry_after_is_a_minimum_even_above_the_backoff_cap(
 
 
 @pytest.mark.parametrize("header", [None, "-1", "later", "nan", "inf"])
-@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 521])
 def test_transient_errors_use_full_jitter_without_a_valid_hint(
     monkeypatch: pytest.MonkeyPatch, header: str | None, status: int
 ) -> None:
@@ -370,7 +370,7 @@ def test_conflict_status_is_not_retried_even_for_read_rpc() -> None:
     assert "request=POST https://example.test/rpc/getDataset" in str(exc_info.value)
 
 
-@pytest.mark.parametrize("status", [501, 505, 521])
+@pytest.mark.parametrize("status", [501, 505])
 def test_unlisted_server_status_is_not_retried_for_read_rpc(status: int) -> None:
     requests: list[httpx.Request] = []
 
