@@ -98,19 +98,26 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
     assert "operation=getDataset" in caplog.text
 
 
-def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("rebuild", [False, True])
+def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
+    monkeypatch: pytest.MonkeyPatch, rebuild: bool
+) -> None:
     calls: list[str] = []
     sleeps: list[float] = []
 
     class RefreshAuth(httpx.Auth):
         def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-            yield httpx.Request("POST", "https://auth.test/token")
+            yield httpx.Request("POST", "https://auth.test/token", extensions=request.extensions if rebuild else None)
+            if rebuild:
+                request = httpx.Request(request.method, request.url, headers=request.headers, content=request.content)
             yield request
 
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
         if request.url.path == "/token":
+            assert "datalens.timing" not in request.extensions
             return httpx.Response(200, headers={"Retry-After": "1000"})
+        assert request.extensions["timeout"]["read"] == 30
         if len(calls) == 2:
             return httpx.Response(429, headers={"Retry-After": "3"})
         return httpx.Response(200, json={})
@@ -240,10 +247,27 @@ def test_transient_errors_use_full_jitter_without_a_valid_hint(
     assert sleeps == [0.5, 1]
 
 
-def test_retry_after_can_be_ignored_and_jitter_disabled() -> None:
-    policy = RetryPolicy(max_attempts=3, backoff_factor=5, max_backoff=10, jitter="none", respect_retry_after=False)
-    assert policy.backoff_before_attempt(2, retry_after=24) == 5
-    assert policy.backoff_before_attempt(3, retry_after=9) == 10
+@pytest.mark.parametrize(("respect", "wait"), [(True, 24), (False, 5)])
+def test_retry_after_respects_one_argument_backoff_overrides(
+    monkeypatch: pytest.MonkeyPatch, respect: bool, wait: float
+) -> None:
+    class CustomPolicy(RetryPolicy):
+        def backoff_before_attempt(self, attempt: int) -> float:
+            return 5.0 * (attempt - 1)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: 0.0)
+    responses = [httpx.Response(503, headers={"Retry-After": "24"}), httpx.Response(503), httpx.Response(200, json={})]
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        transport=httpx.MockTransport(lambda request: responses.pop(0)),
+        transient_retry_policy=CustomPolicy(max_attempts=3, respect_retry_after=respect),
+    ) as client:
+        DatasetAPI(client).get("dataset-1")
+    assert sleeps == [wait, 10.0]
 
 
 @pytest.mark.parametrize("header", ["100", "Thu, 01 Jan 1970 00:01:40 GMT"])
