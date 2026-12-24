@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import logging
 import time
 
 from pydantic import ValidationError
@@ -13,26 +12,26 @@ from datalens_sdk.domain.screenshot import EntityScreenshot, ScreenshotRequest
 from datalens_sdk.error_transformers import DATALENS_ERROR_TRANSFORMER
 from datalens_sdk.errors import (
     DataLensAPIError,
-    RateLimitError,
     translate_dto_validation_error,
     translate_invalid_response_error,
 )
-from datalens_sdk.http import DEFAULT_RETRY_POLICY, HTTPClientProtocol, RetryPolicy, _screenshot_error_context
+from datalens_sdk.http import HTTPClientProtocol, RetryPolicy, _RenderPolicy, _screenshot_error_context
 
-LOGGER = logging.getLogger(__name__)
 SCREENSHOT_OPERATIONS = {"chart": "getChartScreenshot", "dashboard": "getDashScreenshot"}
 MIN_RATE_LIMIT_WAIT = 1.0
 MIN_ATTEMPT_TIMEOUT = 1.0
 
 
 def screenshot_retry_policy(timeout: float) -> RetryPolicy:
-    """Wait up to ``timeout`` seconds for one render; the transport never repeats it."""
-    connect_timeout = DEFAULT_RETRY_POLICY.connect_timeout
-    return RetryPolicy(
-        total_timeout=timeout + connect_timeout,
+    """Only a confirmed rejection can precede another render attempt."""
+    return _RenderPolicy(
+        deadline=time.perf_counter() + timeout,
+        total_timeout=timeout,
         request_timeout=timeout,
-        connect_timeout=connect_timeout,
-        max_attempts=1,
+        retry_transport_errors=False,
+        retryable_status_codes=frozenset(),
+        minimum_wait=MIN_RATE_LIMIT_WAIT,
+        reserve=MIN_ATTEMPT_TIMEOUT,
     )
 
 
@@ -87,49 +86,12 @@ class ScreenshotService(ScreenshotOperations):
             payload = ScreenshotConverter.from_domain_request(request, s3=s3, dto_module=self._dto_module).to_payload()
         except ValidationError as exc:
             raise translate_dto_validation_error(operation=operation, reason=str(exc)) from exc
-        response = self.__post_within_rate_limit(request, payload, operation=operation)
+        policy = screenshot_retry_policy(request.timeout)
+        if request.entity_kind == "chart":
+            response = self._api.get_chart_screenshot(payload, retry_policy=policy)
+        else:
+            response = self._api.get_dash_screenshot(payload, retry_policy=policy)
         try:
             return ScreenshotConverter.to_data(response, dto_module=self._dto_module)
         except ValidationError as exc:
             raise translate_dto_validation_error(operation=operation, reason=str(exc)) from exc
-
-    def __post_within_rate_limit(
-        self, request: ScreenshotRequest, payload: dict[str, object], *, operation: str
-    ) -> dict[str, object]:
-        """Send the render request; a 429 is waited out by its Retry-After while ``timeout`` allows.
-
-        A rate-limited request never started a render, so sending it again is safe.
-        Any other failure is raised at once. When the wait leaves less than
-        ``MIN_ATTEMPT_TIMEOUT`` for the next attempt, the rate-limit error is raised.
-        """
-        deadline = time.monotonic() + request.timeout
-        remaining = request.timeout
-        while True:
-            retry_policy = screenshot_retry_policy(remaining)
-            try:
-                if request.entity_kind == "chart":
-                    return self._api.get_chart_screenshot(payload, retry_policy=retry_policy)
-                return self._api.get_dash_screenshot(payload, retry_policy=retry_policy)
-            except RateLimitError as error:
-                retry_after = error.context.retry_after
-                if error._from_httpx_callback or error.context.status_code != 429 or retry_after is None:
-                    raise
-                wait = max(retry_after, MIN_RATE_LIMIT_WAIT)
-                received_at = error.context.retry_after_received_at
-                if received_at is not None:
-                    # Response hooks and body reads count toward the wait, including its minimum.
-                    wait = max(0.0, received_at + wait - time.perf_counter())
-                if deadline - time.monotonic() - wait < MIN_ATTEMPT_TIMEOUT:
-                    raise
-                if wait > 0:
-                    LOGGER.warning(
-                        "Screenshot rate limit reached, waiting before the next attempt: operation=%s request_id=%s "
-                        "wait=%.0fs",
-                        operation,
-                        error.context.request_id,
-                        wait,
-                    )
-                    time.sleep(wait)
-                remaining = deadline - time.monotonic()
-                if remaining < MIN_ATTEMPT_TIMEOUT:
-                    raise

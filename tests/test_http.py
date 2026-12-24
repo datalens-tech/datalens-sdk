@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator, Iterator, Mapping
+from dataclasses import replace
 import logging
 import ssl
 import traceback
@@ -28,7 +29,7 @@ from datalens_sdk import (
 )
 from datalens_sdk.api.connection import ConnectionAPI
 from datalens_sdk.api.dataset import DatasetAPI
-from datalens_sdk.http import retry_after_seconds
+from datalens_sdk.http import TRANSIENT_RETRY_POLICY, retry_after_seconds
 
 
 def test_retry_policy_validates_and_calculates_capped_backoff() -> None:
@@ -98,6 +99,49 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
     assert requests[0].headers["x-dl-api-version"] == "42"
     assert "Retrying DataLens request after response" in caplog.text
     assert "operation=getDataset" in caplog.text
+
+
+def test_client_override_applies_only_to_the_transient_policy_marker() -> None:
+    def unavailable(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, headers={"Retry-After": "0"})
+
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://test",
+        transport=httpx.MockTransport(unavailable),
+        transient_retry_policy=RetryPolicy(max_attempts=1),
+    ) as client:
+        with pytest.raises(ServerError) as marked:
+            DatasetAPI(client).get("dataset-1")
+        with pytest.raises(ServerError) as explicit:
+            client.post_json(
+                "/rpc/getDataset", {"datasetId": "dataset-1"}, retry_policy=replace(TRANSIENT_RETRY_POLICY)
+            )
+
+    assert marked.value.context.attempts == 1
+    assert explicit.value.context.attempts == TRANSIENT_RETRY_POLICY.max_attempts
+
+
+def test_request_hook_transport_error_propagates_unchanged_without_limiter() -> None:
+    failure = DataLensTransportError(method="GET", url="https://auth.test/token", attempts=2, reason="timeout")
+
+    def before_send(request: httpx.Request | httpx.Response) -> None:
+        raise failure
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            transport=httpx.MockTransport(lambda request: pytest.fail("unexpected RPC")),
+            event_hooks={"request": [before_send]},
+        ) as client,
+        pytest.raises(DataLensTransportError) as raised,
+    ):
+        DatasetAPI(client).get("dataset-1")
+
+    assert raised.value is failure
 
 
 def test_auth_timeouts_are_capped_per_request_without_changing_shared_defaults() -> None:

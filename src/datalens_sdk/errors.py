@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from httpx import HTTPStatusError
@@ -22,8 +22,6 @@ class APIErrorContext:
     attempts: int = 1
     retry_after: float | None = None
     response_status_code: int | None = None  # Actual HTTP status when status_code is synthetic.
-    # Local perf_counter timestamp for retry scheduling, absent on injected clients.
-    retry_after_received_at: float | None = field(default=None, repr=False, compare=False, kw_only=True)
 
 
 class DataLensError(Exception):
@@ -154,8 +152,7 @@ class LockedError(DataLensAPIError):
 
 
 class RateLimitError(DataLensAPIError):
-    # A nested call in auth, a transport or a hook may have failed independently.
-    _from_httpx_callback: bool = False
+    pass
 
 
 class ServerError(DataLensAPIError):

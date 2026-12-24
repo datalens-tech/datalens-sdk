@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Generator
 import json
 from pathlib import Path
 import time
@@ -443,6 +444,96 @@ def rate_limited(retry_after: str | None, *, wrapped: bool = False) -> httpx.Res
     return httpx.Response(429, headers=headers, json={"message": message})
 
 
+@pytest.mark.parametrize("retry_after", ["1", "Thu, 01 Jan 1970 00:00:01 GMT"])
+def test_nested_rate_limit_from_error_transformer_never_replays_a_render(
+    monkeypatch: pytest.MonkeyPatch, retry_after: str
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: 0.0)
+    monkeypatch.setattr(time, "sleep", lambda delay: pytest.fail("unexpected retry"))
+    path = "/rpc/getChartScreenshot"
+    outer = RecordedTransport({path: httpx.Response(503)})
+    inner = RecordedTransport({path: rate_limited(retry_after)})
+
+    class Transformer:
+        def transform(self, exception: dl.DataLensAPIError) -> None:
+            assert exception.context.status_code == 503
+            # Even an identical URL can refer to a different render.
+            nested.post_json(path, {"chartId": "chart-2"})
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            transport=httpx.MockTransport(inner.handler),
+        ) as nested,
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            transport=httpx.MockTransport(outer.handler),
+            error_transformer=Transformer(),
+        ) as client,
+        pytest.raises(dl.RateLimitError) as raised,
+    ):
+        ScreenshotService(api=ScreenshotAPI(client)).get_screenshot(
+            ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1")
+        )
+    assert raised.value.context.retry_after == 1
+    assert len(outer.calls(path)) == 1
+    assert inner.bodies(path) == [{"chartId": "chart-2"}]
+
+
+def test_auxiliary_auth_response_cannot_replay_a_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda delay: pytest.fail("unexpected retry"))
+    path = "/rpc/getChartScreenshot"
+    calls: list[str] = []
+
+    class Auth(httpx.Auth):
+        def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+            yield request
+            yield httpx.Request("POST", "https://auth.test/check")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == path:
+            return httpx.Response(200, json={"data": PNG_BASE64})
+        return rate_limited("1")
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            auth=Auth(),
+            transport=httpx.MockTransport(handle),
+        ) as client,
+        pytest.raises(dl.RateLimitError),
+    ):
+        ScreenshotService(api=ScreenshotAPI(client)).get_screenshot(
+            ScreenshotRequest.create(entity_kind="chart", entity_id="a")
+        )
+    assert calls == [path, "/check"]
+
+
+def test_injected_rate_limit_error_alone_never_replays_a_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda delay: pytest.fail("unexpected retry"))
+    error = dl.RateLimitError(dl.APIErrorContext(429, None, "rejected", retry_after=1))
+    paths: list[str] = []
+
+    def post_json_object(path: str, body: dict[str, object], *, retry_policy: RetryPolicy) -> dict[str, object]:
+        paths.append(path)
+        raise error
+
+    http = cast(HTTPClientProtocol, SimpleNamespace(post_json_object=post_json_object))
+    with pytest.raises(dl.RateLimitError) as raised:
+        ScreenshotService(api=ScreenshotAPI(http)).get_screenshot(
+            ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1")
+        )
+    assert raised.value is error
+    assert paths == ["/rpc/getChartScreenshot"]
+
+
 def test_nested_rate_limit_from_response_hook_never_replays_a_render(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "sleep", lambda delay: pytest.fail("unexpected retry"))
     paths: list[str] = []
@@ -483,7 +574,7 @@ def test_screenshot_waits_out_the_rate_limit_named_by_the_server(
 ) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
-    monkeypatch.setattr("datalens_sdk.api.screenshot.time.sleep", sleeps.append)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     recorder = RecordedTransport(
         screenshot_routes(
             "/rpc/getChartScreenshot",
@@ -530,7 +621,6 @@ def test_screenshot_retry_after_counts_time_since_headers(
         now += delay
 
     monkeypatch.setattr(time, "perf_counter", lambda: now)
-    monkeypatch.setattr(time, "monotonic", lambda: now)
     monkeypatch.setattr(time, "time", lambda: now)
     monkeypatch.setattr(time, "sleep", sleep)
     with dl.DataLensClientYC(
@@ -548,7 +638,7 @@ def test_screenshot_retry_after_counts_time_since_headers(
 def test_temp_s3_url_waits_out_the_rate_limit_too(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps: list[float] = []
     monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
-    monkeypatch.setattr("datalens_sdk.api.screenshot.time.sleep", sleeps.append)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     recorder = RecordedTransport(
         screenshot_routes(
             "/rpc/getChartScreenshot",
@@ -574,7 +664,7 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_is_unknown_or_leaves_n
     monkeypatch: pytest.MonkeyPatch, retry_after: str | None, expected_retry_after: float | None, wrapped: bool
 ) -> None:
     sleeps: list[float] = []
-    monkeypatch.setattr("datalens_sdk.api.screenshot.time.sleep", sleeps.append)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     recorder = RecordedTransport(
         screenshot_routes(
             "/rpc/getDashScreenshot",
@@ -592,13 +682,9 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_is_unknown_or_leaves_n
 
 
 def test_screenshot_raises_rate_limit_error_when_the_wait_overruns_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = iter([0.0, 0.0, 3.0])
     sleeps: list[float] = []
-    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
-    monkeypatch.setattr(
-        "datalens_sdk.api.screenshot.time",
-        SimpleNamespace(monotonic=clock.__next__, perf_counter=time.perf_counter, sleep=sleeps.append),
-    )
+    monkeypatch.setattr(time, "perf_counter", lambda: 3.0 if sleeps else 0.0)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     recorder = RecordedTransport(
         screenshot_routes(
             "/rpc/getDashScreenshot",

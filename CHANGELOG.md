@@ -13,8 +13,11 @@
   `max_backoff=1` and `jitter="none"`. Set `respect_retry_after=False` to
   ignore server delays or customize `retryable_status_codes` if needed.
   Dataset responses with component errors take precedence over status retries.
-  Ordinary writes keep their single attempt. Screenshots count the 429 wait
-  from receipt of the headers and never repeat a started render.
+  Ordinary writes keep their single attempt. Screenshot resubmission requires
+  a confirmed 429 from the render endpoint with a valid `Retry-After`.
+  Wrappers should forward `retry_policy` unchanged. Standalone exceptions
+  from injected clients and responses from multi-request auth flows no longer
+  trigger automatic resubmission. Attempt counts include rejected sends.
 
 ## 3.4.0 - 2026-12-16
 
