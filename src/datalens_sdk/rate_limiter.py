@@ -64,13 +64,13 @@ class RateLimiter:
         sequence: int,
         status_code: int,
         headers: httpx.Headers,
-        retry_after: float | None,
+        received_at: float,
+        retry_at: float | None,
     ) -> None:
         reset = _reset_seconds(headers.get("RateLimit-Reset", ""))
         with self._lock:
-            now = time.perf_counter()
             if status_code == HTTPStatus.TOO_MANY_REQUESTS:
-                self._next_start = max(self._next_start, now + max(retry_after or 0.0, reset or 0.0))
+                self._next_start = max(self._next_start, retry_at or 0.0, received_at + (reset or 0.0))
                 return
 
             remaining = headers.get("RateLimit-Remaining", "").strip()
@@ -81,13 +81,14 @@ class RateLimiter:
             if len(remaining) > 20:
                 return
             last = sequence + int(remaining)
-            until = now + reset
+            until = received_at + reset
             if last <= self._sequence:
                 self._next_start = max(self._next_start, until)
                 return
             self._windows[last] = max(until, self._windows.get(last, 0.0))
             if len(self._windows) > _MAX_WINDOWS:
                 # Bound state even when each response advertises a different window.
+                now = time.perf_counter()
                 self._windows = {key: end for key, end in self._windows.items() if end > now}
                 if len(self._windows) > _MAX_WINDOWS:
                     self._windows = {min(self._windows): max(self._windows.values())}

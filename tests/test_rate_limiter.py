@@ -106,6 +106,34 @@ def test_retry_and_shared_cooldown_overlap_and_spacing_resumes(
     assert starts == [0.0, delay, delay + 0.125]
 
 
+@pytest.mark.parametrize(("retry_after", "reset"), [("24", "2"), ("22", "24")])
+def test_slow_response_hook_does_not_restart_the_shared_wait(clock: Clock, retry_after: str, reset: str) -> None:
+    starts: list[float] = []
+
+    def on_response(response: httpx.Request | httpx.Response) -> None:
+        if len(starts) == 1:
+            clock.sleep(5.0)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        starts.append(clock.now)
+        if len(starts) == 1:
+            return httpx.Response(429, headers={"Retry-After": retry_after, "RateLimit-Reset": reset})
+        assert request.extensions["timeout"]["read"] == 3.0
+        return httpx.Response(200, json={})
+
+    with dl.DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://datalens.test",
+        transport=httpx.MockTransport(handle),
+        event_hooks={"response": [on_response]},
+        rate_limiter=dl.RateLimiter(max_rps=8),
+    ) as client:
+        client.post_json("/rpc/getDashboard", {}, retry_policy=dl.RetryPolicy(max_attempts=2, total_timeout=27))
+
+    assert starts == [0.0, 24.0]
+
+
 def test_short_budgets_leave_shared_pause_and_original_error_intact(clock: Clock) -> None:
     requests: list[httpx.Request] = []
 
