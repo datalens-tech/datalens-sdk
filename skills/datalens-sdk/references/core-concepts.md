@@ -278,7 +278,7 @@ The API layer selects a policy for each RPC.
 - The default `total_timeout` of 100 seconds covers attempts and waits for one RPC. To increase it while keeping three attempts, use `RetryPolicy(max_attempts=3, total_timeout=180)`. A request already in progress can finish after the budget expires.
 - Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
-On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An injected `http_client=` owns its policy and cannot be combined with these transport options.
+On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An operation can accept an error status as a result before retries are considered. For example, `getDataset` and `validateDataset` return a dataset with `component_errors` even if your policy retries HTTP 400. An injected `http_client=` owns its policy and cannot be combined with these transport options.
 
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 

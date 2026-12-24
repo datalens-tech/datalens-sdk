@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -253,8 +254,9 @@ def _legacy_json_response(
 class _AttemptTiming:
     """Keep the server hint even if reading the response body fails."""
 
+    url: str
+    timeout: httpx.Timeout
     received_at: float = 0.0
-    original_url: httpx.URL | None = None
     retry_after: float | None = None
     retry_at: float | None = None
 
@@ -274,46 +276,9 @@ class _AttemptTiming:
         return policy.backoff_before_attempt(attempt)
 
 
-class _RPCAuth(httpx.Auth):
-    """Keep RPC timing on requests rebuilt by custom synchronous auth flows."""
-
-    def __init__(self, auth: httpx.Auth) -> None:
-        self._auth = auth
-
-    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        timing: _AttemptTiming = request.extensions["datalens.timing"]
-        timing.original_url = request.url
-        timeout = request.extensions["timeout"]
-        flow = self._auth.sync_auth_flow(request)
-        try:
-            outgoing = next(flow)
-            while True:
-                # Signing can rebuild the RPC with additional query parameters.
-                if outgoing is request or (
-                    outgoing.method == request.method
-                    and outgoing.url.copy_with(query=None, fragment=None)
-                    == request.url.copy_with(query=None, fragment=None)
-                ):
-                    outgoing.extensions["datalens.timing"] = timing
-                    outgoing.extensions.setdefault("timeout", timeout)
-                else:
-                    # Token exchanges may copy the original request's extensions.
-                    outgoing.extensions.pop("datalens.timing", None)
-                response = yield outgoing
-                try:
-                    outgoing = flow.send(response)
-                except StopIteration:
-                    break
-        finally:
-            flow.close()
-
-
-def _response_url(response: httpx.Response) -> str:
-    """Keep query parameters added by authentication out of SDK diagnostics."""
-    timing = response.request.extensions.get("datalens.timing")
-    if isinstance(timing, _AttemptTiming) and timing.original_url is not None:
-        return str(timing.original_url)
-    return str(response.request.url)
+# Hooks can run for new requests yielded by HTTPX auth, including nested SDK calls.
+# Scope state to the synchronous post, independently of request identity or URL.
+_CURRENT_ATTEMPT: ContextVar[_AttemptTiming] = ContextVar("datalens_http_attempt")
 
 
 class DataLensHTTPClient:
@@ -337,7 +302,7 @@ class DataLensHTTPClient:
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
-            auth=_RPCAuth(auth) if isinstance(auth, httpx.Auth) else auth,
+            auth=auth,
             headers={
                 "User-Agent": f"datalens-sdk/{sdk_version} ({installation})",
                 "x-dl-api-version": api_version,
@@ -345,15 +310,28 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
+        self._client.event_hooks["request"].insert(0, self._prepare_request)
         # HTTPX runs response hooks after headers and before buffering the body.
         self._client.event_hooks["response"].insert(0, self._observe_response)
 
     @staticmethod
+    def _prepare_request(request: httpx.Request) -> None:
+        timing = _CURRENT_ATTEMPT.get()
+        # A previous response may have been an intermediate auth challenge.
+        timing.retry_at = None
+        if "timeout" not in request.extensions:
+            request.extensions["timeout"] = timing.timeout.as_dict()
+
+    @staticmethod
     def _observe_response(response: httpx.Response) -> None:
-        # HTTPX also runs hooks for independent requests yielded by an auth flow.
-        timing = response.request.extensions.get("datalens.timing")
-        if isinstance(timing, _AttemptTiming):
-            timing.observe(response)
+        _CURRENT_ATTEMPT.get().observe(response)
+
+    def _post_attempt(self, path: str, body: Mapping[str, object], timing: _AttemptTiming) -> httpx.Response:
+        token = _CURRENT_ATTEMPT.set(timing)
+        try:
+            return self._client.post(path, json=dict(body), timeout=timing.timeout)
+        finally:
+            _CURRENT_ATTEMPT.reset(token)
 
     def close(self) -> None:
         self._client.close()
@@ -421,23 +399,20 @@ class DataLensHTTPClient:
         )
 
     @staticmethod
-    def _response_error(context: APIErrorContext, response: httpx.Response, *, attempts: int) -> DataLensAPIError:
-        context.request_url = _response_url(response)
+    def _response_error(
+        context: APIErrorContext, response: httpx.Response, timing: _AttemptTiming, *, attempts: int
+    ) -> DataLensAPIError:
+        context.request_url = timing.url
         context.request_id = response.headers.get("x-request-id")
         context.request_method = response.request.method
         context.attempts = attempts
-        timing = response.request.extensions.get("datalens.timing")
-        if isinstance(timing, _AttemptTiming):
-            context.retry_after = timing.retry_after
-            if timing.retry_after is not None:
-                context.retry_after_received_at = timing.received_at
-        else:
-            context.retry_after = retry_after_seconds(response.headers.get("retry-after"))
+        context.retry_after = timing.retry_after
+        if timing.retry_after is not None:
+            context.retry_after_received_at = timing.received_at
         return DataLensAPIError(context)
 
     @classmethod
-    def _api_error(cls, exc: httpx.HTTPStatusError, *, attempts: int) -> DataLensAPIError:
-        response = exc.response
+    def _api_error(cls, response: httpx.Response, timing: _AttemptTiming, *, attempts: int) -> DataLensAPIError:
         payload: dict[str, object] = {}
         try:
             raw: object = response.json()
@@ -456,6 +431,7 @@ class DataLensHTTPClient:
                 details=details,
             ),
             response,
+            timing,
             attempts=attempts,
         )
 
@@ -498,6 +474,35 @@ class DataLensHTTPClient:
             return _legacy_json_response(self, path, body, retry_policy=retry_policy, prefer_object=prefer_object)
         return self._post_json_response(path, body, retry_policy=retry_policy)
 
+    def _accepted_response(
+        self,
+        response: httpx.Response,
+        accept: ResponseAcceptancePredicate | None,
+        timing: _AttemptTiming,
+        operation: str,
+        attempt: int,
+    ) -> JSONResponse | None:
+        # Some operations return a usable result with an HTTP error status.
+        if accept is None or response.status_code < 400:
+            return None
+        try:
+            payload: object = response.json() if response.content else None
+        except ValueError:
+            return None
+        if not accept(response.status_code, payload):
+            return None
+        LOGGER.warning(
+            "Accepting DataLens error response as API payload: installation=%s operation=%s method=POST url=%s "
+            "status=%s request_id=%s attempt=%s",
+            self._installation,
+            operation,
+            timing.url,
+            response.status_code,
+            response.headers.get("x-request-id"),
+            attempt,
+        )
+        return self._json_response(response, payload, timing, attempts=attempt)
+
     def _post_json_response(
         self,
         path: str,
@@ -527,11 +532,9 @@ class DataLensHTTPClient:
                 url,
                 attempt,
             )
-            timing = _AttemptTiming()
+            timing = _AttemptTiming(url, attempt_timeout)
             try:
-                response = self._client.post(
-                    path, json=dict(body), timeout=attempt_timeout, extensions={"datalens.timing": timing}
-                )
+                response = self._post_attempt(path, body, timing)
             except httpx.TransportError as exc:
                 duration = time.perf_counter() - started
                 next_timeout = None
@@ -579,12 +582,16 @@ class DataLensHTTPClient:
                 "status=%s request_id=%s duration=%.3f",
                 self._installation,
                 operation,
-                _response_url(response),
+                timing.url,
                 attempt,
                 response.status_code,
                 request_id,
                 duration,
             )
+
+            accepted = self._accepted_response(response, accept_response, timing, operation, attempt)
+            if accepted is not None:
+                return accepted
 
             next_timeout = None
             if retry_policy.can_retry_error(response.status_code) and attempt < retry_policy.max_attempts:
@@ -600,7 +607,7 @@ class DataLensHTTPClient:
                     "status=%s request_id=%s attempt=%s next_attempt=%s",
                     self._installation,
                     operation,
-                    _response_url(response),
+                    timing.url,
                     response.status_code,
                     request_id,
                     attempt,
@@ -610,48 +617,26 @@ class DataLensHTTPClient:
                 attempt_timeout = next_timeout
                 continue
 
-            if response.status_code >= 400 and accept_response is not None:
-                candidate_payload: object | None = None
-                candidate_is_decoded = not response.content
-                if response.content:
-                    try:
-                        candidate_payload = response.json()
-                    except ValueError:
-                        candidate_is_decoded = False
-                    else:
-                        candidate_is_decoded = True
-                if candidate_is_decoded and accept_response(response.status_code, candidate_payload):
-                    LOGGER.warning(
-                        "Accepting DataLens error response as API payload: installation=%s operation=%s "
-                        "method=POST url=%s status=%s request_id=%s attempt=%s",
-                        self._installation,
-                        operation,
-                        _response_url(response),
-                        response.status_code,
-                        request_id,
-                        attempt,
-                    )
-                    response.close()
-                    return self._json_response(response, candidate_payload, attempts=attempt)
-
-            try:
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                api_error = self._api_error(exc, attempts=attempt)
+            if not response.is_success:
+                # The default HTTPX exception message includes the signed wire URL.
+                status_error = httpx.HTTPStatusError(
+                    f"HTTP {response.status_code} for {timing.url}", request=response.request, response=response
+                )
+                api_error = self._api_error(response, timing, attempts=attempt)
                 self._log_api_error(api_error, operation=operation)
                 response.close()
-                raise self._transform_api_error(api_error) from exc
+                raise self._transform_api_error(api_error) from status_error
 
             if not response.content:
                 response.close()
-                return self._json_response(response, None, attempts=attempt)
+                return self._json_response(response, None, timing, attempts=attempt)
             try:
                 payload: object = response.json()
             except ValueError as exc:
                 invalid_error = translate_invalid_response_error(
                     operation=operation,
                     reason="response is not valid JSON",
-                    request_url=_response_url(response),
+                    request_url=timing.url,
                     request_id=request_id,
                     attempts=attempt,
                     response_status_code=response.status_code,
@@ -662,20 +647,22 @@ class DataLensHTTPClient:
             if response.status_code == HTTPStatus.OK and operation in _SCREENSHOT_OPERATIONS:
                 context = _screenshot_error_context(payload)
                 if context is not None:
-                    api_error = self._response_error(context, response, attempts=attempt)
+                    api_error = self._response_error(context, response, timing, attempts=attempt)
                     self._log_api_error(api_error, operation=operation)
                     response.close()
                     raise self._transform_api_error(api_error)
             response.close()
-            return self._json_response(response, payload, attempts=attempt)
+            return self._json_response(response, payload, timing, attempts=attempt)
 
         raise AssertionError("retry loop must return or raise")
 
     @staticmethod
-    def _json_response(response: httpx.Response, payload: object, *, attempts: int) -> JSONResponse:
+    def _json_response(
+        response: httpx.Response, payload: object, timing: _AttemptTiming, *, attempts: int
+    ) -> JSONResponse:
         return JSONResponse(
             payload=payload,
-            request_url=_response_url(response),
+            request_url=timing.url,
             request_id=response.headers.get("x-request-id"),
             attempts=attempts,
             response_status_code=response.status_code,
