@@ -631,6 +631,34 @@ def test_typed_connection_create_sends_explicit_ai_access_level(
     assert recorder.request_json(0)["ai_access_level"] == ai_access_level
 
 
+def test_enterprise_starrocks_connection_and_sources() -> None:
+    recorder = RecordedTransport(
+        {
+            "/rpc/createConnection": httpx.Response(200, json={"id": "conn-1"}),
+            "/rpc/getConnection": httpx.Response(200, json={"type": "starrocks", "name": "Orders", "options": {}}),
+        }
+    )
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="https://enterprise.test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        connection = (
+            client.create.connection.starrocks(name="Orders", location=dl.EntryLocation.workbook("wb-1"))
+            .host("db.example.test")
+            .port(9030)
+            .username("reader")
+            .ai_access_level("deny")
+            .build()
+        )
+        sources = client.create.source(using=connection)
+        assert isinstance(sources.starrocks_table(alias="orders", table_name="orders"), dl.SourceCreate)
+        assert isinstance(sources.starrocks_subselect(alias="query", subsql="SELECT 1"), dl.SourceCreate)
+    payload = recorder.request_json(0)
+    assert payload["type"] == "starrocks"
+    assert payload["ai_access_level"] == "deny"
+    assert payload["port"] == 9030
+    assert recorder.request_json(1) == {"connectionId": "conn-1", "workbookId": "wb-1"}
+
+
 def test_connection_get_retains_requested_context_when_read_omits_it() -> None:
     read_response = {"type": "clickhouse", "name": "CH", "host": "db.local", "port": 8443, "options": {}}
     recorder = RecordedTransport({"/rpc/getConnection": httpx.Response(200, json=read_response)})

@@ -3460,6 +3460,29 @@
         "properties": {},
         "type": "object"
       },
+      "CancelLakehouseJobInstanceArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "graceful": {
+            "description": "Use graceful shutdown if configured.",
+            "type": "boolean"
+          },
+          "jobInstanceId": {
+            "description": "ID of the Lakehouse job instance.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobInstanceId"
+        ],
+        "type": "object"
+      },
+      "CancelLakehouseJobInstanceResult": {
+        "properties": {},
+        "type": "object"
+      },
       "CancelSparkApplicationArgs": {
         "additionalProperties": false,
         "properties": {
@@ -5787,6 +5810,14 @@
         "allOf": [
           {
             "properties": {
+              "allowedEntryIds": {
+                "description": "IDs of the datasets the page may read through the host page. They are stored as links of the HTML page.",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
               "annotation": {
                 "description": "Annotation of the HTML page.",
                 "properties": {
@@ -6029,6 +6060,116 @@
         ],
         "type": "object"
       },
+      "CreateLakehouseJobArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "cloudEnvironmentId": {
+            "description": "ID of the cloud environment for the job.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "collectionId": {
+            "description": "ID of the collection that will contain the job.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 10240,
+            "type": "string"
+          },
+          "filesMetadata": {
+            "additionalProperties": false,
+            "description": "Metadata for the input files and local modules declared in the configuration.",
+            "properties": {
+              "inputFiles": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "description": "Path declared in the YAML configuration.",
+                      "pattern": "\\S",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "description": "Hex-encoded SHA-256 digest of the file.",
+                      "pattern": "^[0-9a-f]{64}$/i",
+                      "type": "string"
+                    },
+                    "sizeBytes": {
+                      "description": "File size in bytes, encoded as a string.",
+                      "pattern": "^\\d+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "localModules": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "description": "Path declared in the YAML configuration.",
+                      "pattern": "\\S",
+                      "type": "string"
+                    },
+                    "sha256": {
+                      "description": "Hex-encoded SHA-256 digest of the file.",
+                      "pattern": "^[0-9a-f]{64}$/i",
+                      "type": "string"
+                    },
+                    "sizeBytes": {
+                      "description": "File size in bytes, encoded as a string.",
+                      "pattern": "^\\d+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "idempotencyKey": {
+            "description": "Reuse the same key in the body when retrying.",
+            "pattern": "^[ -~]*$",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name of the job.",
+            "maxLength": 256,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "yamlConfig": {
+            "description": "Job configuration in YAML.",
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collectionId",
+          "cloudEnvironmentId",
+          "yamlConfig",
+          "name"
+        ],
+        "type": "object"
+      },
       "CreateQLChartArgs": {
         "allOf": [
           {
@@ -6185,6 +6326,220 @@
           "cloudEnvironmentId",
           "name",
           "bucketSettings"
+        ],
+        "type": "object"
+      },
+      "CreateSkillArgs": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "data": {
+                "additionalProperties": false,
+                "description": "Full skill data, including instructions and references.",
+                "properties": {
+                  "activation": {
+                    "default": "onDemand",
+                    "enum": [
+                      "onDemand",
+                      "manual"
+                    ],
+                    "type": "string"
+                  },
+                  "body": {
+                    "description": "Nonblank Markdown instructions, up to 16 KiB in UTF-8 and within the encoded read budget.",
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "references": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Up to 20 Markdown files, 32 KiB per file within the encoded read budget, and 256 KiB total.",
+                    "type": "object"
+                  },
+                  "slug": {
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slug",
+                  "description",
+                  "body"
+                ],
+                "type": "object"
+              },
+              "key": {
+                "description": "Full key when creating a skill in a folder.",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "key"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "collectionId": {
+                "description": "Collection where the skill is created.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "data": {
+                "additionalProperties": false,
+                "description": "Full skill data, including instructions and references.",
+                "properties": {
+                  "activation": {
+                    "default": "onDemand",
+                    "enum": [
+                      "onDemand",
+                      "manual"
+                    ],
+                    "type": "string"
+                  },
+                  "body": {
+                    "description": "Nonblank Markdown instructions, up to 16 KiB in UTF-8 and within the encoded read budget.",
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "references": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Up to 20 Markdown files, 32 KiB per file within the encoded read budget, and 256 KiB total.",
+                    "type": "object"
+                  },
+                  "slug": {
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slug",
+                  "description",
+                  "body"
+                ],
+                "type": "object"
+              },
+              "name": {
+                "description": "Skill name inside the collection.",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "collectionId",
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CreateSkillResult": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/Skill"
+          },
+          "operation": {
+            "properties": {
+              "createdAt": {
+                "description": "Operation creation timestamp.",
+                "properties": {
+                  "nanos": {
+                    "description": "Fractional seconds in nanoseconds.",
+                    "type": "number"
+                  },
+                  "seconds": {
+                    "description": "Number of seconds since the Unix epoch.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "seconds"
+                ],
+                "type": "object"
+              },
+              "createdBy": {
+                "description": "ID of the user who created the operation.",
+                "type": "string"
+              },
+              "description": {
+                "description": "Description of the operation.",
+                "type": "string"
+              },
+              "done": {
+                "description": "Indicates if the operation has completed.",
+                "type": "boolean"
+              },
+              "error": {
+                "description": "Error returned when the access-binding operation fails.",
+                "properties": {
+                  "code": {
+                    "type": "integer"
+                  },
+                  "details": {},
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              },
+              "id": {
+                "description": "Unique identifier of the operation.",
+                "type": "string"
+              },
+              "metadata": {
+                "description": "Metadata associated with the operation.",
+                "properties": {},
+                "type": "object"
+              },
+              "modifiedAt": {
+                "description": "Operation last modification timestamp.",
+                "properties": {
+                  "nanos": {
+                    "description": "Fractional seconds in nanoseconds.",
+                    "type": "number"
+                  },
+                  "seconds": {
+                    "description": "Number of seconds since the Unix epoch.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "seconds"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "description",
+              "createdBy",
+              "createdAt",
+              "modifiedAt",
+              "metadata",
+              "done"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "entry"
         ],
         "type": "object"
       },
@@ -7042,6 +7397,7 @@
           },
           "entryId": {
             "description": "ID of the DataLens entry of any scope. Must contain exactly 13 lowercase Latin letters or digits.",
+            "pattern": "^[0-9a-z]{13}$",
             "type": "string"
           }
         },
@@ -7737,6 +8093,128 @@
         ],
         "type": "object"
       },
+      "CsvFileSource": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "details": {
+                "properties": {
+                  "request-id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request-id"
+                ],
+                "type": "object"
+              },
+              "level": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "details",
+              "level",
+              "message"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "file_type": {
+            "enum": [
+              "csv"
+            ],
+            "type": "string"
+          },
+          "is_valid": {
+            "type": "boolean"
+          },
+          "preview": {
+            "items": {
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "raw_schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "user_type": {
+                  "enum": [
+                    "date",
+                    "genericdatetime",
+                    "datetimetz",
+                    "integer",
+                    "uinteger",
+                    "string",
+                    "float",
+                    "boolean",
+                    "geopoint",
+                    "geopolygon",
+                    "markup",
+                    "heatmap",
+                    "array_int",
+                    "array_float",
+                    "array_str",
+                    "unsupported",
+                    "hierarchy",
+                    "tree_str",
+                    "tree_int",
+                    "tree_float"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "user_type",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "is_valid",
+          "source_id",
+          "title",
+          "preview",
+          "raw_schema",
+          "file_type"
+        ],
+        "type": "object"
+      },
       "CurrentTenantDetails": {
         "properties": {
           "dlpEnabled": {
@@ -7985,6 +8463,122 @@
             },
             "required": [
               "elementType"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "accentType": {
+                "description": "Control accent style.",
+                "enum": [
+                  "info"
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "allOption": {
+                "enum": [
+                  "include"
+                ],
+                "type": "string"
+              },
+              "allOptionIndex": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "defaultValue": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Default selected value or the list for All."
+              },
+              "elementType": {
+                "description": "Segmented control type.",
+                "enum": [
+                  "segmented"
+                ],
+                "type": "string"
+              },
+              "hint": {
+                "description": "Control hint text.",
+                "type": "string"
+              },
+              "innerTitle": {
+                "description": "Title displayed inside the control.",
+                "type": "string"
+              },
+              "operation": {
+                "description": "Filtering operation.",
+                "enum": [
+                  "IN",
+                  "NIN",
+                  "EQ",
+                  "NE",
+                  "GT",
+                  "LT",
+                  "GTE",
+                  "LTE",
+                  "ISNULL",
+                  "ISNOTNULL",
+                  "ISTARTSWITH",
+                  "STARTSWITH",
+                  "IENDSWITH",
+                  "ENDSWITH",
+                  "ICONTAINS",
+                  "CONTAINS",
+                  "NOTICONTAINS",
+                  "NOTCONTAINS",
+                  "BETWEEN",
+                  "LENEQ",
+                  "LENGT",
+                  "LENGTE",
+                  "LENLT",
+                  "LENLTE",
+                  "NO_SELECTED_VALUES"
+                ],
+                "type": "string"
+              },
+              "required": {
+                "description": "Whether the control value is required.",
+                "type": "boolean"
+              },
+              "showHint": {
+                "description": "Whether to show the control hint.",
+                "type": "boolean"
+              },
+              "showInnerTitle": {
+                "description": "Whether to show the title inside the control.",
+                "type": "boolean"
+              },
+              "showTitle": {
+                "description": "Whether to show the control title.",
+                "type": "boolean"
+              },
+              "titlePlacement": {
+                "description": "Control title placement.",
+                "enum": [
+                  "hide",
+                  "left",
+                  "top"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "elementType",
+              "defaultValue"
             ],
             "type": "object"
           },
@@ -8518,7 +9112,7 @@
                     "type": "object"
                   }
                 ],
-                "description": "Values accepted by the manual control."
+                "description": "Values accepted by the manual control. Segmented controls accept only lists."
               },
               "fieldName": {
                 "description": "Parameter name for the manual control.",
@@ -11688,6 +12282,7 @@
               "connection",
               "dataset",
               "chart",
+              "sql-query",
               "workbook",
               "collection",
               "folder",
@@ -13648,6 +14243,36 @@
         ],
         "type": "object"
       },
+      "DeleteLakehouseJobArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobId": {
+            "description": "ID of the Lakehouse job.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId"
+        ],
+        "type": "object"
+      },
+      "DeleteLakehouseJobInstanceArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobInstanceId": {
+            "description": "ID of the Lakehouse job instance.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobInstanceId"
+        ],
+        "type": "object"
+      },
       "DeleteObligatoryFilter": {
         "properties": {
           "id": {
@@ -14416,6 +15041,169 @@
           "$ref": "#/components/schemas/DlsPermissionUnit"
         },
         "type": "array"
+      },
+      "DownloadLakehouseJobFilesArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "File descriptors returned by the corresponding get or list method.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "compressionType": {
+                  "enum": [
+                    "FILE_COMPRESSION_TYPE_UNSPECIFIED",
+                    "NONE",
+                    "ZIP"
+                  ],
+                  "type": "string"
+                },
+                "fileDescriptor": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "pattern": "\\S",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "sha256": {
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "pattern": "^\\d+$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fileDescriptor",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "jobId": {
+            "description": "ID of the Lakehouse job.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "files",
+          "jobId"
+        ],
+        "type": "object"
+      },
+      "DownloadLakehouseJobFilesResult": {
+        "properties": {
+          "downloadFiles": {
+            "items": {
+              "properties": {
+                "downloadUrl": {
+                  "description": "Temporary URL, or an empty string if unavailable.",
+                  "type": "string"
+                },
+                "file": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/LakehouseJobFile"
+                    },
+                    {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "file",
+                "downloadUrl"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "downloadFiles"
+        ],
+        "type": "object"
+      },
+      "DownloadLakehouseJobInstanceFilesArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "description": "File descriptors returned by the corresponding get or list method.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "compressionType": {
+                  "enum": [
+                    "FILE_COMPRESSION_TYPE_UNSPECIFIED",
+                    "NONE",
+                    "ZIP"
+                  ],
+                  "type": "string"
+                },
+                "fileDescriptor": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "pattern": "\\S",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "sha256": {
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "pattern": "^\\d+$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fileDescriptor",
+                "sha256"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "jobInstanceId": {
+            "description": "ID of the Lakehouse job instance.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "files",
+          "jobInstanceId"
+        ],
+        "type": "object"
       },
       "EQUEO_CH_TABLE": {
         "properties": {
@@ -15938,6 +16726,206 @@
         ],
         "type": "string"
       },
+      "ExecuteLakehouseJobArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotencyKey": {
+            "description": "Reuse the same key in the body when retrying.",
+            "pattern": "^[ -~]*$",
+            "type": "string"
+          },
+          "jobId": {
+            "description": "ID of the Lakehouse job.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": false,
+            "properties": {
+              "arguments": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    },
+                    "value": {
+                      "pattern": "\\S",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "computeSpecifications": {
+                "description": "A nonempty list replaces the compute specifications of the job.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "dockerImageSpec": {
+                "additionalProperties": false,
+                "properties": {
+                  "imageUrl": {
+                    "pattern": "\\S",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "imageUrl"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "environmentVariables": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "extendedWorkingStorage": {
+                "additionalProperties": false,
+                "properties": {
+                  "sizeGb": {
+                    "description": "Storage size in GiB, encoded as a string from 10 to 1024.",
+                    "pattern": "^\\d+$",
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "SSD"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "gracefulShutdownParameters": {
+                "additionalProperties": false,
+                "properties": {
+                  "signal": {
+                    "enum": [
+                      "1",
+                      "2",
+                      "10",
+                      "12",
+                      "15"
+                    ],
+                    "type": "string"
+                  },
+                  "timeout": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "nanos": {
+                        "maximum": 999999999,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "seconds": {
+                        "pattern": "^\\d+$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "seconds"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "inputFiles": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "fileDescriptor": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "alias": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "pattern": "\\S",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path"
+                      ],
+                      "type": "object"
+                    },
+                    "sha256": {
+                      "description": "Hex-encoded SHA-256 digest of the file.",
+                      "pattern": "^[0-9a-f]{64}$/i",
+                      "type": "string"
+                    },
+                    "sizeBytes": {
+                      "description": "File size in bytes, encoded as a string.",
+                      "pattern": "^\\d+$",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "fileDescriptor"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "outputFiles": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "pattern": "\\S",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "jobId"
+        ],
+        "type": "object"
+      },
       "ExtendEntryLockArgs": {
         "properties": {
           "data": {
@@ -16772,6 +17760,7 @@
           },
           "chartId": {
             "description": "ID of the chart to capture.",
+            "pattern": "^[0-9a-z]{13}$",
             "type": "string"
           },
           "fullPage": {
@@ -17166,6 +18155,7 @@
           },
           "dashId": {
             "description": "ID of the dashboard to capture.",
+            "pattern": "^[0-9a-z]{13}$",
             "type": "string"
           },
           "fullPage": {
@@ -18319,6 +19309,10 @@
             "description": "Whether to include the favorite status. Deprecated: the parameter will be removed in a future API version.",
             "type": "boolean"
           },
+          "includeLinks": {
+            "description": "Whether to include the entries the HTML page is linked to.",
+            "type": "boolean"
+          },
           "includePermissions": {
             "description": "Whether to include HTML page permissions.",
             "type": "boolean"
@@ -18581,6 +19575,36 @@
           "hidden",
           "version",
           "public"
+        ],
+        "type": "object"
+      },
+      "GetLakehouseJobArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobId": {
+            "description": "ID of the Lakehouse job.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId"
+        ],
+        "type": "object"
+      },
+      "GetLakehouseJobInstanceArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobInstanceId": {
+            "description": "ID of the Lakehouse job instance.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobInstanceId"
         ],
         "type": "object"
       },
@@ -19818,6 +20842,7 @@
         "properties": {
           "entryId": {
             "description": "ID of the DataLens entry of any scope. Must contain exactly 13 lowercase Latin letters or digits.",
+            "pattern": "^[0-9a-z]{13}$",
             "type": "string"
           },
           "hash": {
@@ -19861,6 +20886,7 @@
           },
           "entryId": {
             "description": "ID of the DataLens entry of any scope. Must contain exactly 13 lowercase Latin letters or digits.",
+            "pattern": "^[0-9a-z]{13}$",
             "type": "string"
           },
           "hash": {
@@ -21787,6 +22813,136 @@
         ],
         "type": "object"
       },
+      "GoogleSheetSource": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "details": {
+                "properties": {
+                  "request-id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request-id"
+                ],
+                "type": "object"
+              },
+              "level": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "details",
+              "level",
+              "message"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "file_type": {
+            "enum": [
+              "gsheets"
+            ],
+            "type": "string"
+          },
+          "is_valid": {
+            "type": "boolean"
+          },
+          "preview": {
+            "items": {
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "raw_schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "user_type": {
+                  "enum": [
+                    "date",
+                    "genericdatetime",
+                    "datetimetz",
+                    "integer",
+                    "uinteger",
+                    "string",
+                    "float",
+                    "boolean",
+                    "geopoint",
+                    "geopolygon",
+                    "markup",
+                    "heatmap",
+                    "array_int",
+                    "array_float",
+                    "array_str",
+                    "unsupported",
+                    "hierarchy",
+                    "tree_str",
+                    "tree_int",
+                    "tree_float"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "user_type",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sheet_id": {
+            "type": "integer"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "spreadsheet_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "is_valid",
+          "source_id",
+          "title",
+          "preview",
+          "raw_schema",
+          "file_type",
+          "sheet_id",
+          "spreadsheet_id"
+        ],
+        "type": "object"
+      },
       "IncrementDataTransferTypeArgs": {
         "additionalProperties": false,
         "properties": {
@@ -22177,6 +23333,530 @@
           "title"
         ],
         "title": "KONTUR_MARKET_CH_TABLE",
+        "type": "object"
+      },
+      "LakehouseJob": {
+        "properties": {
+          "cloudEnvironmentId": {
+            "type": "string"
+          },
+          "collectionId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Time when the job was created.",
+            "properties": {
+              "nanos": {
+                "description": "Fractional seconds in nanoseconds.",
+                "type": "number"
+              },
+              "seconds": {
+                "description": "Number of seconds since the Unix epoch.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "seconds"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "createdById": {
+            "description": "ID of the job creator.",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "files": {
+            "description": "Files available for download.",
+            "items": {
+              "$ref": "#/components/schemas/LakehouseJobFile"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "yamlConfig": {
+            "description": "Job configuration in YAML, when returned by the service.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "yamlConfig",
+          "createdById",
+          "createdAt",
+          "collectionId",
+          "cloudEnvironmentId",
+          "files"
+        ],
+        "type": "object"
+      },
+      "LakehouseJobFile": {
+        "properties": {
+          "compressionType": {
+            "enum": [
+              "FILE_COMPRESSION_TYPE_UNSPECIFIED",
+              "NONE",
+              "ZIP"
+            ],
+            "type": "string"
+          },
+          "fileDescriptor": {
+            "properties": {
+              "alias": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "alias"
+            ],
+            "type": "object"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "description": "File size in bytes, encoded as a string.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fileDescriptor",
+          "sha256",
+          "sizeBytes",
+          "compressionType"
+        ],
+        "type": "object"
+      },
+      "LakehouseJobInstance": {
+        "properties": {
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "createdById": {
+            "type": "string"
+          },
+          "diagnosticFiles": {
+            "items": {
+              "$ref": "#/components/schemas/LakehouseJobFile"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "jobParameters": {
+            "properties": {
+              "arguments": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "cmd": {
+                "type": "string"
+              },
+              "computeSpecifications": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "environment": {
+                "properties": {
+                  "dockerImageSpec": {
+                    "properties": {
+                      "imageUrl": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "imageUrl"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "python": {
+                    "properties": {
+                      "localModules": {
+                        "items": {
+                          "$ref": "#/components/schemas/LakehouseJobFile"
+                        },
+                        "type": "array"
+                      },
+                      "pipOptions": {
+                        "properties": {
+                          "extraIndexUrls": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "indexUrl": {
+                            "type": "string"
+                          },
+                          "noDeps": {
+                            "type": "boolean"
+                          },
+                          "trustedHosts": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "indexUrl",
+                          "extraIndexUrls",
+                          "trustedHosts",
+                          "noDeps"
+                        ],
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "pythonVersion": {
+                        "type": "string"
+                      },
+                      "requirements": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "localModules",
+                      "pythonVersion",
+                      "requirements",
+                      "pipOptions"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "vars": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "python",
+                  "dockerImageSpec",
+                  "vars"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "extendedWorkingStorage": {
+                "properties": {
+                  "sizeGb": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "STORAGE_TYPE_UNSPECIFIED",
+                      "SSD"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sizeGb"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "gracefulShutdownParameters": {
+                "properties": {
+                  "signal": {
+                    "type": "string"
+                  },
+                  "timeout": {
+                    "properties": {
+                      "nanos": {
+                        "type": "number"
+                      },
+                      "seconds": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "seconds"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "timeout",
+                  "signal"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "inputFiles": {
+                "items": {
+                  "$ref": "#/components/schemas/LakehouseJobFile"
+                },
+                "type": "array"
+              },
+              "requestedOutputFiles": {
+                "items": {
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "alias"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "environment",
+              "cmd",
+              "inputFiles",
+              "requestedOutputFiles",
+              "arguments",
+              "computeSpecifications",
+              "gracefulShutdownParameters",
+              "extendedWorkingStorage"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "logFiles": {
+            "items": {
+              "$ref": "#/components/schemas/LakehouseJobFile"
+            },
+            "type": "array"
+          },
+          "originalYamlConfig": {
+            "type": "string"
+          },
+          "outputFileErrors": {
+            "items": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "fileDescriptor": {
+                      "properties": {
+                        "alias": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "alias"
+                      ],
+                      "type": "object"
+                    },
+                    "fileReference": {
+                      "enum": [
+                        "fileDescriptor"
+                      ],
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "ERROR_TYPE_UNSPECIFIED",
+                        "UPLOAD_FAILED",
+                        "NOT_FOUND"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "type",
+                    "fileReference",
+                    "fileDescriptor"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "fileReference": {
+                      "enum": [
+                        "logFileName"
+                      ],
+                      "type": "string"
+                    },
+                    "logFileName": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "ERROR_TYPE_UNSPECIFIED",
+                        "UPLOAD_FAILED",
+                        "NOT_FOUND"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "type",
+                    "fileReference",
+                    "logFileName"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "ERROR_TYPE_UNSPECIFIED",
+                        "UPLOAD_FAILED",
+                        "NOT_FOUND"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "type"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "outputFiles": {
+            "items": {
+              "$ref": "#/components/schemas/LakehouseJobFile"
+            },
+            "type": "array"
+          },
+          "state": {
+            "properties": {
+              "actualCloudInstanceType": {
+                "type": "string"
+              },
+              "finishedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "startedAt": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "status": {
+                "enum": [
+                  "STATUS_UNSPECIFIED",
+                  "CREATED",
+                  "PREPARING",
+                  "EXECUTING",
+                  "UPLOADING_OUTPUT",
+                  "SUCCESS",
+                  "ERROR",
+                  "CANCELLED",
+                  "CANCELLING"
+                ],
+                "type": "string"
+              },
+              "statusDetails": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "statusDetails",
+              "startedAt",
+              "finishedAt",
+              "actualCloudInstanceType"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "yamlConfig": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "jobId",
+          "createdById",
+          "createdAt",
+          "jobParameters",
+          "state",
+          "originalYamlConfig",
+          "yamlConfig",
+          "outputFiles",
+          "outputFileErrors",
+          "logFiles",
+          "diagnosticFiles"
+        ],
         "type": "object"
       },
       "LakehouseOperation": {
@@ -23357,6 +25037,92 @@
         },
         "required": [
           "entities"
+        ],
+        "type": "object"
+      },
+      "ListLakehouseJobInstancesArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobId": {
+            "description": "ID of the Lakehouse job.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "pageSize": {
+            "description": "Page size, encoded as a string from 1 to 100.",
+            "pattern": "^\\d+$",
+            "type": "string"
+          },
+          "pageToken": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId"
+        ],
+        "type": "object"
+      },
+      "ListLakehouseJobInstancesResult": {
+        "properties": {
+          "jobInstances": {
+            "items": {
+              "$ref": "#/components/schemas/LakehouseJobInstance"
+            },
+            "type": "array"
+          },
+          "nextPageToken": {
+            "description": "Continue while this token is nonempty, even on an empty page.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobInstances",
+          "nextPageToken"
+        ],
+        "type": "object"
+      },
+      "ListLakehouseJobsArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "collectionId": {
+            "description": "ID of the collection to list jobs from.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "pageSize": {
+            "description": "Maximum number of jobs to return, encoded as a string from 0 to 100.",
+            "pattern": "^\\d+$",
+            "type": "string"
+          },
+          "pageToken": {
+            "description": "Next-page token from the preceding response.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collectionId"
+        ],
+        "type": "object"
+      },
+      "ListLakehouseJobsResult": {
+        "properties": {
+          "jobs": {
+            "description": "Jobs in the requested collection.",
+            "items": {
+              "$ref": "#/components/schemas/LakehouseJob"
+            },
+            "type": "array"
+          },
+          "nextPageToken": {
+            "description": "Token for the next page of jobs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobs",
+          "nextPageToken"
         ],
         "type": "object"
       },
@@ -26165,6 +27931,77 @@
         "properties": {},
         "type": "object"
       },
+      "ParseLakehouseJobConfigArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "yamlConfig": {
+            "description": "Job configuration in YAML.",
+            "pattern": "\\S",
+            "type": "string"
+          }
+        },
+        "required": [
+          "yamlConfig"
+        ],
+        "type": "object"
+      },
+      "ParseLakehouseJobConfigResult": {
+        "properties": {
+          "inputFiles": {
+            "description": "Input files declared by the job.",
+            "items": {
+              "properties": {
+                "aliases": {
+                  "description": "Aliases for the file.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "path": {
+                  "description": "Path declared in the YAML configuration.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "aliases"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "localModules": {
+            "description": "Local modules declared by the job.",
+            "items": {
+              "properties": {
+                "aliases": {
+                  "description": "Aliases for the file.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "path": {
+                  "description": "Path declared in the YAML configuration.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "aliases"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "inputFiles",
+          "localModules"
+        ],
+        "type": "object"
+      },
       "Preview": {
         "properties": {
           "enabled": {
@@ -26333,6 +28170,228 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ReadLakehouseJobInstanceLogsArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobInstanceId": {
+            "description": "ID of the Lakehouse job instance.",
+            "maxLength": 50,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Inclusive starting offset. Omit or send \"0\" to read from the beginning.",
+            "pattern": "^\\d+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobInstanceId"
+        ],
+        "type": "object"
+      },
+      "ReadLakehouseJobInstanceLogsResult": {
+        "properties": {
+          "finished": {
+            "description": "Whether the entire execution journal has been read.",
+            "type": "boolean"
+          },
+          "logs": {
+            "items": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "description": "Log bytes in the JSON representation of a Buffer.",
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        "type": {
+                          "enum": [
+                            "Buffer"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "data"
+                      ],
+                      "type": "object"
+                    },
+                    "createdAt": {
+                      "$ref": "#/components/schemas/Timestamp"
+                    },
+                    "level": {
+                      "enum": [
+                        "LOG_LEVEL_UNSPECIFIED",
+                        "TRACE",
+                        "DEBUG",
+                        "INFO",
+                        "WARN",
+                        "ERROR",
+                        "FATAL"
+                      ],
+                      "type": "string"
+                    },
+                    "source": {
+                      "enum": [
+                        "standardStream"
+                      ],
+                      "type": "string"
+                    },
+                    "standardStream": {
+                      "enum": [
+                        "STANDARD_STREAM_UNSPECIFIED",
+                        "OUT",
+                        "ERR"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "content",
+                    "createdAt",
+                    "level",
+                    "source",
+                    "standardStream"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "description": "Log bytes in the JSON representation of a Buffer.",
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        "type": {
+                          "enum": [
+                            "Buffer"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "data"
+                      ],
+                      "type": "object"
+                    },
+                    "createdAt": {
+                      "$ref": "#/components/schemas/Timestamp"
+                    },
+                    "filePath": {
+                      "type": "string"
+                    },
+                    "level": {
+                      "enum": [
+                        "LOG_LEVEL_UNSPECIFIED",
+                        "TRACE",
+                        "DEBUG",
+                        "INFO",
+                        "WARN",
+                        "ERROR",
+                        "FATAL"
+                      ],
+                      "type": "string"
+                    },
+                    "source": {
+                      "enum": [
+                        "filePath"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "content",
+                    "createdAt",
+                    "level",
+                    "source",
+                    "filePath"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "description": "Log bytes in the JSON representation of a Buffer.",
+                      "properties": {
+                        "data": {
+                          "items": {
+                            "maximum": 255,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "type": "array"
+                        },
+                        "type": {
+                          "enum": [
+                            "Buffer"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "data"
+                      ],
+                      "type": "object"
+                    },
+                    "createdAt": {
+                      "$ref": "#/components/schemas/Timestamp"
+                    },
+                    "level": {
+                      "enum": [
+                        "LOG_LEVEL_UNSPECIFIED",
+                        "TRACE",
+                        "DEBUG",
+                        "INFO",
+                        "WARN",
+                        "ERROR",
+                        "FATAL"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "content",
+                    "createdAt",
+                    "level"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "offset": {
+            "description": "Continue from this offset plus one after a nonempty batch. Reuse the requested offset after an empty batch.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "logs",
+          "offset",
+          "finished"
+        ],
         "type": "object"
       },
       "RefreshSource": {
@@ -28894,6 +30953,191 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Skill": {
+        "properties": {
+          "annotation": {
+            "$ref": "#/components/schemas/EntryAnnotation"
+          },
+          "collectionId": {
+            "description": "ID of the collection containing the entry.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "Date and time when the entry was created.",
+            "type": "string"
+          },
+          "createdBy": {
+            "description": "ID of the user who created the entry.",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SkillData"
+          },
+          "entryId": {
+            "description": "Unique identifier of the entry.",
+            "type": "string"
+          },
+          "fullPermissions": {
+            "properties": {
+              "delete": {
+                "description": "Permission to delete.",
+                "type": "boolean"
+              },
+              "listAccessBindings": {
+                "description": "Permission to list access bindings.",
+                "type": "boolean"
+              },
+              "move": {
+                "description": "Permission to move.",
+                "type": "boolean"
+              },
+              "update": {
+                "description": "Permission to update.",
+                "type": "boolean"
+              },
+              "updateAccessBindings": {
+                "description": "Permission to update access bindings.",
+                "type": "boolean"
+              },
+              "view": {
+                "description": "Permission to view.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "view",
+              "update",
+              "delete",
+              "move",
+              "listAccessBindings",
+              "updateAccessBindings"
+            ],
+            "type": "object"
+          },
+          "hidden": {
+            "description": "Whether the entry is hidden.",
+            "type": "boolean"
+          },
+          "isFavorite": {
+            "deprecated": true,
+            "description": "Whether the skill is a favorite. Deprecated: the field will be removed in a future API version.",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "Key of the skill entry.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "links": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "meta": {
+            "additionalProperties": {},
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/SkillPermissions"
+          },
+          "public": {
+            "type": "boolean"
+          },
+          "publishedId": {
+            "description": "ID of the published entry revision.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revId": {
+            "description": "ID of the returned skill revision.",
+            "type": "string"
+          },
+          "revUpdatedAt": {
+            "type": "string"
+          },
+          "revUpdatedBy": {
+            "type": "string"
+          },
+          "savedId": {
+            "description": "ID of the saved entry revision.",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "artifact"
+            ],
+            "type": "string"
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "enum": [
+              "skill"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "workbookId": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "entryId",
+          "collectionId",
+          "createdBy",
+          "createdAt",
+          "savedId",
+          "publishedId",
+          "hidden",
+          "scope",
+          "type",
+          "key",
+          "workbookId",
+          "revId",
+          "data",
+          "meta",
+          "updatedBy",
+          "updatedAt",
+          "tenantId",
+          "public"
+        ],
         "type": "object"
       },
       "SkillData": {
@@ -32648,6 +34892,53 @@
         "anyOf": [
           {
             "properties": {
+              "allowedEntryIds": {
+                "not": {},
+                "type": "object"
+              },
+              "annotation": {
+                "not": {},
+                "type": "object"
+              },
+              "content": {
+                "not": {},
+                "type": "object"
+              },
+              "entryId": {
+                "description": "ID of the HTML page to update.",
+                "pattern": "^[0-9a-z]{13}$",
+                "type": "string"
+              },
+              "mode": {
+                "description": "HTML page revision update mode.",
+                "enum": [
+                  "save",
+                  "publish"
+                ],
+                "type": "string"
+              },
+              "revId": {
+                "description": "ID of the revision to use.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "entryId",
+              "revId",
+              "mode"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "allowedEntryIds": {
+                "description": "IDs of the datasets the page may read through the host page. Omit to keep the current list.",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
               "annotation": {
                 "description": "New annotation of the HTML page.",
                 "properties": {
@@ -32668,6 +34959,7 @@
               },
               "entryId": {
                 "description": "ID of the HTML page to update.",
+                "pattern": "^[0-9a-z]{13}$",
                 "type": "string"
               },
               "lockToken": {
@@ -32680,37 +34972,15 @@
                   "publish"
                 ],
                 "type": "string"
+              },
+              "revId": {
+                "not": {},
+                "type": "object"
               }
             },
             "required": [
               "entryId",
               "content"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "entryId": {
-                "description": "ID of the HTML page to update.",
-                "type": "string"
-              },
-              "mode": {
-                "description": "HTML page revision update mode.",
-                "enum": [
-                  "save",
-                  "publish"
-                ],
-                "type": "string"
-              },
-              "revId": {
-                "description": "ID of the revision to use.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "entryId",
-              "revId",
-              "mode"
             ],
             "type": "object"
           }
@@ -33022,6 +35292,82 @@
         "required": [
           "entryId",
           "deltas"
+        ],
+        "type": "object"
+      },
+      "UpdateSkillArgs": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "description": "Full replacement of the versioned skill data.",
+            "properties": {
+              "activation": {
+                "enum": [
+                  "onDemand",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              "body": {
+                "description": "Nonblank Markdown instructions, up to 16 KiB in UTF-8 and within the encoded read budget.",
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "references": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Up to 20 Markdown files, 32 KiB per file within the encoded read budget, and 256 KiB total.",
+                "type": "object"
+              },
+              "slug": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "slug",
+              "description",
+              "activation",
+              "body"
+            ],
+            "type": "object"
+          },
+          "entryId": {
+            "description": "ID of the skill to update.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "lockToken": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "deprecated": true,
+            "description": "Updates always publish the new revision.",
+            "enum": [
+              "publish"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "entryId",
+          "data"
+        ],
+        "type": "object"
+      },
+      "UpdateSkillResult": {
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/Skill"
+          }
+        },
+        "required": [
+          "entry"
         ],
         "type": "object"
       },
@@ -38707,7 +41053,7 @@
                     "properties": {
                       "commonLineSettings": {
                         "deprecated": true,
-                        "description": "Values supplied here are used only when the corresponding top-level fields are omitted. Use lineWidth, interpolation, linecap and linejoin directly in settings.",
+                        "description": "Values supplied here are used only when the corresponding top-level fields are omitted. Use lineWidth, interpolation, linecap, linejoin and markers directly in settings.",
                         "properties": {
                           "interpolation": {
                             "description": "Interpolation mode.",
@@ -38751,6 +41097,44 @@
                               "unset"
                             ],
                             "type": "string"
+                          },
+                          "markers": {
+                            "description": "Point marker settings.",
+                            "properties": {
+                              "borderColor": {
+                                "description": "Marker border: line for the series color or a custom CSS color. Omit to inherit.",
+                                "type": "string"
+                              },
+                              "borderWidth": {
+                                "description": "Marker border width in pixels. Omit to inherit.",
+                                "maximum": 12,
+                                "minimum": 0,
+                                "type": "number"
+                              },
+                              "fillColor": {
+                                "description": "Marker fill: line for the series color or a custom CSS color. Omit to inherit.",
+                                "type": "string"
+                              },
+                              "radius": {
+                                "description": "Marker radius in pixels. Omit to inherit the common radius.",
+                                "maximum": 30,
+                                "minimum": 1,
+                                "type": "number"
+                              },
+                              "shape": {
+                                "description": "Marker shape; none hides markers. Omit to inherit the common shape.",
+                                "enum": [
+                                  "circle",
+                                  "diamond",
+                                  "square",
+                                  "triangle",
+                                  "triangle-down",
+                                  "none"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
                           }
                         },
                         "type": "object",
@@ -38816,6 +41200,44 @@
                           "type": "string"
                         },
                         "type": "array"
+                      },
+                      "markers": {
+                        "description": "Point marker settings.",
+                        "properties": {
+                          "borderColor": {
+                            "description": "Marker border: line for the series color or a custom CSS color. Omit to inherit.",
+                            "type": "string"
+                          },
+                          "borderWidth": {
+                            "description": "Marker border width in pixels. Omit to inherit.",
+                            "maximum": 12,
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "fillColor": {
+                            "description": "Marker fill: line for the series color or a custom CSS color. Omit to inherit.",
+                            "type": "string"
+                          },
+                          "radius": {
+                            "description": "Marker radius in pixels. Omit to inherit the common radius.",
+                            "maximum": 30,
+                            "minimum": 1,
+                            "type": "number"
+                          },
+                          "shape": {
+                            "description": "Marker shape; none hides markers. Omit to inherit the common shape.",
+                            "enum": [
+                              "circle",
+                              "diamond",
+                              "square",
+                              "triangle",
+                              "triangle-down",
+                              "none"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
                       },
                       "mountedShapes": {
                         "additionalProperties": {
@@ -40024,6 +42446,30 @@
                       "fieldGuid": {
                         "description": "Identifier of the field used for coloring.",
                         "type": "string"
+                      },
+                      "fill": {
+                        "description": "Area fill configuration.",
+                        "properties": {
+                          "opacity": {
+                            "description": "Area fill opacity in percent.",
+                            "maximum": 100,
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "type": {
+                            "description": "Area fill type.",
+                            "enum": [
+                              "solid",
+                              "gradient"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "opacity"
+                        ],
+                        "type": "object"
                       },
                       "gradientMode": {
                         "description": "Gradient type.",
@@ -41271,7 +43717,7 @@
                         "properties": {
                           "commonLineSettings": {
                             "deprecated": true,
-                            "description": "Values supplied here are used only when the corresponding top-level fields are omitted. Use lineWidth, interpolation, linecap and linejoin directly in settings.",
+                            "description": "Values supplied here are used only when the corresponding top-level fields are omitted. Use lineWidth, interpolation, linecap, linejoin and markers directly in settings.",
                             "properties": {
                               "interpolation": {
                                 "description": "Interpolation mode.",
@@ -41315,6 +43761,44 @@
                                   "unset"
                                 ],
                                 "type": "string"
+                              },
+                              "markers": {
+                                "description": "Point marker settings.",
+                                "properties": {
+                                  "borderColor": {
+                                    "description": "Marker border: line for the series color or a custom CSS color. Omit to inherit.",
+                                    "type": "string"
+                                  },
+                                  "borderWidth": {
+                                    "description": "Marker border width in pixels. Omit to inherit.",
+                                    "maximum": 12,
+                                    "minimum": 0,
+                                    "type": "number"
+                                  },
+                                  "fillColor": {
+                                    "description": "Marker fill: line for the series color or a custom CSS color. Omit to inherit.",
+                                    "type": "string"
+                                  },
+                                  "radius": {
+                                    "description": "Marker radius in pixels. Omit to inherit the common radius.",
+                                    "maximum": 30,
+                                    "minimum": 1,
+                                    "type": "number"
+                                  },
+                                  "shape": {
+                                    "description": "Marker shape; none hides markers. Omit to inherit the common shape.",
+                                    "enum": [
+                                      "circle",
+                                      "diamond",
+                                      "square",
+                                      "triangle",
+                                      "triangle-down",
+                                      "none"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
                               }
                             },
                             "type": "object",
@@ -41380,6 +43864,44 @@
                               "type": "string"
                             },
                             "type": "array"
+                          },
+                          "markers": {
+                            "description": "Point marker settings.",
+                            "properties": {
+                              "borderColor": {
+                                "description": "Marker border: line for the series color or a custom CSS color. Omit to inherit.",
+                                "type": "string"
+                              },
+                              "borderWidth": {
+                                "description": "Marker border width in pixels. Omit to inherit.",
+                                "maximum": 12,
+                                "minimum": 0,
+                                "type": "number"
+                              },
+                              "fillColor": {
+                                "description": "Marker fill: line for the series color or a custom CSS color. Omit to inherit.",
+                                "type": "string"
+                              },
+                              "radius": {
+                                "description": "Marker radius in pixels. Omit to inherit the common radius.",
+                                "maximum": 30,
+                                "minimum": 1,
+                                "type": "number"
+                              },
+                              "shape": {
+                                "description": "Marker shape; none hides markers. Omit to inherit the common shape.",
+                                "enum": [
+                                  "circle",
+                                  "diamond",
+                                  "square",
+                                  "triangle",
+                                  "triangle-down",
+                                  "none"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
                           },
                           "mountedShapes": {
                             "additionalProperties": {
@@ -43691,6 +46213,30 @@
                             "description": "Identifier of the field used for coloring.",
                             "type": "string"
                           },
+                          "fill": {
+                            "description": "Area fill configuration.",
+                            "properties": {
+                              "opacity": {
+                                "description": "Area fill opacity in percent.",
+                                "maximum": 100,
+                                "minimum": 0,
+                                "type": "number"
+                              },
+                              "type": {
+                                "description": "Area fill type.",
+                                "enum": [
+                                  "solid",
+                                  "gradient"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "opacity"
+                            ],
+                            "type": "object"
+                          },
                           "gradientMode": {
                             "description": "Gradient type.",
                             "enum": [
@@ -44428,6 +46974,30 @@
                           "fieldGuid": {
                             "description": "Identifier of the field used for coloring.",
                             "type": "string"
+                          },
+                          "fill": {
+                            "description": "Area fill configuration.",
+                            "properties": {
+                              "opacity": {
+                                "description": "Area fill opacity in percent.",
+                                "maximum": 100,
+                                "minimum": 0,
+                                "type": "number"
+                              },
+                              "type": {
+                                "description": "Area fill type.",
+                                "enum": [
+                                  "solid",
+                                  "gradient"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "opacity"
+                            ],
+                            "type": "object"
                           },
                           "gradientMode": {
                             "description": "Gradient type.",
@@ -47899,9 +50469,12 @@
                             "type": "boolean"
                           },
                           "comparisonType": {
+                            "description": "The \"today-week-ago\" and \"yesterday-week-ago\" modes require the \"day\" period.",
                             "enum": [
                               "previous",
                               "to-date",
+                              "today-week-ago",
+                              "yesterday-week-ago",
                               "rolling"
                             ],
                             "type": "string"
@@ -47941,14 +50514,17 @@
                           "negativeColor": {
                             "properties": {
                               "color": {
-                                "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                "description": "Hex color, for example #008000.",
+                                "pattern": "^#(?:[\\da-fA-F]{3}|[\\da-fA-F]{6})$",
                                 "type": "string"
                               },
                               "colorIndex": {
+                                "description": "Zero-based index of the color in the palette.",
                                 "minimum": 0,
                                 "type": "integer"
                               },
                               "palette": {
+                                "description": "Color palette identifier.",
                                 "type": "string"
                               },
                               "type": {
@@ -47988,14 +50564,17 @@
                           "positiveColor": {
                             "properties": {
                               "color": {
-                                "pattern": "^#(?:[\\da-f]{3}|[\\da-f]{6})$/i",
+                                "description": "Hex color, for example #008000.",
+                                "pattern": "^#(?:[\\da-fA-F]{3}|[\\da-fA-F]{6})$",
                                 "type": "string"
                               },
                               "colorIndex": {
+                                "description": "Zero-based index of the color in the palette.",
                                 "minimum": 0,
                                 "type": "integer"
                               },
                               "palette": {
+                                "description": "Color palette identifier.",
                                 "type": "string"
                               },
                               "type": {
@@ -50092,6 +52671,44 @@
               "unset"
             ],
             "type": "string"
+          },
+          "markers": {
+            "description": "Point marker settings.",
+            "properties": {
+              "borderColor": {
+                "description": "Marker border: line for the series color or a custom CSS color. Omit to inherit.",
+                "type": "string"
+              },
+              "borderWidth": {
+                "description": "Marker border width in pixels. Omit to inherit.",
+                "maximum": 12,
+                "minimum": 0,
+                "type": "number"
+              },
+              "fillColor": {
+                "description": "Marker fill: line for the series color or a custom CSS color. Omit to inherit.",
+                "type": "string"
+              },
+              "radius": {
+                "description": "Marker radius in pixels. Omit to inherit the common radius.",
+                "maximum": 30,
+                "minimum": 1,
+                "type": "number"
+              },
+              "shape": {
+                "description": "Marker shape; none hides markers. Omit to inherit the common shape.",
+                "enum": [
+                  "circle",
+                  "diamond",
+                  "square",
+                  "triangle",
+                  "triangle-down",
+                  "none"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
           }
         },
         "type": "object"
@@ -50287,6 +52904,128 @@
           "error"
         ],
         "type": "string"
+      },
+      "XlsxFileSource": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "details": {
+                "properties": {
+                  "request-id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request-id"
+                ],
+                "type": "object"
+              },
+              "level": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "details",
+              "level",
+              "message"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "file_type": {
+            "enum": [
+              "xlsx"
+            ],
+            "type": "string"
+          },
+          "is_valid": {
+            "type": "boolean"
+          },
+          "preview": {
+            "items": {
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "raw_schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "user_type": {
+                  "enum": [
+                    "date",
+                    "genericdatetime",
+                    "datetimetz",
+                    "integer",
+                    "uinteger",
+                    "string",
+                    "float",
+                    "boolean",
+                    "geopoint",
+                    "geopolygon",
+                    "markup",
+                    "heatmap",
+                    "array_int",
+                    "array_float",
+                    "array_str",
+                    "unsupported",
+                    "hierarchy",
+                    "tree_str",
+                    "tree_int",
+                    "tree_float"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "user_type",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "is_valid",
+          "source_id",
+          "title",
+          "preview",
+          "raw_schema",
+          "file_type"
+        ],
+        "type": "object"
       },
       "YDB_SUBSELECT": {
         "properties": {
@@ -50862,6 +53601,146 @@
           "title"
         ],
         "title": "YQ_TABLE",
+        "type": "object"
+      },
+      "YandexDocumentSource": {
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "details": {
+                "properties": {
+                  "request-id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request-id"
+                ],
+                "type": "object"
+              },
+              "level": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "details",
+              "level",
+              "message"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "file_type": {
+            "enum": [
+              "yadocs"
+            ],
+            "type": "string"
+          },
+          "is_valid": {
+            "type": "boolean"
+          },
+          "preview": {
+            "items": {
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "private_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raw_schema": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "user_type": {
+                  "enum": [
+                    "date",
+                    "genericdatetime",
+                    "datetimetz",
+                    "integer",
+                    "uinteger",
+                    "string",
+                    "float",
+                    "boolean",
+                    "geopoint",
+                    "geopolygon",
+                    "markup",
+                    "heatmap",
+                    "array_int",
+                    "array_float",
+                    "array_str",
+                    "unsupported",
+                    "hierarchy",
+                    "tree_str",
+                    "tree_int",
+                    "tree_float"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "user_type",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sheet_id": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "is_valid",
+          "source_id",
+          "title",
+          "preview",
+          "raw_schema",
+          "file_type",
+          "sheet_id",
+          "private_path",
+          "public_link"
+        ],
         "type": "object"
       },
       "add_avatar_relation": {
@@ -62385,6 +65264,93 @@
         "x-mcp-scope": "privileged"
       }
     },
+    "/rpc/addGoogleSheet": {
+      "post": {
+        "description": "Starts importing a spreadsheet by URL. For authorized access, provide refresh_token or connection_id. Poll getFileStatus with the returned file_id.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "authorized": {
+                    "type": "boolean"
+                  },
+                  "connection_id": {
+                    "description": "ID of the DataLens entry of any scope. Must contain exactly 13 lowercase Latin letters or digits.",
+                    "pattern": "^[0-9a-z]{13}$",
+                    "type": "string"
+                  },
+                  "refresh_token": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "gsheets"
+                    ],
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "url",
+                  "authorized"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "title"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Import a Google spreadsheet",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "write"
+      }
+    },
     "/rpc/addTrinoClusterCatalog": {
       "post": {
         "description": "Attaches a REST catalog to a Trino cluster and returns an asynchronous operation.",
@@ -62427,6 +65393,187 @@
           "TrinoClusters"
         ],
         "x-mcp-scope": "privileged"
+      }
+    },
+    "/rpc/addYandexDocument": {
+      "post": {
+        "description": "Specify either public_link or private_path. Private files require oauth_token or connection_id. Poll getFileStatus with the returned file_id.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "authorized": {
+                    "type": "boolean"
+                  },
+                  "connection_id": {
+                    "description": "ID of the DataLens entry of any scope. Must contain exactly 13 lowercase Latin letters or digits.",
+                    "pattern": "^[0-9a-z]{13}$",
+                    "type": "string"
+                  },
+                  "oauth_token": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "private_path": {
+                    "type": "string"
+                  },
+                  "public_link": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "yadocs"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "authorized",
+                  "type"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "title"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Import a Yandex Document",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "write"
+      }
+    },
+    "/rpc/applySourceSettings": {
+      "post": {
+        "description": "Reprocesses the source with the specified settings. Poll getFileSourceStatus until ready, then call updateFileSource again.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "data_settings": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "delimiter": {
+                        "enum": [
+                          "comma",
+                          "semicolon",
+                          "tab"
+                        ],
+                        "type": "string"
+                      },
+                      "encoding": {
+                        "enum": [
+                          "utf8",
+                          "windows1251",
+                          "utf8sig",
+                          "utf16"
+                        ],
+                        "type": "string"
+                      },
+                      "first_line_is_header": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "first_line_is_header"
+                    ],
+                    "type": "object"
+                  },
+                  "fileId": {
+                    "type": "string"
+                  },
+                  "sourceId": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId",
+                  "sourceId",
+                  "data_settings"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {},
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Apply file source settings",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "write"
       }
     },
     "/rpc/assignLicenses": {
@@ -62639,6 +65786,50 @@
           "SqlQueries"
         ],
         "x-mcp-scope": "privileged"
+      }
+    },
+    "/rpc/cancelLakehouseJobInstance": {
+      "post": {
+        "description": "Requests cancellation. Check the original execution operation for the result.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelLakehouseJobInstanceArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelLakehouseJobInstanceResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Cancel Lakehouse job instance",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
       }
     },
     "/rpc/cancelSparkApplication": {
@@ -63485,6 +66676,50 @@
         "x-mcp-scope": "write"
       }
     },
+    "/rpc/createLakehouseJob": {
+      "post": {
+        "description": "Creates a job. Poll `getLakehouseOperation`. On `FileUploadsRequired`, upload the files and retry with the same `idempotencyKey`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateLakehouseJobArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakehouseOperation"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Create Lakehouse job",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
     "/rpc/createQLChart": {
       "post": {
         "description": "Creates a new QL chart.",
@@ -63661,6 +66896,50 @@
           "SharedEntry"
         ],
         "x-mcp-scope": "privileged"
+      }
+    },
+    "/rpc/createSkill": {
+      "post": {
+        "description": "Creates a skill in a folder or collection. For IAM collections, the response may include an access-binding operation that is still in progress.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSkillArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateSkillResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "Create skill",
+        "tags": [
+          "Skills"
+        ],
+        "x-mcp-scope": "write"
       }
     },
     "/rpc/createSparkApplication": {
@@ -64648,6 +67927,94 @@
         "x-mcp-scope": "privileged"
       }
     },
+    "/rpc/deleteLakehouseJob": {
+      "post": {
+        "description": "Deletes a job. Poll `getLakehouseOperation` for completion.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteLakehouseJobArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakehouseOperation"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Delete Lakehouse job",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
+    "/rpc/deleteLakehouseJobInstance": {
+      "post": {
+        "description": "Deletes a completed job instance. Poll `getLakehouseOperation` for completion.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteLakehouseJobInstanceArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakehouseOperation"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Delete Lakehouse job instance",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
     "/rpc/deleteQLChart": {
       "post": {
         "description": "Deletes the specified QL chart.",
@@ -65233,6 +68600,207 @@
           "Folder"
         ],
         "x-mcp-scope": "read"
+      }
+    },
+    "/rpc/downloadLakehouseJobFiles": {
+      "post": {
+        "description": "Returns temporary download URLs for job files.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadLakehouseJobFilesArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadLakehouseJobFilesResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Download Lakehouse job files",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
+    "/rpc/downloadLakehouseJobInstanceFiles": {
+      "post": {
+        "description": "Returns temporary download URLs for output, log, and diagnostic files.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadLakehouseJobInstanceFilesArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadLakehouseJobFilesResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Download Lakehouse job instance files",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
+    "/rpc/downloadPresignedUrl": {
+      "post": {
+        "description": "Starts processing a file uploaded with getPresignedUrl. Pass the returned file_id as fileId to getFileStatus.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "filename": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "filename",
+                  "key"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "title"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Process an uploaded file",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "write"
+      }
+    },
+    "/rpc/executeLakehouseJob": {
+      "post": {
+        "description": "Starts a job instance. Poll `getLakehouseOperation`. On `MissingFilesForExecution`, upload the files and retry with the same `idempotencyKey`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecuteLakehouseJobArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakehouseOperation"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Execute Lakehouse job",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
       }
     },
     "/rpc/extendEntryLock": {
@@ -66966,6 +70534,311 @@
         "x-mcp-scope": "read"
       }
     },
+    "/rpc/getFileSourceStatus": {
+      "post": {
+        "description": "Returns the processing status after applySourceSettings.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "fileId": {
+                    "type": "string"
+                  },
+                  "sourceId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId",
+                  "sourceId"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "source_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "ready",
+                        "in_progress",
+                        "failed"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "source_id",
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Get file source processing status",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "read"
+      }
+    },
+    "/rpc/getFileSources": {
+      "post": {
+        "description": "Lists the sources in a processed file. Choose an applicable source and pass its source_id as sourceId to updateFileSource.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "fileId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "sources": {
+                      "items": {
+                        "properties": {
+                          "error": {
+                            "properties": {
+                              "code": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "code"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "is_applicable": {
+                            "type": "boolean"
+                          },
+                          "source_id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "is_applicable",
+                          "source_id",
+                          "title"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "sources"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] List file sources",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "read"
+      }
+    },
+    "/rpc/getFileStatus": {
+      "post": {
+        "description": "Poll while the status is in_progress. On ready, call getFileSources. On failed, check the error details.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "fileId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "errors": {
+                      "items": {
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "details": {
+                            "properties": {
+                              "column": {
+                                "type": "number"
+                              },
+                              "row": {
+                                "type": "number"
+                              },
+                              "token": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "token",
+                              "row",
+                              "column"
+                            ],
+                            "type": "object"
+                          },
+                          "level": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "details",
+                          "level",
+                          "message"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "ready",
+                        "in_progress",
+                        "failed"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Get file processing status",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "read"
+      }
+    },
     "/rpc/getHtmlPage": {
       "post": {
         "description": "Returns the specified HTML page.",
@@ -67063,6 +70936,94 @@
           "HtmlPages"
         ],
         "x-mcp-scope": "read"
+      }
+    },
+    "/rpc/getLakehouseJob": {
+      "post": {
+        "description": "Returns a job with its YAML configuration and files.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetLakehouseJobArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakehouseJob"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Get Lakehouse job",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
+    "/rpc/getLakehouseJobInstance": {
+      "post": {
+        "description": "Returns the status, configuration, and files of a job instance.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetLakehouseJobInstanceArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LakehouseJobInstance"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Get Lakehouse job instance",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
       }
     },
     "/rpc/getLakehouseOperation": {
@@ -67274,6 +71235,56 @@
           "Permissions"
         ],
         "x-mcp-scope": "read"
+      }
+    },
+    "/rpc/getPresignedUrl": {
+      "post": {
+        "description": "Returns a temporary URL and signed form fields. POST multipart/form-data directly to the URL with all returned fields unchanged and the file part named \"file\" last. Then call downloadPresignedUrl with fields.key and the original filename.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "fields": {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "fields"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Get a file upload URL",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "write"
       }
     },
     "/rpc/getQLChart": {
@@ -68793,6 +72804,94 @@
         "x-mcp-scope": "read"
       }
     },
+    "/rpc/listLakehouseJobInstances": {
+      "post": {
+        "description": "Lists executions of a job.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListLakehouseJobInstancesArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListLakehouseJobInstancesResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] List Lakehouse job instances",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
+    "/rpc/listLakehouseJobs": {
+      "post": {
+        "description": "Lists jobs and their files in a collection.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListLakehouseJobsArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListLakehouseJobsResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] List Lakehouse jobs",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
     "/rpc/listSharedEntryAccessBindings": {
       "post": {
         "description": "Lists access bindings for the specified common object.",
@@ -69431,6 +73530,94 @@
           "Workbook"
         ],
         "x-mcp-scope": "privileged"
+      }
+    },
+    "/rpc/parseLakehouseJobConfig": {
+      "post": {
+        "description": "Lists the input files and local modules declared in the job YAML.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseLakehouseJobConfigArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParseLakehouseJobConfigResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Parse Lakehouse job configuration",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
+      }
+    },
+    "/rpc/readLakehouseJobInstanceLogs": {
+      "post": {
+        "description": "Reads a log batch. Use `offset` to continue reading until `finished` is true.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadLakehouseJobInstanceLogsArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadLakehouseJobInstanceLogsResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Read Lakehouse job instance logs",
+        "tags": [
+          "LakehouseJobs"
+        ],
+        "x-mcp-disabled": true
       }
     },
     "/rpc/renameEntry": {
@@ -70713,6 +74900,256 @@
         "x-mcp-scope": "privileged"
       }
     },
+    "/rpc/updateFileSource": {
+      "post": {
+        "description": "Returns the schema, preview and settings with optional column type overrides. To attach a new file source with createConnection or updateConnection, include file_id, source.source_id as id, title and column_types in the connection sources.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "column_types": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "user_type": {
+                          "enum": [
+                            "date",
+                            "genericdatetime",
+                            "datetimetz",
+                            "integer",
+                            "uinteger",
+                            "string",
+                            "float",
+                            "boolean",
+                            "geopoint",
+                            "geopolygon",
+                            "markup",
+                            "heatmap",
+                            "array_int",
+                            "array_float",
+                            "array_str",
+                            "unsupported",
+                            "hierarchy",
+                            "tree_str",
+                            "tree_int",
+                            "tree_float"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "user_type"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "fileId": {
+                    "type": "string"
+                  },
+                  "sourceId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId",
+                  "sourceId"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data_settings": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "delimiter": {
+                          "enum": [
+                            "comma",
+                            "semicolon",
+                            "tab"
+                          ],
+                          "type": "string"
+                        },
+                        "encoding": {
+                          "enum": [
+                            "utf8",
+                            "windows1251",
+                            "utf8sig",
+                            "utf16"
+                          ],
+                          "type": "string"
+                        },
+                        "first_line_is_header": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "first_line_is_header"
+                      ],
+                      "type": "object"
+                    },
+                    "file_id": {
+                      "type": "string"
+                    },
+                    "options": {
+                      "properties": {
+                        "columns": {
+                          "items": {
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "user_type": {
+                                "items": {
+                                  "enum": [
+                                    "date",
+                                    "genericdatetime",
+                                    "datetimetz",
+                                    "integer",
+                                    "uinteger",
+                                    "string",
+                                    "float",
+                                    "boolean",
+                                    "geopoint",
+                                    "geopolygon",
+                                    "markup",
+                                    "heatmap",
+                                    "array_int",
+                                    "array_float",
+                                    "array_str",
+                                    "unsupported",
+                                    "hierarchy",
+                                    "tree_str",
+                                    "tree_int",
+                                    "tree_float"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "user_type"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "data_settings": {
+                          "properties": {
+                            "delimiter": {
+                              "items": {
+                                "enum": [
+                                  "comma",
+                                  "semicolon",
+                                  "tab"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "encoding": {
+                              "items": {
+                                "enum": [
+                                  "utf8",
+                                  "windows1251",
+                                  "utf8sig",
+                                  "utf16"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "delimiter",
+                            "encoding"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "columns",
+                        "data_settings"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "source": {
+                      "discriminator": {
+                        "mapping": {
+                          "csv": "#/components/schemas/CsvFileSource",
+                          "gsheets": "#/components/schemas/GoogleSheetSource",
+                          "xlsx": "#/components/schemas/XlsxFileSource",
+                          "yadocs": "#/components/schemas/YandexDocumentSource"
+                        },
+                        "propertyName": "file_type"
+                      },
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/CsvFileSource"
+                        },
+                        {
+                          "$ref": "#/components/schemas/XlsxFileSource"
+                        },
+                        {
+                          "$ref": "#/components/schemas/YandexDocumentSource"
+                        },
+                        {
+                          "$ref": "#/components/schemas/GoogleSheetSource"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "file_id",
+                    "data_settings",
+                    "options",
+                    "source"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Preview a file source",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "read"
+      }
+    },
     "/rpc/updateHtmlPage": {
       "post": {
         "description": "Updates the specified HTML page.",
@@ -70847,6 +75284,253 @@
         "x-mcp-scope": "write"
       }
     },
+    "/rpc/updateS3BasedConnectionData": {
+      "post": {
+        "description": "Starts downloading the selected sources without saving changes to the connection. For authorized access, provide connection_id or the corresponding token. Poll getFileStatus for each returned file_id. Once all files are ready, call updateConnection to save the changes. For each refreshed source in data.sources, set id to the returned source_id and include the corresponding file_id and title.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "authorized": {
+                        "type": "boolean"
+                      },
+                      "connection_id": {
+                        "description": "ID of the DataLens entry of any scope. Must contain exactly 13 lowercase Latin letters or digits.",
+                        "pattern": "^[0-9a-z]{13}$",
+                        "type": "string"
+                      },
+                      "refresh_token": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "sources": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "first_line_is_header": {
+                              "type": "boolean"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "sheet_id": {
+                              "type": "integer"
+                            },
+                            "spreadsheet_id": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title",
+                            "first_line_is_header",
+                            "sheet_id",
+                            "spreadsheet_id"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "type": {
+                        "enum": [
+                          "gsheets"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "sources",
+                      "authorized"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "authorized": {
+                        "type": "boolean"
+                      },
+                      "connection_id": {
+                        "description": "ID of the DataLens entry of any scope. Must contain exactly 13 lowercase Latin letters or digits.",
+                        "pattern": "^[0-9a-z]{13}$",
+                        "type": "string"
+                      },
+                      "oauth_token": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "sources": {
+                        "items": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "first_line_is_header": {
+                                  "type": "boolean"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "private_path": {
+                                  "type": "string"
+                                },
+                                "public_link": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "sheet_id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title",
+                                "first_line_is_header",
+                                "sheet_id",
+                                "private_path"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "first_line_is_header": {
+                                  "type": "boolean"
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "private_path": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "public_link": {
+                                  "type": "string"
+                                },
+                                "sheet_id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title",
+                                "first_line_is_header",
+                                "sheet_id",
+                                "public_link"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "type": "array"
+                      },
+                      "type": {
+                        "enum": [
+                          "yadocs"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "sources",
+                      "authorized"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "files": {
+                      "items": {
+                        "properties": {
+                          "file_id": {
+                            "type": "string"
+                          },
+                          "sources": {
+                            "items": {
+                              "properties": {
+                                "source_id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "source_id"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "file_id",
+                          "sources"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "files"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "🚧 [Experimental] Download fresh copies of document sources",
+        "tags": [
+          "ConnectionFiles"
+        ],
+        "x-mcp-scope": "write"
+      }
+    },
     "/rpc/updateSharedEntryAccessBindings": {
       "post": {
         "description": "Updates access bindings for the specified common object.",
@@ -70933,6 +75617,50 @@
           "SharedEntry"
         ],
         "x-mcp-scope": "privileged"
+      }
+    },
+    "/rpc/updateSkill": {
+      "post": {
+        "description": "Replaces the full skill data and publishes the new revision.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersionHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSkillArgs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateSkillResult"
+                }
+              }
+            },
+            "description": "Response"
+          }
+        },
+        "security": [
+          {
+            "IAM token": []
+          },
+          {
+            "Organization ID": []
+          }
+        ],
+        "summary": "Update skill",
+        "tags": [
+          "Skills"
+        ],
+        "x-mcp-scope": "write"
       }
     },
     "/rpc/updateSparkCluster": {

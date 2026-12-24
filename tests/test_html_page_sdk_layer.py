@@ -42,7 +42,7 @@ def _client(recorder: RecordedTransport) -> dl.DataLensClientYC:
 
 def _entry(*, key: str = "/Pages/Example", rev_id: str = "rev-1", workbook_id: str | None = None) -> dict[str, object]:
     return {
-        "entryId": "page-1",
+        "entryId": "page000000001",
         "scope": "artifact",
         "type": "html-page",
         "key": key,
@@ -67,8 +67,21 @@ def _entry(*, key: str = "/Pages/Example", rev_id: str = "rev-1", workbook_id: s
     }
 
 
-@pytest.mark.parametrize("installation", ["yacloud", "enterprise"])
-def test_html_page_preview_url_uses_its_own_rpc_and_typed_options(installation: str) -> None:
+def test_enterprise_rejects_html_pages_before_http() -> None:
+    recorder = RecordedTransport({})
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        with pytest.raises(dl.NotSupportedError, match="html_pages"):
+            client.create.html_page(name="Page", location=dl.EntryLocation.workbook("wb"))
+        with pytest.raises(dl.NotSupportedError, match="html_pages"):
+            client.get.html_page(by_id="page000000001")
+        with pytest.raises(dl.NotSupportedError, match="html_pages"):
+            client.get.html_page_preview_url(by_id="page000000001")
+    assert recorder.requests == []
+
+
+def test_html_page_preview_url_uses_its_own_rpc_and_typed_options() -> None:
     urls = (
         "https://preview.example.test/default",
         "https://preview.example.test/saved",
@@ -77,22 +90,22 @@ def test_html_page_preview_url_uses_its_own_rpc_and_typed_options(installation: 
     recorder = RecordedTransport(
         {"/rpc/getHtmlPagePreviewUrl": [httpx.Response(200, json={"url": url}) for url in urls]}
     )
-    transport = httpx.MockTransport(recorder.handler)
-    client: dl.DataLensClientYC | dl.DataLensClientEnterprise
-    if installation == "yacloud":
-        client = dl.DataLensClientYC(auth=None, base_url="http://test", transport=transport)
-    else:
-        client = dl.DataLensClientEnterprise(auth=None, base_url="http://test", transport=transport)
+    client = _client(recorder)
 
-    assert client.get.html_page_preview_url(by_id="page-1") == urls[0]
-    assert client.get.html_page_preview_url(by_id="page-1", branch="saved", lang="en", theme="dark-hc") == urls[1]
+    assert client.get.html_page_preview_url(by_id="page000000001") == urls[0]
+    assert (
+        client.get.html_page_preview_url(by_id="page000000001", branch="saved", lang="en", theme="dark-hc") == urls[1]
+    )
     with pytest.warns(UserWarning, match="branch is ignored"):
-        assert client.get.html_page_preview_url(by_id="page-1", branch="saved", rev_id="rev-2", lang="ru") == urls[2]
+        assert (
+            client.get.html_page_preview_url(by_id="page000000001", branch="saved", rev_id="rev-2", lang="ru")
+            == urls[2]
+        )
 
     assert recorder.bodies("/rpc/getHtmlPagePreviewUrl") == [
-        {"entryId": "page-1"},
-        {"entryId": "page-1", "branch": "saved", "lang": "en", "theme": "dark-hc"},
-        {"entryId": "page-1", "revId": "rev-2", "lang": "ru"},
+        {"entryId": "page000000001"},
+        {"entryId": "page000000001", "branch": "saved", "lang": "en", "theme": "dark-hc"},
+        {"entryId": "page000000001", "revId": "rev-2", "lang": "ru"},
     ]
     assert recorder.bodies("/rpc/getHtmlPage") == []
 
@@ -103,7 +116,7 @@ def test_html_page_preview_url_rejects_invalid_responses(response: dict[str, obj
     client = _client(recorder)
 
     with pytest.raises(dl.DTOValidationError, match="getHtmlPagePreviewUrl"):
-        client.get.html_page_preview_url(by_id="page-1")
+        client.get.html_page_preview_url(by_id="page000000001")
 
 
 def test_html_page_preview_url_rejects_unsupported_options_before_http() -> None:
@@ -111,7 +124,7 @@ def test_html_page_preview_url_rejects_unsupported_options_before_http() -> None
     client = _client(recorder)
 
     with pytest.raises(dl.DTOValidationError, match="getHtmlPagePreviewUrl"):
-        client.get.html_page_preview_url(by_id="page-1", theme=cast(dl.UITheme, "ultraviolet"))
+        client.get.html_page_preview_url(by_id="page000000001", theme=cast(dl.UITheme, "ultraviolet"))
     assert recorder.requests == []
 
 
@@ -147,13 +160,13 @@ def test_html_page_create_get_update_and_delete_use_contract_routes() -> None:
         .build()
     )
     loaded = client.get.html_page(
-        by_id="page-1",
+        by_id="page000000001",
         branch="published",
         include_favorite=True,
         include_permissions=True,
     )
     with pytest.warns(UserWarning, match="branch is ignored"):
-        pinned = client.get.html_page(by_id="page-1", branch="saved", rev_id="rev-2")
+        pinned = client.get.html_page(by_id="page000000001", branch="saved", rev_id="rev-2")
     content_update = page.update.content("<h1>Changed</h1>").description("Changed").mode("publish").execute()
     revision_update = page.update.revision("rev-2").mode("save").execute()
     page.delete()
@@ -184,19 +197,19 @@ def test_html_page_create_get_update_and_delete_use_contract_routes() -> None:
         {"name": "Workbook page", "workbookId": "workbook-1", "content": "<h1>Workbook</h1>"},
     ]
     assert recorder.bodies("/rpc/getHtmlPage") == [
-        {"entryId": "page-1", "branch": "published", "includeFavorite": True, "includePermissions": True},
-        {"entryId": "page-1", "revId": "rev-2"},
+        {"entryId": "page000000001", "branch": "published", "includeFavorite": True, "includePermissions": True},
+        {"entryId": "page000000001", "revId": "rev-2"},
     ]
     assert recorder.bodies("/rpc/updateHtmlPage") == [
         {
-            "entryId": "page-1",
+            "entryId": "page000000001",
             "content": "<h1>Changed</h1>",
             "mode": "publish",
             "annotation": {"description": "Changed"},
         },
-        {"entryId": "page-1", "revId": "rev-2", "mode": "save"},
+        {"entryId": "page000000001", "revId": "rev-2", "mode": "save"},
     ]
-    assert recorder.bodies("/rpc/deleteHtmlPage") == [{"entryId": "page-1"}]
+    assert recorder.bodies("/rpc/deleteHtmlPage") == [{"entryId": "page000000001"}]
 
 
 def test_html_page_builder_rejects_unsupported_locations_and_mixed_update_branches() -> None:
@@ -209,7 +222,7 @@ def test_html_page_builder_rejects_unsupported_locations_and_mixed_update_branch
     with pytest.raises(dl.DataLensValidationError, match="UTF-8 content"):
         client.create.html_page(name="Page", location=dl.EntryLocation.path("/Pages")).content("é" * 5242881)
 
-    page = dl.HtmlPage(id="page-1", name="Page", location=dl.EntryLocation.path("/Pages"))
+    page = dl.HtmlPage(id="page000000001", name="Page", location=dl.EntryLocation.path("/Pages"))
     with pytest.raises(dl.DataLensValidationError, match="cannot combine"):
         page.update.content("<p>x</p>").revision("rev-1")
     with pytest.raises(dl.DataLensValidationError, match="cannot combine"):
@@ -223,10 +236,7 @@ def test_html_page_builder_rejects_unsupported_locations_and_mixed_update_branch
     assert recorder.requests == []
 
 
-@pytest.mark.parametrize("client_type", [dl.DataLensClientEnterprise, dl.DataLensClientYC])
-def test_workbook_html_page_preserves_name_and_location_across_reads_and_updates(
-    client_type: type[dl.DataLensClientEnterprise] | type[dl.DataLensClientYC],
-) -> None:
+def test_workbook_html_page_preserves_name_and_location_across_reads_and_updates() -> None:
     entry = _entry(key="", workbook_id="workbook-1")
     updated_entry = _entry(key="", rev_id="rev-2")
     recorder = RecordedTransport(
@@ -240,7 +250,7 @@ def test_workbook_html_page_preserves_name_and_location_across_reads_and_updates
             ],
         }
     )
-    with client_type(auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)) as client:
+    with _client(recorder) as client:
         created = (
             client.create.html_page(name="Workbook page", location=dl.EntryLocation.workbook("workbook-1"))
             .content("<h1>Initial</h1>")
@@ -261,12 +271,14 @@ def test_workbook_html_page_preserves_name_and_location_across_reads_and_updates
         {"name": "Workbook page", "workbookId": "workbook-1", "content": "<h1>Initial</h1>"}
     ]
     assert recorder.bodies("/rpc/getHtmlPage") == [
-        {"entryId": "page-1", "branch": "saved"},
+        {"entryId": "page000000001", "branch": "saved"},
     ]
-    assert recorder.bodies("/rpc/getEntries") == [{"ids": ["page-1"], "ignoreWorkbookEntries": False, "pageSize": 1}]
+    assert recorder.bodies("/rpc/getEntries") == [
+        {"ids": ["page000000001"], "ignoreWorkbookEntries": False, "pageSize": 1}
+    ]
     assert recorder.bodies("/rpc/updateHtmlPage") == [
-        {"entryId": "page-1", "content": "<h1>Updated</h1>", "mode": "save"},
-        {"entryId": "page-1", "revId": "rev-2", "mode": "publish"},
+        {"entryId": "page000000001", "content": "<h1>Updated</h1>", "mode": "save"},
+        {"entryId": "page000000001", "revId": "rev-2", "mode": "publish"},
     ]
 
 
@@ -275,9 +287,9 @@ def test_html_page_read_uses_response_name_without_navigation(key: str, workbook
     entry = {**_entry(key=key, workbook_id=workbook_id), "name": "Current name"}
     recorder = RecordedTransport({"/rpc/getHtmlPage": httpx.Response(200, json=entry)})
     with _client(recorder) as client:
-        page = client.get.html_page(by_id="page-1")
+        page = client.get.html_page(by_id="page000000001")
     assert page.name == "Current name"
-    assert recorder.bodies("/rpc/getHtmlPage") == [{"entryId": "page-1"}]
+    assert recorder.bodies("/rpc/getHtmlPage") == [{"entryId": "page000000001"}]
     assert recorder.bodies("/rpc/getEntries") == []
 
 
@@ -293,7 +305,7 @@ def test_html_page_read_does_not_invent_a_missing_workbook_name(entry_id: str | 
         }
     )
     with _client(recorder) as client:
-        page = client.get.html_page(by_id="page-1")
+        page = client.get.html_page(by_id="page000000001")
     assert page.name is None
     assert page.workbook_id == "workbook-1"
 
@@ -316,8 +328,8 @@ def test_html_page_rejects_responses_for_other_entry_types(operation: str, field
                 ).build()
         elif operation == "getHtmlPage":
             with pytest.raises(dl.DTOValidationError):
-                client.get.html_page(by_id="page-1")
+                client.get.html_page(by_id="page000000001")
         else:
-            page = client.get.html_page(by_id="page-1")
+            page = client.get.html_page(by_id="page000000001")
             with pytest.raises(dl.DTOValidationError):
                 page.update.content("<p>x</p>").execute()

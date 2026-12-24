@@ -24,8 +24,8 @@ Builder behavior (same for every connector):
 
 ## Factory catalog
 
-The factory surface is generated per installation. Enterprise exposes a subset
-of the Yandex Cloud factories, and builder fields may vary by installation.
+The factory surface is generated per installation. Enterprise and Yandex Cloud
+have different connector catalogs and builder fields.
 Use the configured client's `client.capabilities["connectors"]` inventory and
 the selected builder's field metadata. If a factory is absent from the
 inventory, report it as unavailable on this installation. Do not call or
@@ -46,6 +46,7 @@ reconstruct it.
 | `chyt`       | CHYT over YTsaurus | `host`, `port`, `alias`, `token`                                                            | yes | yes        |
 | `promql`     | Prometheus         | `host`, `port`                                                                              | yes | yes        |
 | `bigquery`   | Google BigQuery    | `project_id`, `credentials`                                                                 | yes | —          |
+| `starrocks`  | StarRocks          | `host`, `port`, `username`                                                                  | —   | yes        |
 | `snowflake`  | Snowflake          | `account_name`, `client_id`, `client_secret`, `db_name`, `schema`, `user_name`, `warehouse` | yes | —          |
 | `yq`         | Yandex Query       | `cloud_id`, `folder_id`, `service_account_id`                                               | yes | —          |
 
@@ -85,7 +86,7 @@ probe.
   `Mapping[str, str | None] | None`. Use string header names and string or
   `None` values.
 - On Yandex Cloud, PromQL `auth_type` accepts `"header"` or `"password"`.
-- Typed creates for Yandex Cloud connectors that expose `ai_access_level`
+- Typed creates for Enterprise and Yandex Cloud connectors that expose `ai_access_level`
   send `"allow"` by default. Use `.ai_access_level("allow_trusted")` or
   `.ai_access_level("deny")` to override the default. Raw creates use the
   snapshot and any explicit overrides.
@@ -154,6 +155,7 @@ ds = client.create.dataset(name="Sales", location=wb).sources([src]).build()
 | `pg_subselect`                                                           | postgres                           | `subsql`                                                                    |
 | `mysql_table` / `mysql_subselect`                                        | mysql                              | `db_name`, `table_name` / `subsql`                                          |
 | `mssql_table`, `oracle_table`, `gp_table`, `trino_table`                 | mssql / oracle / greenplum / trino | `db_name`, `schema_name`, `table_name` (+ `_subselect` twins with `subsql`) |
+| `starrocks_table` / `starrocks_subselect`                                | starrocks (Enterprise)             | `db_name`, `schema_name`, `table_name` / `subsql`                           |
 | `ydb_table` / `ydb_subselect`                                            | ydb                                | `db_name`, `table_name` / `subsql`                                          |
 | `chyt_ytsaurus_table`                                                    | chyt                               | `table_name` (a YT path like `//home/...`)                                  |
 | `chyt_ytsaurus_subselect`                                                | chyt                               | `subsql`                                                                    |

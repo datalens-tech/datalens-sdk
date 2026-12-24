@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING, ClassVar, Generic, Protocol, TypedDict, TypeVa
 import warnings
 
 import httpx
-from typing_extensions import Self
+from typing_extensions import NotRequired, Self
 
+from datalens_sdk._runtime.wizard_structure import WizardVisualizationRegistry
 from datalens_sdk.api.chart import ChartAPI, ChartService
 from datalens_sdk.api.cloud_environment import CloudEnvironmentAPI, CloudEnvironmentService
 from datalens_sdk.api.cloud_environment_storage import CloudEnvironmentStorageAPI, CloudEnvironmentStorageService
@@ -222,6 +223,9 @@ class InstallationInfo(TypedDict):
     dataset_sources: dict[str, object]
     namespaces: list[str]
     chart_factories: ChartFactoryCapabilities
+    unsupported_features: NotRequired[list[str]]
+    id_patterns: NotRequired[dict[str, str]]
+    wizard_structure: NotRequired[WizardVisualizationRegistry]
 
 
 def _class_name(value: str, suffix: str) -> str:
@@ -269,18 +273,29 @@ def _load_installations(generated_package: str) -> dict[str, InstallationInfo]:
     for name, info in installations.items():
         if not isinstance(name, str) or not isinstance(info, Mapping):
             raise TypeError("installations metadata is invalid")
+        patterns = _string_keyed_dict(info.get("id_patterns", {}), context=f"{name}.id_patterns")
+        if not all(isinstance(value, str) for value in patterns.values()):
+            raise TypeError(f"{name}.id_patterns must map schema names to patterns")
+        wizard = _string_keyed_dict(info.get("wizard", {}), context=f"{name}.wizard")
         result[name] = {
+            "id_patterns": cast(dict[str, str], patterns),
             "connectors": _string_keyed_dict(info.get("connectors"), context=f"{name}.connectors"),
             "dataset_sources": _string_keyed_dict(
                 info.get("dataset_sources"),
                 context=f"{name}.dataset_sources",
             ),
             "namespaces": _string_list(info.get("namespaces"), context=f"{name}.namespaces"),
+            "unsupported_features": _string_list(
+                info.get("unsupported_features", []), context=f"{name}.unsupported_features"
+            ),
             "chart_factories": _chart_factory_capabilities(
                 info.get("chart_factories"),
                 context=f"{name}.chart_factories",
             ),
         }
+        if "visualization_structure" in wizard:
+            # The converter validates the nested registry before using it.
+            result[name]["wizard_structure"] = cast(WizardVisualizationRegistry, wizard["visualization_structure"])
     return result
 
 
@@ -380,8 +395,8 @@ class CreateNamespace(Generic[ConnectionFactoryT_co, SourceFactoryT_co, EditorCh
         chart_operations: ChartOperations,
         collection_operations: CollectionOperations,
         workbook_operations: WorkbookOperations,
-        folder_operations: FolderOperations,
-        html_page_operations: HtmlPageOperations,
+        folder_operations: FolderOperations | None,
+        html_page_operations: HtmlPageOperations | None,
         connection_factory: ConnectionFactoryT_co,
         source_factory_cls: SourceFactoryConstructor[SourceFactoryT_co],
         wizard_chart_factory: WizardChartCreateFactory,
@@ -447,6 +462,8 @@ class CreateNamespace(Generic[ConnectionFactoryT_co, SourceFactoryT_co, EditorCh
         )
 
     def folder(self, *, name: str, location: EntryLocation) -> FolderCreate:
+        if self._folder_operations is None:
+            raise NotSupportedError("folders are not available on this installation")
         return FolderCreate(
             installation=self._installation,
             location=location,
@@ -455,6 +472,8 @@ class CreateNamespace(Generic[ConnectionFactoryT_co, SourceFactoryT_co, EditorCh
         )
 
     def html_page(self, *, name: str, location: EntryLocation) -> HtmlPageCreate:
+        if self._html_page_operations is None:
+            raise NotSupportedError("html_pages are not available on this installation")
         return HtmlPageCreate(
             installation=self._installation,
             location=location,
@@ -481,8 +500,8 @@ class YCCreateNamespace(CreateNamespace[ConnectionFactoryT_co, SourceFactoryT_co
         chart_operations: ChartOperations,
         collection_operations: CollectionOperations,
         workbook_operations: WorkbookOperations,
-        folder_operations: FolderOperations,
-        html_page_operations: HtmlPageOperations,
+        folder_operations: FolderOperations | None,
+        html_page_operations: HtmlPageOperations | None,
         connection_factory: ConnectionFactoryT_co,
         source_factory_cls: SourceFactoryConstructor[SourceFactoryT_co],
         wizard_chart_factory: WizardChartCreateFactory,
@@ -608,8 +627,8 @@ class GetNamespace:
         connection_operations: ConnectionOperations,
         dashboard_operations: DashboardOperations,
         dataset_operations: DatasetOperations,
-        folder_operations: FolderOperations,
-        html_page_operations: HtmlPageOperations,
+        folder_operations: FolderOperations | None,
+        html_page_operations: HtmlPageOperations | None,
         workbook_operations: WorkbookOperations,
     ) -> None:
         self._chart_operations = chart_operations
@@ -755,6 +774,8 @@ class GetNamespace:
     def folder(self, *, by_path: str | None = None) -> Folder:
         if by_path is None:
             raise ValueError("by_path must be provided")
+        if self._folder_operations is None:
+            raise NotSupportedError("folders are not available on this installation")
         return self._folder_operations.get_folder(by_path)
 
     def html_page(
@@ -774,6 +795,8 @@ class GetNamespace:
                 UserWarning,
                 stacklevel=2,
             )
+        if self._html_page_operations is None:
+            raise NotSupportedError("html_pages are not available on this installation")
         return self._html_page_operations.get_html_page(
             by_id,
             branch=branch,
@@ -798,6 +821,8 @@ class GetNamespace:
                 UserWarning,
                 stacklevel=2,
             )
+        if self._html_page_operations is None:
+            raise NotSupportedError("html_pages are not available on this installation")
         return self._html_page_operations.get_html_page_preview_url(
             by_id,
             branch=branch,
@@ -823,8 +848,8 @@ class YCGetNamespace(GetNamespace):
         connection_operations: ConnectionOperations,
         dashboard_operations: DashboardOperations,
         dataset_operations: DatasetOperations,
-        folder_operations: FolderOperations,
-        html_page_operations: HtmlPageOperations,
+        folder_operations: FolderOperations | None,
+        html_page_operations: HtmlPageOperations | None,
         workbook_operations: WorkbookOperations,
     ) -> None:
         super().__init__(
@@ -1174,8 +1199,8 @@ class _ActionNamespaceDependencies:
     connection_operations: ConnectionOperations
     dashboard_operations: DashboardOperations
     dataset_operations: DatasetOperations
-    folder_operations: FolderOperations
-    html_page_operations: HtmlPageOperations
+    folder_operations: FolderOperations | None
+    html_page_operations: HtmlPageOperations | None
     workbook_operations: WorkbookOperations
     connection_factory: object
     source_factory_cls: SourceFactoryConstructor[SourceBuilder]
@@ -1251,9 +1276,13 @@ class DataLensClientBase:
             )
             self._owns_http_client = True
         dto_module = import_module(f"{self.GENERATED_PACKAGE}.dto")
-        entries_api = EntriesAPI(self._http)
+        unavailable = self._installation_info.get("unsupported_features", [])
+        namespaces = self._installation_info["namespaces"]
+        entries_api = EntriesAPI(self._http, folders="folders" in namespaces)
+        id_patterns = self._installation_info.get("id_patterns")
         entries_service = EntriesService(
             api=entries_api,
+            id_patterns=id_patterns,
             dto_module=cast(EntriesDtoModule, dto_module),
         )
         collection_api = CollectionAPI(self._http)
@@ -1280,6 +1309,8 @@ class DataLensClientBase:
         )
         self._data_service = DataService(
             api=DataAPI(self._http),
+            chart_revisions="chart_revisions" not in unavailable,
+            dataset_revisions="dataset_revisions" not in unavailable,
             dto_module=cast(DataDtoModule, dto_module),
         )
         self._dataset_service = DatasetService(
@@ -1292,16 +1323,19 @@ class DataLensClientBase:
         )
         screenshot_service = ScreenshotService(
             api=ScreenshotAPI(self._http),
+            id_patterns=id_patterns,
             dto_module=cast(ScreenshotDtoModule, dto_module),
         )
         self._chart_service = ChartService(
             installation=self.INSTALLATION,
             api=ChartAPI(self._http),
+            workbook_only="folder_visualizations" in unavailable,
             entries_service=entries_service,
             navigation_operations=self._navigation_service,
             screenshot_operations=screenshot_service,
             data_operations=self._data_service,
             dto_module=cast(WizardChartDtoModule, dto_module),
+            wizard_structure=self._installation_info.get("wizard_structure"),
         )
         dashboard_bundle_exporter = DashboardBundleExporter(
             navigation_operations=self._navigation_service,
@@ -1315,6 +1349,7 @@ class DataLensClientBase:
         self._dashboard_service = DashboardService(
             installation=self.INSTALLATION,
             api=DashboardAPI(self._http),
+            workbook_only="folder_visualizations" in unavailable,
             entries_service=entries_service,
             navigation_operations=self._navigation_service,
             bundle_exporter=dashboard_bundle_exporter,
@@ -1368,8 +1403,8 @@ class DataLensClientBase:
             connection_operations=self._connection_service,
             dashboard_operations=self._dashboard_service,
             dataset_operations=self._dataset_service,
-            folder_operations=self._folder_service,
-            html_page_operations=self._html_page_service,
+            folder_operations=self._folder_service if "folders" in namespaces else None,
+            html_page_operations=self._html_page_service if "html_pages" in namespaces else None,
             workbook_operations=self._workbook_service,
             connection_factory=connection_factory,
             source_factory_cls=source_factory_cls,
@@ -1389,7 +1424,7 @@ class DataLensClientBase:
         self.navigation = NavigationNamespace(self._navigation_service)
         if "permissions" in self._installation_info["namespaces"]:
             self.permissions = PermissionsNamespace(
-                entries_service,
+                None if "entry_acl" in unavailable else entries_service,
                 PermissionsService(api=PermissionsAPI(self._http), dto_module=cast(PermissionsDtoModule, dto_module)),
             )
         if "shared_entries" in self._installation_info["namespaces"]:

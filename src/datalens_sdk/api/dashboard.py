@@ -5,7 +5,7 @@ from typing import cast
 
 from pydantic import ValidationError
 
-from datalens_sdk.api.entries import EntriesService
+from datalens_sdk.api.entries import EntriesService, validate_visualization_location
 from datalens_sdk.converter.dashboard import DashboardConverter, DashboardDtoModule
 from datalens_sdk.converter.dashboard_state import (
     MAX_STATE_DATA_SYMBOLS,
@@ -71,6 +71,7 @@ class DashboardService(DashboardOperations):
         installation: str,
         api: DashboardAPI,
         entries_service: EntriesService,
+        workbook_only: bool = False,
         navigation_operations: NavigationOperations,
         bundle_exporter: DashboardBundleExporter,
         screenshot_operations: ScreenshotOperations,
@@ -82,6 +83,7 @@ class DashboardService(DashboardOperations):
         self._installation = installation
         self._api = api
         self._entries_service = entries_service
+        self._workbook_only = workbook_only
         self._navigation_operations = navigation_operations
         self._screenshot_operations = screenshot_operations
         self._chart_operations = chart_operations
@@ -129,6 +131,7 @@ class DashboardService(DashboardOperations):
 
     def create_dashboard(self, builder: DashboardCreate) -> Dashboard:
         spec = builder.to_spec()
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         try:
             dto = DashboardConverter.from_domain_create(spec, dto_module=self._dto_module)
         except ValidationError as exc:
@@ -144,6 +147,7 @@ class DashboardService(DashboardOperations):
         )
 
     def create_dashboard_from_raw(self, spec: RawCreateSpec) -> Dashboard:
+        validate_visualization_location(spec.location, workbook_only=self._workbook_only)
         try:
             payload = DashboardConverter.from_raw_create(spec).to_payload()
         except ValidationError as exc:

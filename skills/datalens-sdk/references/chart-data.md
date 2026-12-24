@@ -54,6 +54,11 @@ result = client.data.get_chart_data(chart_id="<saved-chart-id>", rev_id="<revisi
 result = chart.get_chart_data(branch="saved")
 ```
 
+If `chart_revisions` appears in `client.capabilities.get("unsupported_features", [])`,
+the installation contract omits revision selection. Passing `rev_id` or `branch`
+raises `NotSupportedError` before HTTP. Omit the selector only when the default
+revision is acceptable.
+
 Both entrypoints accept one revision selector as a keyword argument.
 `rev_id` runs one revision; take the ID from `chart.get_revisions()` or from
 `chart.rev_id` to run the revision loaded into the object. `branch="saved"`
@@ -195,7 +200,7 @@ Editor `module` resources contain reusable JavaScript and never have chart
 data. Where an installation exposes Modules, exclude them from data export;
 adding `Editor.setRawData()` does not turn a Module into a visual chart.
 
-The operation specifies these aggregate response limits: 100,000 rows,
+The Yandex Cloud operation specifies these aggregate response limits: 100,000 rows,
 100,000 cells, 1,000 tables, and 100,000 schema columns, with at most 800 columns
 per table. All limits apply simultaneously across the response: if every row
 has two cells, the cell limit allows at most 50,000 rows in total. Exceeding a

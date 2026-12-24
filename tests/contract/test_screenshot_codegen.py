@@ -33,8 +33,12 @@ def test_screenshot_contract_is_available_in_yandex_cloud_spec() -> None:
     assert set(contract["schemas"]) == set(contract["roots"])
 
 
-def test_screenshot_contract_is_absent_from_enterprise_spec() -> None:
-    assert build_screenshot_contract_meta(_spec("enterprise")) is None
+def test_enterprise_screenshot_contract_emits_success_model() -> None:
+    contract = build_screenshot_contract_meta(_spec("enterprise"))
+    assert contract is not None
+    emitted = _emit_screenshot_dto({"installations": {}, "screenshot": contract})
+    assert "class GetScreenshotResultReadDTO(BaseModel):" in emitted
+    assert "    data: str\n" in emitted
 
 
 def test_screenshot_codegen_keeps_success_model_for_union_response() -> None:

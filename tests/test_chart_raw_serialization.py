@@ -168,6 +168,25 @@ def _raw(value: Mapping[str, object]) -> Mapping[str, dl.JsonValue]:
     return cast(Mapping[str, dl.JsonValue], value)
 
 
+def test_enterprise_chart_creates_require_workbook_before_http() -> None:
+    recorder = RecordedTransport({})
+    location = dl.EntryLocation.path("/target")
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="https://enterprise.test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        operations = (
+            client.create.wizard_chart.line(name="Line", location=location),
+            client.create.editor_chart.advanced_chart(name="Editor", location=location),
+            client.raw.create.wizard_chart(response_snapshot=_raw(_wizard_snapshot()), name="Clone", location=location),
+            client.raw.create.ql_chart(response_snapshot=_raw(_ql_snapshot()), name="Clone", location=location),
+            client.raw.create.editor_chart(response_snapshot=_raw(_editor_snapshot()), name="Clone", location=location),
+        )
+        for operation in operations:
+            with pytest.raises(dl.NotSupportedError, match="workbook"):
+                operation.build()
+    assert recorder.requests == []
+
+
 def _client(recorder: RecordedTransport) -> dl.DataLensClientYC:
     return dl.DataLensClientYC(auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler))
 

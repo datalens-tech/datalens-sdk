@@ -374,7 +374,7 @@ def test_area_measure_names_colors_round_trip(
     )
     with client_class(auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)) as client:
         created = (
-            client.create.wizard_chart.area(name="Sales", location=dl.EntryLocation.path("/Charts"))
+            client.create.wizard_chart.area(name="Sales", location=dl.EntryLocation.workbook("workbook-1"))
             .dataset(dataset)
             .x([date])
             .y([amount, costs])
@@ -430,7 +430,7 @@ def test_area_implicit_colors_do_not_count_a_y_dimension() -> None:
         auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
     ) as client:
         (
-            client.create.wizard_chart.area(name="Sales", location=dl.EntryLocation.path("/Charts"))
+            client.create.wizard_chart.area(name="Sales", location=dl.EntryLocation.workbook("workbook-1"))
             .dataset(dataset)
             .x(["g_date"])
             .y(["g_amt", "g_reg"])
@@ -487,7 +487,7 @@ def test_area_explicit_colors_reject_a_dimension_key_even_with_two_measures(scen
                 chart.update.color_by_measure_name(colors_map={region: "#123456"}).execute()
         else:
             builder = (
-                client.create.wizard_chart.area(name="Sales", location=dl.EntryLocation.path("/Charts"))
+                client.create.wizard_chart.area(name="Sales", location=dl.EntryLocation.workbook("workbook-1"))
                 .dataset(dataset)
                 .x(["g_date"])
                 .y(["g_amt", costs, "g_reg"])
@@ -608,7 +608,7 @@ def test_wizard_create_with_custom_palette(viz_id: str, explicit_colors: bool) -
     ) as client:
         factory = client.create.wizard_chart
         create = factory.pie if viz_id == "pie" else factory.donut
-        chart = create(name="Sales", location=dl.EntryLocation.path("/Users/me")).dataset(_dataset()).y(["Amount"])
+        chart = create(name="Sales", location=dl.EntryLocation.workbook("workbook-1")).dataset(_dataset()).y(["Amount"])
         chart.x(["Order Date" if explicit_colors else "Region"])
         if explicit_colors:
             chart.color_by_dimension("Region")
@@ -631,7 +631,7 @@ def test_donut_totals_uses_one_slot_for_implicit_category(palette: str | None) -
         auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler)
     ) as client:
         chart = (
-            client.create.wizard_chart.donut(name="Sales", location=dl.EntryLocation.path("/Charts"))
+            client.create.wizard_chart.donut(name="Sales", location=dl.EntryLocation.workbook("workbook-1"))
             .dataset(_dataset())
             .y(["Amount"])
             .labels(["Amount"])
@@ -976,7 +976,7 @@ def test_wizard_custom_palette_server_rejection_preserves_api_error() -> None:
         pytest.raises(dl.BadRequestError) as error,
     ):
         (
-            client.create.wizard_chart.pie(name="Sales", location=dl.EntryLocation.path("/Users/me"))
+            client.create.wizard_chart.pie(name="Sales", location=dl.EntryLocation.workbook("workbook-1"))
             .dataset(_dataset())
             .x(["Region"])
             .y(["Amount"])

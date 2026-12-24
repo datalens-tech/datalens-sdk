@@ -10,6 +10,8 @@ import subprocess
 import sys
 from typing import cast, get_args
 
+from pydantic import BaseModel
+
 import datalens_sdk as dl
 from datalens_sdk import domain
 from datalens_sdk._generated import dto
@@ -471,34 +473,39 @@ def test_dataset_data_domain_literals_match_spec_enums() -> None:
         assert set(get_args(SortDirection)) == set(cast(list[str], sort_properties["direction"]["enum"]))
 
 
+def test_shared_dto_references_resolve() -> None:
+    models = [
+        model
+        for model in vars(dto).values()
+        if isinstance(model, type) and model.__module__ == dto.__name__ and issubclass(model, BaseModel)
+    ]
+    assert models
+    for model in models:
+        model.model_rebuild()
+
+
 def test_ui_domain_literals_match_spec_enums() -> None:
     for spec_name in SPEC_NAMES:
-        _, schemas = _spec_schemas(spec_name)
-        preview_properties = cast(dict[str, dict[str, object]], schemas["GetHtmlPagePreviewUrlArgs"]["properties"])
+        paths, schemas = _spec_schemas(spec_name)
         member_properties = cast(dict[str, dict[str, object]], schemas["AccessExtBatchListMembersArgs"]["properties"])
-
-        assert set(get_args(UILanguage)) == set(cast(list[str], preview_properties["lang"]["enum"])), spec_name
         assert set(get_args(UILanguage)) == set(cast(list[str], member_properties["language"]["enum"])), spec_name
-        assert set(get_args(UITheme)) == set(cast(list[str], preview_properties["theme"]["enum"])), spec_name
+        if "/rpc/getHtmlPagePreviewUrl" in paths:
+            preview_properties = cast(dict[str, dict[str, object]], schemas["GetHtmlPagePreviewUrlArgs"]["properties"])
+            assert set(get_args(UILanguage)) == set(cast(list[str], preview_properties["lang"]["enum"])), spec_name
+            assert set(get_args(UITheme)) == set(cast(list[str], preview_properties["theme"]["enum"])), spec_name
 
 
 def test_permission_subject_domain_literals_match_spec_enums() -> None:
     binding_subject_types = set(get_args(dl.BindingSubjectType))
     directory_subject_types = set(get_args(dl.DirectorySubjectType))
-    binding_contracts = {
-        "yacloud": ("SubjectWithBindings", binding_subject_types),
-        # Enterprise role bindings omit the system claim, while the directory includes it.
-        "enterprise": ("IamSubjectWithBindings", binding_subject_types - {"_system"}),
-    }
     for spec_name in SPEC_NAMES:
         _, schemas = _spec_schemas(spec_name)
-        binding_schema, expected_binding_types = binding_contracts[spec_name]
-        binding_properties = cast(dict[str, dict[str, object]], schemas[binding_schema]["properties"])
+        binding_properties = cast(dict[str, dict[str, object]], schemas["SubjectWithBindings"]["properties"])
         binding_claims = cast(dict[str, dict[str, object]], binding_properties["subjectClaims"]["properties"])
         directory_claims = cast(dict[str, dict[str, object]], schemas["AccessExtSubjectClaims"]["properties"])
         directory_filters = cast(dict[str, dict[str, object]], schemas["AccessExtBatchListMembersArgs"]["properties"])
 
-        assert set(cast(list[str], binding_claims["subType"]["enum"])) == expected_binding_types, spec_name
+        assert set(cast(list[str], binding_claims["subType"]["enum"])) == binding_subject_types, spec_name
         assert set(cast(list[str], directory_claims["subType"]["enum"])) == directory_subject_types, spec_name
         assert set(cast(list[str], directory_filters["tabId"]["enum"])) == directory_subject_types, spec_name
 
@@ -567,14 +574,17 @@ def _scope_enum(
 def test_entry_scope_request_schemas_match_domain_contract() -> None:
     expected = set(get_args(EntryScope))
     for spec_name in SPEC_NAMES:
-        _, schemas = _spec_schemas(spec_name)
+        paths, schemas = _spec_schemas(spec_name)
 
         for schema_name in ("GetEntriesV2Args", "GetEntriesRelationsArgs"):
             scope_schema = _scope_property(schemas, schema_name)
             assert "anyOf" not in scope_schema, (spec_name, schema_name)
             assert _scope_enum(schemas, scope_schema) == expected, (spec_name, schema_name)
 
-        for schema_name in ("GetWorkbookEntriesArgs", "ListDirectoryArgs"):
+        requests = ["GetWorkbookEntriesArgs"]
+        if "/rpc/listDirectory" in paths:
+            requests.append("ListDirectoryArgs")
+        for schema_name in requests:
             scope_schema = _scope_property(schemas, schema_name)
             variants = cast(list[dict[str, object]], scope_schema["anyOf"])
             scalar_variants = [variant for variant in variants if variant.get("type") != "array"]

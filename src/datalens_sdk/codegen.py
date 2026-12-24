@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Iterable, Mapping
-from copy import deepcopy
 from enum import Enum
 import hashlib
 import json
@@ -17,6 +16,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from pydantic_core import SchemaError
 from typing_extensions import NotRequired
 
+from datalens_sdk import _schema_compat
 from datalens_sdk._runtime.method_specs import (
     MethodSpec,
     method_specs_for_visualization,
@@ -148,10 +148,13 @@ _DASHBOARD_STATE_META_KEY = "__meta__"
 _DASHBOARD_STATE_META_SCHEMA = "DashboardStateMeta"
 _DASHBOARD_STATE_WIDGET_SCHEMA = "DashboardStateWidget"
 _DASHBOARD_STATE_ROOTS = (_DASHBOARD_STATE_META_SCHEMA, _DASHBOARD_STATE_WIDGET_SCHEMA)
-_PERMISSIONS_ROUTES: dict[str, tuple[str | None, str]] = {
+_ENTRY_ACL_ROUTES: dict[str, tuple[str | None, str]] = {
     "/rpc/getPermissions": ("GetPermissionsArgs", "GetPermissionsResult"),
     "/rpc/modifyPermissions": ("ModifyPermissionsArgs", "ModifyPermissionsResult"),
     "/rpc/dlsSuggest": ("DlsSuggestArgs", "DlsSuggestResult"),
+}
+_PERMISSIONS_ROUTES: dict[str, tuple[str | None, str]] = {
+    **_ENTRY_ACL_ROUTES,
     "/rpc/listCollectionAccessBindings": ("ListCollectionAccessBindingsArgs", "ListIamAccessBindingsResult"),
     "/rpc/listWorkbookAccessBindings": ("ListWorkbookAccessBindingsArgs", "ListIamAccessBindingsResult"),
     "/rpc/listSharedEntryAccessBindings": ("ListSharedEntryAccessBindingsArgs", "ListIamAccessBindingsResult"),
@@ -162,16 +165,13 @@ _PERMISSIONS_ROUTES: dict[str, tuple[str | None, str]] = {
     "/rpc/getRootCollectionPermissions": (None, "GetRootCollectionPermissionsResult"),
     "/rpc/batchListMembers": ("AccessExtBatchListMembersArgs", "AccessExtBatchListMembersResult"),
 }
-# Cloud and YaTeam use the unprefixed components for the binding results.
+# Preserve the established DTO names for unprefixed access binding schemas.
 _PERMISSION_BINDING_SCHEMA_ALIASES = {
     "ListAccessBindingsResult": "ListIamAccessBindingsResult",
     "SubjectWithBindings": "IamSubjectWithBindings",
     "AccessBinding": "IamAccessBinding",
 }
 _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS = {"approver", "description", "extras", "requester"}
-_PERMISSIONS_ROOTS = tuple(
-    dict.fromkeys(root for roots in _PERMISSIONS_ROUTES.values() for root in roots if root is not None)
-)
 _ENTRY_MOVE_ROUTE = "/rpc/moveFolderEntry"
 _ENTRY_MOVE_ROOTS = ("MoveEntryArgs", "MoveEntryResult", "MoveEntryResultEntry")
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
@@ -201,9 +201,9 @@ _DATASET_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"maximum", "minItems", "minLeng
 _CHART_DATA_SCHEMA_SUPPORTED_KEYS = frozenset({"discriminator", "minLength", "minimum", "minItems", "not"})
 _ENTRY_REVISIONS_SCHEMA_SUPPORTED_KEYS = frozenset({"default", "maximum", "maxItems", "minItems", "minimum"})
 _ENTRY_STATE_SCHEMA_SUPPORTED_KEYS = frozenset({"minLength", "pattern"})
-_HTML_PAGE_SCHEMA_SUPPORTED_KEYS = frozenset({"maxLength"})
+_HTML_PAGE_SCHEMA_SUPPORTED_KEYS = frozenset({"maxLength", "maxItems", "pattern"})
 _SCREENSHOT_SCHEMA_SUPPORTED_KEYS = frozenset({"exclusiveMinimum", "maximum", "pattern"})
-_PYDANTIC_PATTERN_CONTRACTS = frozenset({"Wizard", "entryState", "Screenshots"})
+_PYDANTIC_PATTERN_CONTRACTS = frozenset({"Wizard", "entryState", "Screenshots", "HtmlPages"})
 # After translating \d, accept only anchored runs of ASCII ranges with exact counts.
 _ID_PATTERN_RE = re.compile(r"\^(?:\[(?:[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9])+\]\{[1-9][0-9]*\})+\$")
 _TAGGED_RPC_SCHEMA_SUPPORTED_KEYS = frozenset(
@@ -456,6 +456,8 @@ class InstallationMetadata(TypedDict):
     charts: ChartMeta
     chart_factories: ChartFactoryMeta
     wizard: NotRequired[WizardContractMeta]
+    unsupported_features: NotRequired[list[str]]
+    id_patterns: NotRequired[dict[str, str]]
 
 
 class Metadata(TypedDict):
@@ -1376,6 +1378,9 @@ def _audit_pydantic_schema_features(
                 contract=contract,
                 require_provably_disjoint_one_of=require_provably_disjoint_one_of,
                 component_schemas=component_schemas,
+                id_pattern_scope="root"
+                if contract == "HtmlPages" and pointer == "/schemas/UpdateHtmlPageArgs"
+                else None,
             )
 
 
@@ -2294,6 +2299,20 @@ def build_html_page_contract_meta(spec: Mapping[str, object]) -> HtmlPageContrac
         if schema is None:
             raise ValueError(f"HTML-page schema graph references missing component {name!r}")
         reached.add(name)
+        if name == "UpdateHtmlPageArgs" and isinstance(schema.get("anyOf"), list):
+            cleaned_branches = []
+            for branch in cast(list[object], schema["anyOf"]):
+                variant = _string_object_dict(branch, context=name)
+                props = _string_object_dict(variant.get("properties"), context=name)
+                # A property with not: {} cannot occur in this branch.
+                variant["properties"] = {
+                    key: value
+                    for key, value in props.items()
+                    if key not in {"revId", "allowedEntryIds", "annotation", "content"}
+                    or value != {"type": "object", "not": {}}
+                }
+                cleaned_branches.append(variant)
+            schema = {**schema, "anyOf": cleaned_branches}
         _audit_pydantic_schema_features(
             schema,
             pointer=f"/schemas/{_json_pointer_token(name)}",
@@ -2307,6 +2326,12 @@ def build_html_page_contract_meta(spec: Mapping[str, object]) -> HtmlPageContrac
     branches = update.get("anyOf")
     if not isinstance(branches, list) or len(branches) != 2:
         raise ValueError("UpdateHtmlPageArgs must have distinct content and revision branches")
+    branches.sort(
+        key=lambda branch: (
+            not isinstance(branch, dict)
+            or "content" not in _string_object_dict(branch.get("properties"), context="UpdateHtmlPageArgs")
+        )
+    )
     branch_fields = [
         set(_string_object_dict(branch.get("properties"), context=f"UpdateHtmlPageArgs.anyOf[{index}]"))
         for index, branch in enumerate(branches)
@@ -2315,7 +2340,7 @@ def build_html_page_contract_meta(spec: Mapping[str, object]) -> HtmlPageContrac
     content_fields = {"annotation", "content", "entryId", "mode"}
     if (
         len(branch_fields) != 2
-        or branch_fields[0] not in (content_fields, content_fields | {"lockToken"})
+        or branch_fields[0] - {"lockToken", "allowedEntryIds"} != content_fields
         or branch_fields[1] != {"entryId", "mode", "revId"}
     ):
         raise ValueError(f"UpdateHtmlPageArgs branches differ from content/revision contract: {branch_fields!r}")
@@ -2323,6 +2348,10 @@ def build_html_page_contract_meta(spec: Mapping[str, object]) -> HtmlPageContrac
     content_properties = _string_object_dict(
         content_branch.get("properties"), context="UpdateHtmlPageArgs.anyOf[0].properties"
     )
+    if "allowedEntryIds" in _string_list(
+        content_branch.get("required", []), context="UpdateHtmlPageArgs.anyOf[0].required"
+    ):
+        raise ValueError("UpdateHtmlPageArgs content allowedEntryIds must be optional")
     if "lockToken" in content_properties and (
         content_properties["lockToken"] != {"type": "string"}
         or "lockToken"
@@ -2784,15 +2813,18 @@ def _canonicalize_permission_binding_refs(schema: JsonValue) -> JsonValue:
     return {key: _canonicalize_permission_binding_refs(value) for key, value in schema.items()}
 
 
-def build_permissions_contract_meta(spec: Mapping[str, object]) -> PermissionsContractMeta:
+def build_permissions_contract_meta(spec: Mapping[str, object], *, entry_acl: bool = True) -> PermissionsContractMeta:
     """Extract the selected permissions RPC contracts from each installation."""
 
     paths = _string_object_dict(spec.get("paths"), context="paths")
-    missing = sorted(set(_PERMISSIONS_ROUTES) - paths.keys())
+    routes = {
+        route: roots for route, roots in _PERMISSIONS_ROUTES.items() if entry_acl or route not in _ENTRY_ACL_ROUTES
+    }
+    missing = sorted(routes.keys() - paths.keys())
     if missing:
         raise ValueError(f"Permissions contract is missing routes: {missing}")
     schema_roots: set[str] = set()
-    for route, expected_roots in _PERMISSIONS_ROUTES.items():
+    for route, expected_roots in routes.items():
         path_item = _string_object_dict(paths[route], context=route)
         operation = _string_object_dict(path_item.get("post"), context=f"{route}.post")
         request_schema = None
@@ -2835,56 +2867,9 @@ def build_permissions_contract_meta(spec: Mapping[str, object]) -> PermissionsCo
         normalized_schemas[canonical_name] = normalized
         queue.extend(sorted(_schema_refs(upstream_schema) - reached - set(queue)))
     return {
-        "roots": list(_PERMISSIONS_ROOTS),
+        "roots": list(dict.fromkeys(root for pair in routes.values() for root in pair if root is not None)),
         "schemas": dict(sorted(normalized_schemas.items())),
     }
-
-
-def _permission_properties(schema: JsonValue) -> dict[str, JsonValue]:
-    return cast(dict[str, JsonValue], cast(dict[str, JsonValue], schema)["properties"])
-
-
-def _comparable_permissions_schemas(contract: PermissionsContractMeta) -> dict[str, JsonValue]:
-    """Normalize the read-side differences between Enterprise and the cloud installations."""
-
-    schemas = deepcopy(contract["schemas"])
-    participant = cast(dict[str, JsonValue], schemas["DlsPermissionParticipant"])
-    required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
-    participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
-
-    list_result = cast(dict[str, JsonValue], schemas["ListIamAccessBindingsResult"])
-    access_binding = cast(dict[str, JsonValue], schemas["IamAccessBinding"])
-    subject = cast(dict[str, JsonValue], schemas["IamSubjectWithBindings"])
-    inherited_from = cast(dict[str, JsonValue], _permission_properties(access_binding)["inheritedFrom"])
-    claims = cast(dict[str, JsonValue], _permission_properties(subject)["subjectClaims"])
-    for node in (list_result, access_binding, subject, inherited_from, claims):
-        if node.get("additionalProperties") is False:
-            del node["additionalProperties"]
-    subject_type = cast(dict[str, JsonValue], _permission_properties(claims)["subType"])
-    subject_type["enum"] = [value for value in cast(list[JsonValue], subject_type["enum"]) if value != "_system"]
-
-    # Enterprise spells out the shared-entry permissions. Cloud also returns a
-    # narrower resource permission variant, which remains in the emitted DTO.
-    if "SharedEntryPermissions" in schemas:
-        resource_flags = ("delete", "get", "listAccessBindings", "update", "updateAccessBindings", "use")
-        full_permissions = {
-            "anyOf": [
-                {"$ref": f"{_SCHEMA_REF_PREFIX}SharedEntryPermissions"},
-                {
-                    "properties": {name: {"type": "boolean"} for name in resource_flags},
-                    "required": list(resource_flags),
-                    "type": "object",
-                },
-            ]
-        }
-        entries = cast(dict[str, JsonValue], _permission_properties(schemas["GetPermissionsBulkResult"])["entries"])
-        entry = cast(dict[str, JsonValue], entries["additionalProperties"])
-        for branch in cast(list[JsonValue], entry["anyOf"]):
-            properties = _permission_properties(branch)
-            if properties.get("fullPermissions") == full_permissions:
-                properties["fullPermissions"] = schemas.pop("SharedEntryPermissions")
-                break
-    return schemas
 
 
 def wizard_schema_fingerprint(meta: WizardSchemaMeta) -> str:
@@ -3642,6 +3627,7 @@ def build_metadata(
     chart_data_contracts: list[tuple[str, ChartDataContractMeta]] = []
     chart_data_missing: list[str] = []
     permissions_contracts: list[tuple[str, PermissionsContractMeta]] = []
+    shared_permissions: PermissionsContractMeta | None = None
     entry_move_contracts: list[tuple[str, EntryMoveContractMeta]] = []
     entry_move_missing: list[str] = []
     entry_revisions_contracts: list[tuple[str, EntryRevisionsContractMeta]] = []
@@ -3650,7 +3636,8 @@ def build_metadata(
     html_page_contracts: list[tuple[str, HtmlPageContractMeta]] = []
     screenshot_contracts: list[tuple[str, ScreenshotContractMeta]] = []
     ql_factory_methods = sorted(_visualization_factory_methods(sorted(QL_VIZ_SPECS), family="QL").values())
-    for installation, spec_path in sorted(installations.items()):
+    # The public DTOs describe the Cloud superset. Compare Enterprise before sharing them.
+    for installation, spec_path in sorted(installations.items(), key=lambda pair: (pair[0] != "yacloud", pair[0])):
         spec = _load_json(spec_path)
         installation_rpc_contracts = build_rpc_namespace_contracts(
             spec,
@@ -3661,9 +3648,8 @@ def build_metadata(
         for namespace, contract in installation_rpc_contracts.items():
             previous_rpc = rpc_namespace_contracts.get(namespace)
             if previous_rpc is not None and previous_rpc[1] != contract:
-                raise ValueError(
-                    f"tagged RPC namespace {namespace!r} differs between {previous_rpc[0]!r} and {installation!r}"
-                )
+                first, second = sorted((previous_rpc[0], installation))
+                raise ValueError(f"tagged RPC namespace {namespace!r} differs between {first!r} and {second!r}")
             rpc_namespace_contracts[namespace] = (installation, contract)
         schemas = _schemas(spec)
         validate_dataset_update_mode_contract(spec)
@@ -3676,12 +3662,22 @@ def build_metadata(
         else:
             entry_state_contracts.append((installation, entry_state_contract))
         entry_move_contract = build_entry_move_contract_meta(spec)
+        paths = _string_object_dict(spec.get("paths"), context="paths")
+        namespaces = list(NAMESPACES[installation])
         if entry_move_contract is None:
-            entry_move_missing.append(installation)
+            if (
+                installation == "enterprise"
+                and not {"/rpc/createFolder", "/rpc/deleteFolder", "/rpc/listDirectory"} & paths.keys()
+            ):
+                namespaces.remove("folders")
+            else:
+                entry_move_missing.append(installation)
         else:
             entry_move_contracts.append((installation, entry_move_contract))
-        html_page_contract = build_html_page_contract_meta(spec)
-        html_page_contracts.append((installation, html_page_contract))
+        if installation == "enterprise" and not any("HtmlPage" in path for path in paths):
+            namespaces.remove("html_pages")
+        else:
+            html_page_contracts.append((installation, build_html_page_contract_meta(spec)))
         screenshot_contract = build_screenshot_contract_meta(spec)
         if screenshot_contract is not None:
             screenshot_contracts.append((installation, screenshot_contract))
@@ -3695,7 +3691,12 @@ def build_metadata(
             chart_data_missing.append(installation)
         else:
             chart_data_contracts.append((installation, chart_data_contract))
-        permissions_contracts.append((installation, build_permissions_contract_meta(spec)))
+        entry_acl = installation != "enterprise" or bool(_ENTRY_ACL_ROUTES.keys() & paths.keys())
+        permissions = build_permissions_contract_meta(spec, entry_acl=entry_acl)
+        permissions_contracts.append((installation, permissions))
+        if installation == "yacloud" and "enterprise" in installations:
+            # Traverse the same route roots on each installation, including all of their dependencies.
+            shared_permissions = build_permissions_contract_meta(spec, entry_acl=False)
         connection_discriminator = _string_object_dict(
             schemas["ConnectionCreate"].get("discriminator"),
             context="ConnectionCreate.discriminator",
@@ -3715,7 +3716,7 @@ def build_metadata(
         chart_meta = _chart_meta(schemas)
         installation_metadata: InstallationMetadata = {
             "name": installation,
-            "namespaces": list(NAMESPACES[installation]),
+            "namespaces": namespaces,
             "connectors": {
                 connector: _connector_meta(schemas, connector, ref, installation)
                 for connector, ref in sorted(connection_mapping.items())
@@ -3743,10 +3744,31 @@ def build_metadata(
             _visualization_factory_methods(sorted(wizard_structure), family="Wizard").values()
         )
         out["installations"][installation] = installation_metadata
+        unavailable = []
+        if not entry_acl:
+            unavailable.append("entry_acl")
+        location = _string_object_dict(schemas.get("EntryLocationIdentifiers", {}), context="EntryLocationIdentifiers")
+        if "workbookId" in _string_list(location.get("required", []), context="EntryLocationIdentifiers.required"):
+            unavailable.append("folder_visualizations")
+        for operation, request_name, data_contract in (
+            ("chart_revisions", "GetChartDataArgs", chart_data_contract),
+            ("dataset_revisions", "DatasetDataArgs", dataset_data_contract),
+        ):
+            if data_contract is not None:
+                request = _string_object_dict(data_contract["schemas"][request_name], context=request_name)
+                if "branch" not in _string_object_dict(request.get("properties"), context=request_name):
+                    unavailable.append(operation)
+        if unavailable:
+            installation_metadata["unsupported_features"] = unavailable
     if dashboard_contracts:
         canonical_installation, canonical_dashboard = dashboard_contracts[0]
         for installation, candidate in dashboard_contracts[1:]:
-            if candidate != canonical_dashboard:
+            if candidate != canonical_dashboard and not (
+                canonical_installation == "yacloud"
+                and installation == "enterprise"
+                and candidate["roots"] == canonical_dashboard["roots"]
+                and _schema_compat.dashboard_matches(canonical_dashboard["schemas"], candidate["schemas"])
+            ):
                 raise ValueError(
                     f"Dashboard V2 schema closure differs between {canonical_installation!r} and {installation!r}"
                 )
@@ -3757,38 +3779,64 @@ def build_metadata(
             if candidate != canonical_html_page:
                 raise ValueError(f"HTML-page schemas differ between {canonical_installation!r} and {installation!r}")
         out["html_page"] = canonical_html_page
+    id_patterns: dict[str, str] = {}
     if screenshot_contracts:
         canonical_installation, canonical_screenshot = screenshot_contracts[0]
         for installation, candidate in screenshot_contracts[1:]:
-            if candidate != canonical_screenshot:
-                raise ValueError(f"Screenshot schemas differ between {canonical_installation!r} and {installation!r}")
+            if candidate == canonical_screenshot:
+                continue
+            if (
+                canonical_installation == "yacloud"
+                and installation == "enterprise"
+                and candidate["roots"] == canonical_screenshot["roots"]
+            ):
+                common = _schema_compat.shared_id_schemas(
+                    canonical_screenshot["schemas"], candidate["schemas"], id_patterns, screenshot=True
+                )
+                if common is not None:
+                    canonical_screenshot = {**canonical_screenshot, "schemas": common}
+                    continue
+            raise ValueError(f"Screenshot schemas differ between {canonical_installation!r} and {installation!r}")
         out["screenshot"] = canonical_screenshot
-    if dataset_data_contracts and dataset_data_missing:
+    if 0 < len(dataset_data_missing) < len(installations):
         raise ValueError(
             "getDatasetData availability differs between installations: "
-            f"present on {[name for name, _ in dataset_data_contracts]!r}, missing on {dataset_data_missing!r}"
+            f"present on {sorted(installations.keys() - set(dataset_data_missing))!r}, missing on {dataset_data_missing!r}"
         )
     if dataset_data_contracts:
         canonical_installation, canonical_dataset_data = dataset_data_contracts[0]
         for installation, candidate in dataset_data_contracts[1:]:
-            if candidate != canonical_dataset_data:
+            if candidate != canonical_dataset_data and not (
+                canonical_installation == "yacloud"
+                and installation == "enterprise"
+                and candidate["roots"] == canonical_dataset_data["roots"]
+                and _schema_compat.data_matches(
+                    canonical_dataset_data["schemas"], candidate["schemas"], "DatasetDataArgs"
+                )
+            ):
                 raise ValueError(
                     f"getDatasetData schemas differ between {canonical_installation!r} and {installation!r}"
                 )
         out["dataset_data"] = canonical_dataset_data
-    if chart_data_contracts and chart_data_missing:
+    if 0 < len(chart_data_missing) < len(installations):
         raise ValueError(
             "getChartData availability differs between installations: "
-            f"present on {[name for name, _ in chart_data_contracts]!r}, missing on {chart_data_missing!r}"
+            f"present on {sorted(installations.keys() - set(chart_data_missing))!r}, missing on {chart_data_missing!r}"
         )
     if chart_data_contracts:
         canonical_installation, canonical_chart_data = chart_data_contracts[0]
         aggregation = canonical_chart_data.get("wizard_aggregation")
         aggregation_installation = canonical_installation
         for installation, candidate in chart_data_contracts[1:]:
-            if (
-                candidate["roots"] != canonical_chart_data["roots"]
-                or candidate["schemas"] != canonical_chart_data["schemas"]
+            if candidate["roots"] != canonical_chart_data["roots"] or (
+                candidate["schemas"] != canonical_chart_data["schemas"]
+                and not (
+                    canonical_installation == "yacloud"
+                    and installation == "enterprise"
+                    and _schema_compat.data_matches(
+                        canonical_chart_data["schemas"], candidate["schemas"], "GetChartDataArgs"
+                    )
+                )
             ):
                 raise ValueError(f"getChartData schemas differ between {canonical_installation!r} and {installation!r}")
             candidate_aggregation = candidate.get("wizard_aggregation")
@@ -3804,19 +3852,20 @@ def build_metadata(
             canonical_chart_data["wizard_aggregation"] = aggregation
         out["chart_data"] = canonical_chart_data
     if permissions_contracts:
-        canonical_installation, canonical_permissions = max(
-            permissions_contracts, key=lambda item: "SharedEntryPermissions" in item[1]["schemas"]
-        )
-        canonical_comparable_schemas = _comparable_permissions_schemas(canonical_permissions)
-        for installation, candidate in permissions_contracts:
-            if candidate["roots"] != canonical_permissions["roots"] or (
-                candidate != canonical_permissions
-                and (
-                    "SharedEntryPermissions" in candidate["schemas"]
-                    or _comparable_permissions_schemas(candidate) != canonical_comparable_schemas
-                )
-            ):
-                raise ValueError(f"Permissions schemas differ between {canonical_installation!r} and {installation!r}")
+        canonical_installation, canonical_permissions = permissions_contracts[0]
+        for installation, candidate in permissions_contracts[1:]:
+            if candidate == canonical_permissions:
+                continue
+            if canonical_installation == "yacloud" and installation == "enterprise":
+                shared = canonical_permissions
+                if "entry_acl" in out["installations"][installation].get("unsupported_features", []):
+                    assert shared_permissions is not None
+                    shared = shared_permissions
+                if shared["roots"] == candidate["roots"] and _schema_compat.permissions_match(
+                    shared["schemas"], candidate["schemas"]
+                ):
+                    continue
+            raise ValueError(f"Permissions schemas differ between {canonical_installation!r} and {installation!r}")
         out["permissions"] = canonical_permissions
     if entry_move_missing:
         raise ValueError(f"moveFolderEntry is missing from installations: {entry_move_missing!r}")
@@ -3844,11 +3893,23 @@ def build_metadata(
     if entry_state_contracts:
         canonical_state_installation, canonical_entry_state = entry_state_contracts[0]
         for installation, candidate in entry_state_contracts[1:]:
-            if candidate != canonical_entry_state:
-                raise ValueError(
-                    f"entryState schemas differ between {canonical_state_installation!r} and {installation!r}"
+            if candidate == canonical_entry_state:
+                continue
+            if (
+                canonical_state_installation == "yacloud"
+                and installation == "enterprise"
+                and candidate["roots"] == canonical_entry_state["roots"]
+            ):
+                common = _schema_compat.shared_id_schemas(
+                    canonical_entry_state["schemas"], candidate["schemas"], id_patterns, screenshot=False
                 )
+                if common is not None:
+                    canonical_entry_state = {**canonical_entry_state, "schemas": common}
+                    continue
+            raise ValueError(f"entryState schemas differ between {canonical_state_installation!r} and {installation!r}")
         out["entry_state"] = canonical_entry_state
+    if id_patterns:
+        out["installations"]["yacloud"]["id_patterns"] = id_patterns
     if rpc_namespace_contracts:
         out["rpc_namespaces"] = {
             namespace: contract for namespace, (_, contract) in sorted(rpc_namespace_contracts.items())
@@ -3888,7 +3949,9 @@ def _wizard_inline_model_name(path: tuple[str, ...], *, read: bool) -> str:
 def _wizard_contract(metadata: Metadata) -> WizardContractMeta | None:
     contracts = [
         (installation, info["wizard"])
-        for installation, info in sorted(metadata["installations"].items())
+        for installation, info in sorted(
+            metadata["installations"].items(), key=lambda pair: (pair[0] != "yacloud", pair[0])
+        )
         if "wizard" in info
     ]
     if not contracts:
@@ -3896,6 +3959,12 @@ def _wizard_contract(metadata: Metadata) -> WizardContractMeta | None:
     canonical_installation, canonical = contracts[0]
     for installation, candidate in contracts[1:]:
         if candidate["fingerprint"] != canonical["fingerprint"]:
+            if (
+                canonical_installation == "yacloud"
+                and installation == "enterprise"
+                and _schema_compat.wizard_matches(canonical["manifest"], candidate["manifest"])
+            ):
+                continue
             diff = diff_wizard_schema_meta(canonical["manifest"], candidate["manifest"])
             raise ValueError(
                 f"Wizard schema fingerprint differs between {canonical_installation!r} and {installation!r}:\n{diff}"
@@ -5946,14 +6015,15 @@ def _emit_permissions_dto(metadata: Metadata) -> str:
         schemas,
         read=False,
         contract="Permissions",
-    ).emit(root for root, _ in _PERMISSIONS_ROUTES.values() if root is not None)
+    ).emit(root for root, _ in _PERMISSIONS_ROUTES.values() if root is not None and root in contract["roots"])
     # Live responses can omit granted metadata required by the published schema.
     # Keep the upstream contract intact and relax only these read DTO fields.
     read_schemas = dict(schemas)
-    participant = _string_object_dict(schemas["DlsPermissionParticipant"], context="DlsPermissionParticipant")
-    required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
-    participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
-    read_schemas["DlsPermissionParticipant"] = cast(JsonValue, participant)
+    if "DlsPermissionParticipant" in schemas:
+        participant = _string_object_dict(schemas["DlsPermissionParticipant"], context="DlsPermissionParticipant")
+        required = _string_list(participant["required"], context="DlsPermissionParticipant.required")
+        participant["required"] = [field for field in required if field not in _PERMISSION_PARTICIPANT_OPTIONAL_FIELDS]
+        read_schemas["DlsPermissionParticipant"] = cast(JsonValue, participant)
     response_models = _PydanticSchemaEmitter(
         read_schemas,
         read=True,
@@ -5970,7 +6040,7 @@ def _emit_permissions_dto(metadata: Metadata) -> str:
             ): "SharedObjectPermissionsReadDTO",
         },
         root_models=frozenset({"DlsSuggestResult", "GetEntriesPermissionsResult"}),
-    ).emit(dict.fromkeys(root for _, root in _PERMISSIONS_ROUTES.values()))
+    ).emit(dict.fromkeys(root for _, root in _PERMISSIONS_ROUTES.values() if root in contract["roots"]))
     return f"\n{request_models}\n{response_models}\n"
 
 
@@ -6719,15 +6789,8 @@ _SLOT_NAME_HELPERS: frozenset[str] = frozenset({"axis_title", "axis_scale", "gri
 
 
 def _wizard_builder_structure(metadata: Metadata) -> dict[str, WizardVisualizationStructure] | None:
-    structures = [
-        info["wizard"]["visualization_structure"] for info in metadata["installations"].values() if "wizard" in info
-    ]
-    if not structures:
-        return None
-    first = structures[0]
-    if any(structure != first for structure in structures[1:]):
-        raise ValueError("Wizard builder generation requires identical installation structures")
-    return first
+    contract = _wizard_contract(metadata)
+    return contract["visualization_structure"] if contract is not None else None
 
 
 def _method_is_supported_by_structure(
@@ -7336,6 +7399,7 @@ def emit_chart_builders(metadata: Metadata) -> str:
 
 
 def write_outputs(output_root: Path, metadata: Metadata) -> None:
+    dto_source = emit_dto(metadata)
     package_root = output_root / PACKAGE_DIR
     generated = package_root / "_generated"
     builders = generated / "builders"
@@ -7344,7 +7408,7 @@ def write_outputs(output_root: Path, metadata: Metadata) -> None:
     (builders / "__init__.py").write_text("")
     persisted_metadata = {"installations": metadata["installations"]}
     (generated / "installations.json").write_text(json.dumps(persisted_metadata, indent=2, sort_keys=True) + "\n")
-    (generated / "dto.py").write_text(emit_dto(metadata))
+    (generated / "dto.py").write_text(dto_source)
     for installation, info in metadata["installations"].items():
         (builders / f"{installation}.py").write_text(emit_builder_module(installation, info))
     (builders / "dataset_sources.py").write_text(emit_dataset_sources(metadata))

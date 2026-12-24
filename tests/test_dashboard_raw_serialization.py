@@ -67,6 +67,21 @@ def _snapshot(
     }
 
 
+def test_enterprise_dashboard_creates_require_workbook_before_http() -> None:
+    recorder = RecordedTransport({})
+    location = dl.EntryLocation.path("/target")
+    with dl.DataLensClientEnterprise(
+        auth=None, base_url="https://enterprise.test", transport=httpx.MockTransport(recorder.handler)
+    ) as client:
+        with pytest.raises(dl.NotSupportedError, match="workbook"):
+            client.create.dashboard(name="Dashboard", location=location).add_tab(dl.DashboardTab("Main")).build()
+        with pytest.raises(dl.NotSupportedError, match="workbook"):
+            client.raw.create.dashboard(
+                response_snapshot=cast(Mapping[str, dl.JsonValue], _snapshot()), name="Clone", location=location
+            ).build()
+    assert recorder.requests == []
+
+
 def _client(recorder: RecordedTransport) -> dl.DataLensClientYC:
     return dl.DataLensClientYC(auth=None, base_url="http://test", transport=httpx.MockTransport(recorder.handler))
 

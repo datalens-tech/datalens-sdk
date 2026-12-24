@@ -62,6 +62,11 @@ result = client.data.get_dataset_data(
 result = dataset.get_dataset_data(columns=[date, sales], branch="saved")
 ```
 
+If `dataset_revisions` appears in `client.capabilities.get("unsupported_features", [])`,
+the installation contract omits revision selection. Passing `rev_id` or `branch`
+raises `NotSupportedError` before HTTP. Omit the selector only when the default
+revision is acceptable.
+
 Both entrypoints accept one revision selector as a keyword argument. Take a
 `rev_id` from `dataset.get_revisions()`, or pass `dataset.rev_id` to query the
 revision loaded into the object. `rev_id` and `branch` are mutually exclusive:

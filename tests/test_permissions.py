@@ -901,7 +901,7 @@ def test_copy_permissions_does_not_repeat_mutation_after_transient_failure() -> 
 
 
 @pytest.mark.parametrize("client_class", [dl.DataLensClientEnterprise, dl.DataLensClientYC])
-def test_public_installations_share_permissions_namespace_and_transport_headers(
+def test_entry_acl_availability_and_transport_headers(
     client_class: type[dl.DataLensClientEnterprise] | type[dl.DataLensClientYC],
 ) -> None:
     recorder = RecordedTransport(
@@ -915,6 +915,13 @@ def test_public_installations_share_permissions_namespace_and_transport_headers(
     )
 
     assert "permissions" in client.capabilities["namespaces"]
+    if isinstance(client, dl.DataLensClientEnterprise):
+        with pytest.raises(dl.NotSupportedError, match="entry_acl"):
+            client.permissions.entry_acl.get(entry_id="entry-1")
+        with pytest.raises(dl.NotSupportedError, match="entry_acl"):
+            client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
+        assert recorder.requests == []
+        return
     assert client.permissions.entry_acl.get(entry_id="entry-1").editable is False
     assert client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff()).result == "ok"
 

@@ -7,6 +7,10 @@ link with other values. The SDK wraps `/rpc/getEntryState` and
 contracts. The state JSON is read and written through models generated from the
 `DashboardState` schema of the API specification.
 
+Use the dashboard ID returned by the installation. Yandex Cloud requires
+exactly 13 lowercase ASCII letters or digits for state requests and responses.
+The Enterprise contract does not impose this pattern.
+
 ## Read a state
 
 Saved selector values and chart clicks are the user's data. Follow the

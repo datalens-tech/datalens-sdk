@@ -63,6 +63,12 @@ with DataLensClientEnterprise(base_url="https://datalens.example.com") as client
     print(workbook.name)
 ```
 
+Each SDK release is compatible with the latest DataLens Enterprise release.
+The Enterprise distribution includes the compatible SDK.
+
+Use workbooks for Enterprise charts and dashboards. Check `client.capabilities["namespaces"]` before using
+folder or HTML page operations.
+
 ## Authentication
 
 Yandex Cloud users can choose among the following providers:
@@ -416,32 +422,29 @@ nox -s format-check  # check formatting without modifying files
 nox -s typecheck     # strict mypy
 nox -s dependency-lower-bounds  # verify the dependency versions declared as minimums
 nox -s tests-3.13    # test with a specific supported interpreter
-nox -s update-specs  # update the default public API specification
+nox -s update-specs  # download both specifications and regenerate the SDK
 ```
 
-Pass installation names after `--` to update selected specifications:
+By default, `nox -s update-specs` downloads Yandex Cloud and Enterprise
+OpenAPI specifications directly from their respective endpoints. It validates
+both downloads before writing either file, then runs `nox -s generate`.
+Enterprise defaults to [staging](https://staging.enterprise.dev.datalens.tech/api/docs/swagger/json)
+so SDK development can start before the distribution is released.
+
+To download only one specification, pass the installation name. Select
+[release](https://enterprise.dev.datalens.tech/api/docs/swagger/json) to check
+the contract of the latest deployed Enterprise release.
 
 ```bash
 nox -s update-specs -- yacloud
-nox -s update-specs -- enterprise
+nox -s update-specs -- enterprise  # staging
+nox -s update-specs -- enterprise --enterprise-source release
 ```
 
-While Enterprise uses the same API version with a restricted connector and
-dataset-source catalog, update both specifications from YaCloud with:
-
-```bash
-nox -s update-specs -- --derive-enterprise
-```
-
-This downloads YaCloud once and derives Enterprise using the connector and
-dataset-source names already enabled in `spec/enterprise.json`. Shared schemas
-and routes come from that same download; new YaCloud catalog variants are not
-enabled in Enterprise automatically. Missing enabled variants abort the update
-before either file is written. The separate Enterprise endpoint is not used in
-this mode.
-
-Specification updates do not regenerate SDK sources. Review the specification diff, then run `nox -s generate`
-and the complete `nox` gate.
+These selective commands only download specifications. Run `nox -s generate`
+to regenerate both installations from the local files without downloading
+specifications. Review the changes in `spec/` and `src/datalens_sdk/_generated/`,
+then run `nox` for the full check.
 
 ## Maintainer release process
 

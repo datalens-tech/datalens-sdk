@@ -9,6 +9,7 @@ from datalens_sdk.domain.data import DatasetData, DatasetDataQuery
 from datalens_sdk.domain.ports import DataOperations
 from datalens_sdk.errors import (
     DataLensValidationError,
+    NotSupportedError,
     translate_dto_validation_error,
     translate_invalid_response_error,
 )
@@ -39,11 +40,22 @@ class DataAPI:
 
 
 class DataService(DataOperations):
-    def __init__(self, *, api: DataAPI, dto_module: DataDtoModule | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        api: DataAPI,
+        dto_module: DataDtoModule | None = None,
+        chart_revisions: bool = True,
+        dataset_revisions: bool = True,
+    ) -> None:
+        self._chart_revisions = chart_revisions
+        self._dataset_revisions = dataset_revisions
         self._api = api
         self._dto_module = dto_module
 
     def get_dataset_data(self, query: DatasetDataQuery) -> DatasetData:
+        if not self._dataset_revisions and (query.rev_id is not None or query.branch is not None):
+            raise NotSupportedError("getDatasetData does not support revision selection on this installation")
         # Preserve the existing dataset request/response exception boundary.
         try:
             payload = DatasetDataConverter.request_payload(query, dto_module=self._dto_module)
@@ -53,6 +65,8 @@ class DataService(DataOperations):
             raise translate_dto_validation_error(operation="getDatasetData", reason=str(exc)) from exc
 
     def get_chart_data(self, query: ChartDataQuery) -> ChartData:
+        if not self._chart_revisions and (query.rev_id is not None or query.branch is not None):
+            raise NotSupportedError("getChartData does not support revision selection on this installation")
         try:
             payload = ChartDataConverter.request_payload(query, dto_module=self._dto_module)
         except ValidationError as exc:

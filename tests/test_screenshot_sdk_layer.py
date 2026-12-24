@@ -52,7 +52,7 @@ class RecordedTransport:
 
 def chart_entry() -> dict[str, object]:
     return {
-        "entryId": "chart-1",
+        "entryId": "chart00000001",
         "type": "d3_ql_node",
         "revId": "rev-chart",
         "savedId": "rev-chart",
@@ -84,7 +84,7 @@ def chart_entry() -> dict[str, object]:
 def dashboard_entry() -> dict[str, object]:
     return {
         "version": 2,
-        "entryId": "dash-1",
+        "entryId": "dash000000001",
         "scope": "dash",
         "type": "",
         "key": "/Users/me/Sales dash",
@@ -120,7 +120,7 @@ def make_client(
 def test_converter_merges_params_with_sdk_owned_view_revision_tab_and_state() -> None:
     request = ScreenshotRequest.create(
         entity_kind="dashboard",
-        entity_id="dash-1",
+        entity_id="dash000000001",
         params={"City": ["Moscow", "Kazan"], "Year": "2026"},
         rev_id="rev-2",
         tab="tab-2",
@@ -138,17 +138,17 @@ def test_converter_merges_params_with_sdk_owned_view_revision_tab_and_state() ->
 
 
 def test_converter_always_renders_the_embedded_page_without_chart_controls() -> None:
-    chart_request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", params={"tab": "sales"})
-    dashboard_request = ScreenshotRequest.create(entity_kind="dashboard", entity_id="dash-1")
+    chart_request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart00000001", params={"tab": "sales"})
+    dashboard_request = ScreenshotRequest.create(entity_kind="dashboard", entity_id="dash000000001")
 
     assert ScreenshotConverter.query_params(chart_request) == {"tab": "sales", "_embedded": "1", "_no_controls": "1"}
     assert ScreenshotConverter.query_params(dashboard_request) == {"_embedded": "1"}
 
 
 def test_converter_maps_view_arguments_to_page_parameters() -> None:
-    chart_request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", theme="light")
+    chart_request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart00000001", theme="light")
     dashboard_request = ScreenshotRequest.create(
-        entity_kind="dashboard", entity_id="dash-1", theme="dark", show_title=False, show_tabs=False
+        entity_kind="dashboard", entity_id="dash000000001", theme="dark", show_title=False, show_tabs=False
     )
 
     assert ScreenshotConverter.query_params(chart_request) == {
@@ -169,13 +169,13 @@ def test_chart_screenshot_requests_inline_png_of_the_loaded_revision(client_cls:
     recorder = RecordedTransport(
         screenshot_routes("/rpc/getChartScreenshot", httpx.Response(200, json={"data": PNG_BASE64, "future": 1}))
     )
-    chart = make_client(recorder, client_cls).get.ql_chart(by_id="chart-1")
+    chart = make_client(recorder, client_cls).get.ql_chart(by_id="chart00000001")
 
     screenshot = chart.screenshot(params={"City": ["Moscow", "Kazan"], "Year": "2026"})
 
     assert recorder.bodies("/rpc/getChartScreenshot") == [
         {
-            "chartId": "chart-1",
+            "chartId": "chart00000001",
             "type": "png",
             "base64": True,
             "width": 1024,
@@ -190,7 +190,7 @@ def test_chart_screenshot_requests_inline_png_of_the_loaded_revision(client_cls:
         }
     ]
     assert screenshot.image == PNG_BYTES
-    assert (screenshot.width, screenshot.height, screenshot.entity_id) == (1024, 768, "chart-1")
+    assert (screenshot.width, screenshot.height, screenshot.entity_id) == (1024, 768, "chart00000001")
     assert screenshot.params == {"City": ("Moscow", "Kazan"), "Year": "2026"}
 
 
@@ -199,7 +199,7 @@ def test_dashboard_screenshot_sends_embedded_full_page_view_tab_state_and_revisi
     recorder = RecordedTransport(
         screenshot_routes("/rpc/getDashScreenshot", [httpx.Response(200, json={"data": PNG_BASE64})] * 3)
     )
-    dashboard = make_client(recorder, client_cls).get.dashboard(by_id="dash-1")
+    dashboard = make_client(recorder, client_cls).get.dashboard(by_id="dash000000001")
 
     default_screenshot = dashboard.screenshot()
     styled_screenshot = dashboard.screenshot(
@@ -215,7 +215,7 @@ def test_dashboard_screenshot_sends_embedded_full_page_view_tab_state_and_revisi
 
     assert recorder.bodies("/rpc/getDashScreenshot") == [
         {
-            "dashId": "dash-1",
+            "dashId": "dash000000001",
             "type": "png",
             "base64": True,
             "width": 1280,
@@ -223,7 +223,7 @@ def test_dashboard_screenshot_sends_embedded_full_page_view_tab_state_and_revisi
             "queryParams": {"_embedded": "1", "revId": "rev-dash"},
         },
         {
-            "dashId": "dash-1",
+            "dashId": "dash000000001",
             "type": "png",
             "base64": True,
             "width": 1600,
@@ -240,7 +240,7 @@ def test_dashboard_screenshot_sends_embedded_full_page_view_tab_state_and_revisi
             },
         },
         {
-            "dashId": "dash-1",
+            "dashId": "dash000000001",
             "type": "png",
             "base64": True,
             "width": 1280,
@@ -258,7 +258,7 @@ def test_screenshot_save_writes_the_decoded_png(tmp_path: Path) -> None:
     recorder = RecordedTransport(
         screenshot_routes("/rpc/getChartScreenshot", httpx.Response(200, json={"data": PNG_BASE64}))
     )
-    chart = make_client(recorder).get.ql_chart(by_id="chart-1")
+    chart = make_client(recorder).get.ql_chart(by_id="chart00000001")
 
     saved = chart.screenshot().save(tmp_path / "out" / "chart.png")
 
@@ -272,14 +272,14 @@ def test_temp_s3_url_repeats_the_request_with_s3_upload_instead_of_base64() -> N
             [httpx.Response(200, json={"data": PNG_BASE64}), httpx.Response(200, json={"data": S3_URL})],
         )
     )
-    dashboard = make_client(recorder).get.dashboard(by_id="dash-1")
+    dashboard = make_client(recorder).get.dashboard(by_id="dash000000001")
     screenshot = dashboard.screenshot(width=1280, height=900, tab="tab-1", params={"Region": "East"}, timeout=45)
 
     url = screenshot.get_temp_s3_url()
 
     inline_body, s3_body = recorder.bodies("/rpc/getDashScreenshot")
     shared = {
-        "dashId": "dash-1",
+        "dashId": "dash000000001",
         "type": "png",
         "width": 1280,
         "height": 900,
@@ -301,7 +301,7 @@ def test_screenshot_timeout_is_applied_and_a_failed_render_is_not_retried() -> N
             [httpx.Response(503, json={"code": "UNAVAILABLE", "message": "render failed"})] * 3,
         )
     )
-    chart = make_client(recorder).get.ql_chart(by_id="chart-1")
+    chart = make_client(recorder).get.ql_chart(by_id="chart00000001")
 
     with pytest.raises(dl.ServerError):
         chart.screenshot(timeout=7)
@@ -314,7 +314,7 @@ def test_default_screenshot_timeout_is_longer_than_the_default_request_timeout()
     recorder = RecordedTransport(
         screenshot_routes("/rpc/getChartScreenshot", httpx.Response(200, json={"data": PNG_BASE64}))
     )
-    chart = make_client(recorder).get.ql_chart(by_id="chart-1")
+    chart = make_client(recorder).get.ql_chart(by_id="chart00000001")
 
     chart.screenshot()
 
@@ -339,9 +339,9 @@ def test_screenshot_preserves_api_error_in_successful_http_response(
     client = make_client(recorder)
 
     entity = (
-        client.get.ql_chart(by_id="chart-1")
+        client.get.ql_chart(by_id="chart00000001")
         if route == "/rpc/getChartScreenshot"
-        else client.get.dashboard(by_id="dash-1")
+        else client.get.dashboard(by_id="dash000000001")
     )
 
     with pytest.raises(exception_type) as raised:
@@ -366,7 +366,7 @@ def test_screenshot_preserves_api_error_from_injected_client_without_headers() -
 
     http = cast(HTTPClientProtocol, SimpleNamespace(post_json_object=post_json_object))
     service = ScreenshotService(api=ScreenshotAPI(http))
-    request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1")
+    request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart00000001")
 
     with pytest.raises(dl.NotFoundError) as raised:
         service.get_screenshot(request)
@@ -391,7 +391,7 @@ def test_screenshot_preserves_api_error_from_injected_client_without_headers() -
 )
 def test_screenshot_rejects_invalid_responses(response: dict[str, object], error: type[Exception]) -> None:
     recorder = RecordedTransport(screenshot_routes("/rpc/getChartScreenshot", httpx.Response(200, json=response)))
-    chart = make_client(recorder).get.ql_chart(by_id="chart-1")
+    chart = make_client(recorder).get.ql_chart(by_id="chart00000001")
 
     with pytest.raises(error, match="getChartScreenshot"):
         chart.screenshot()
@@ -399,7 +399,7 @@ def test_screenshot_rejects_invalid_responses(response: dict[str, object], error
 
 def test_screenshot_validates_arguments_before_http() -> None:
     recorder = RecordedTransport(screenshot_routes("/rpc/getDashScreenshot", httpx.Response(200, json={})))
-    dashboard = make_client(recorder).get.dashboard(by_id="dash-1")
+    dashboard = make_client(recorder).get.dashboard(by_id="dash000000001")
 
     with pytest.raises(dl.DataLensValidationError, match="'tab' is set by the SDK"):
         dashboard.screenshot(params={"tab": "tab-2"})
@@ -425,7 +425,7 @@ def test_screenshot_is_not_supported_when_the_generated_contract_has_no_screensh
         transport=httpx.MockTransport(recorder.handler),
     )
     service = ScreenshotService(api=ScreenshotAPI(http), dto_module=cast(ScreenshotDtoModule, object()))
-    request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1")
+    request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart00000001")
 
     with pytest.raises(dl.NotSupportedError, match="Screenshots are not part of the API contract"):
         service.get_screenshot(request)
@@ -455,7 +455,7 @@ def test_screenshot_waits_out_the_rate_limit_named_by_the_server(
             [rate_limited(retry_after, wrapped=wrapped), httpx.Response(200, json={"data": PNG_BASE64})],
         )
     )
-    chart = make_client(recorder).get.ql_chart(by_id="chart-1")
+    chart = make_client(recorder).get.ql_chart(by_id="chart00000001")
 
     screenshot = chart.screenshot()
 
@@ -478,7 +478,7 @@ def test_temp_s3_url_waits_out_the_rate_limit_too(monkeypatch: pytest.MonkeyPatc
             ],
         )
     )
-    chart = make_client(recorder).get.ql_chart(by_id="chart-1")
+    chart = make_client(recorder).get.ql_chart(by_id="chart00000001")
 
     assert chart.screenshot().get_temp_s3_url() == S3_URL
     assert sleeps == [53.0]
@@ -500,7 +500,7 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_is_unknown_or_leaves_n
             [rate_limited(retry_after, wrapped=wrapped), httpx.Response(200, json={"data": PNG_BASE64})],
         )
     )
-    dashboard = make_client(recorder).get.dashboard(by_id="dash-1")
+    dashboard = make_client(recorder).get.dashboard(by_id="dash000000001")
 
     with pytest.raises(dl.RateLimitError) as raised:
         dashboard.screenshot(timeout=30)
@@ -522,7 +522,7 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_overruns_the_timeout(m
             [rate_limited("1"), httpx.Response(200, json={"data": PNG_BASE64})],
         )
     )
-    dashboard = make_client(recorder).get.dashboard(by_id="dash-1")
+    dashboard = make_client(recorder).get.dashboard(by_id="dash000000001")
 
     with pytest.raises(dl.RateLimitError) as raised:
         dashboard.screenshot(timeout=2)
@@ -530,3 +530,19 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_overruns_the_timeout(m
     assert raised.value.context.retry_after == 1.0
     assert sleeps == [1.0]
     assert len(recorder.calls("/rpc/getDashScreenshot")) == 1
+
+
+@pytest.mark.parametrize("client_cls", CLIENT_CLASSES)
+def test_screenshot_uses_installation_id_pattern(client_cls: ClientClass) -> None:
+    route = "/rpc/getChartScreenshot"
+    routes = screenshot_routes(route, httpx.Response(200, json={"data": PNG_BASE64}))
+    routes["/rpc/getQLChart"] = httpx.Response(200, json={**chart_entry(), "entryId": "chart-1"})
+    recorder = RecordedTransport(routes)
+    chart = make_client(recorder, client_cls).get.ql_chart(by_id="chart-1")
+    if client_cls is dl.DataLensClientYC:
+        with pytest.raises(dl.DataLensValidationError, match="Entry ID"):
+            chart.screenshot()
+        assert recorder.calls(route) == []
+    else:
+        chart.screenshot()
+        assert recorder.bodies(route)[0]["chartId"] == "chart-1"

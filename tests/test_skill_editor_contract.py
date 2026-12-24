@@ -51,7 +51,16 @@ def _generated_nodes(installation: str) -> dict[str, dict[str, object]]:
     return {_string(_object(node)["factory_method"]): _object(node) for node in nodes.values()}
 
 
+def _supports_advanced_activities(installation: str) -> bool:
+    spec = _object(json.loads((ROOT / "spec" / f"{installation}.json").read_text()))
+    schemas = _object(_object(spec["components"])["schemas"])
+    schema = _object(schemas["CreateEditorAdvancedChartNodeEntry"])
+    data = _object(_object(schema["properties"])["data"])
+    return "activities" in _object(data["properties"])
+
+
 def _documented_routes(installation: str) -> dict[str, tuple[str, frozenset[str], str]]:
+    advanced_activities = _supports_advanced_activities(installation)
     section = EDITOR_INDEX.read_text().split("## SDK renderer matrix", 1)[1]
     section = section.split("## Runtime documentation router", 1)[0]
     routes: dict[str, tuple[str, frozenset[str], str]] = {}
@@ -62,7 +71,7 @@ def _documented_routes(installation: str) -> dict[str, tuple[str, frozenset[str]
         factory = cells[0].strip("`")
         wire_type = cells[1].strip("`")
         tabs = re.findall(r"`([^`]+)`", cells[3])
-        if installation == "yacloud":
+        if advanced_activities:
             tabs.extend(re.findall(r"`([^`]+)`", cells[4]))
         link = LINK_PATTERN.search(cells[5])
         assert link is not None
@@ -72,8 +81,8 @@ def _documented_routes(installation: str) -> dict[str, tuple[str, frozenset[str]
 
 def _leaf_contract(path: Path, installation: str) -> tuple[set[str], set[str]]:
     preamble = path.read_text().split("## Minimal payload", 1)[0]
-    if installation == "enterprise":
-        preamble = preamble.split("\nOn Yandex Cloud,", 1)[0]
+    if path.name == "advanced-chart.md" and not _supports_advanced_activities(installation):
+        preamble = preamble.split("\nYandex Cloud and the Enterprise", 1)[0]
     code_tokens = set(INLINE_CODE_PATTERN.findall(preamble))
     methods = {
         token.split("(", 1)[0]

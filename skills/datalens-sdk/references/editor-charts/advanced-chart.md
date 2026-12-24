@@ -8,7 +8,7 @@ Factory: `client.create.editor_chart.advanced_chart`.
 Both public installations support `controls(str)`, `meta(str)`, `params(str)`,
 `prepare(str)`, and `sources(str)` on create and update.
 
-On Yandex Cloud, create and update also support `activities(str | None)`.
+Yandex Cloud and the Enterprise distribution also support `activities(str | None)`.
 Pass `None` to omit the optional Activities tab from the replacement payload.
 
 ## Stable contract

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections.abc import Mapping
 import logging
 import time
 
 from pydantic import ValidationError
 
+from datalens_sdk.api.entries import validate_entry_id
 from datalens_sdk.converter.screenshot import ScreenshotConverter, ScreenshotDtoModule
 from datalens_sdk.domain.ports import ScreenshotOperations
 from datalens_sdk.domain.screenshot import EntityScreenshot, ScreenshotRequest
@@ -57,7 +59,14 @@ class ScreenshotAPI:
 
 
 class ScreenshotService(ScreenshotOperations):
-    def __init__(self, *, api: ScreenshotAPI, dto_module: ScreenshotDtoModule | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        api: ScreenshotAPI,
+        dto_module: ScreenshotDtoModule | None = None,
+        id_patterns: Mapping[str, str] | None = None,
+    ) -> None:
+        self._id_patterns = id_patterns or {}
         self._api = api
         self._dto_module = dto_module
 
@@ -83,6 +92,8 @@ class ScreenshotService(ScreenshotOperations):
 
     def __request_data(self, request: ScreenshotRequest, *, s3: bool) -> str:
         operation = SCREENSHOT_OPERATIONS[request.entity_kind]
+        schema = "GetChartScreenshotArgs" if request.entity_kind == "chart" else "GetDashScreenshotArgs"
+        validate_entry_id(request.entity_id, self._id_patterns.get(schema))
         try:
             payload = ScreenshotConverter.from_domain_request(request, s3=s3, dto_module=self._dto_module).to_payload()
         except ValidationError as exc:
