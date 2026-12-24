@@ -8,6 +8,8 @@ from threading import Condition, get_ident
 import time
 from typing import TYPE_CHECKING
 
+from datalens_sdk.errors import DataLensConfigurationError
+
 if TYPE_CHECKING:
     import httpx
 
@@ -38,11 +40,15 @@ class RateLimiter:
         self._condition = Condition()
         self._next_start = 0.0
         self._preparing: int | None = None
+        self._refreshing = False
 
-    def _prepare(self, admission: _Admission) -> bool:
+    def _prepare(self, admission: _Admission, *, refreshing: bool = False) -> bool:
         """Let one thread authenticate when a slot is due, without spending it."""
         while True:
             with self._condition:
+                if not refreshing and self._refreshing and self._preparing == get_ident():
+                    # Each nested send would steal the slot and trigger another refresh.
+                    raise DataLensConfigurationError("Credential refresh cannot reuse the same rate_limiter")
                 now = time.perf_counter()
                 start = max(now, self._next_start, admission.not_before)
                 if not admission.allows(start):
@@ -51,6 +57,7 @@ class RateLimiter:
                     # An auth provider or hook can make a nested call on the same thread.
                     if self._preparing in (None, get_ident()):
                         self._preparing = get_ident()
+                        self._refreshing = refreshing
                         return True
                     if not self._condition.wait(admission.deadline - now):
                         return False
@@ -62,6 +69,7 @@ class RateLimiter:
         with self._condition:
             if self._preparing == get_ident():
                 self._preparing = None
+                self._refreshing = False
                 self._condition.notify_all()
 
     def _earliest_start(self, not_before: float) -> float:

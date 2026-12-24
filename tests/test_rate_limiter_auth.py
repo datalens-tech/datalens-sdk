@@ -92,6 +92,27 @@ def test_write_reauthenticates_if_another_client_starts_a_cooldown_during_auth()
     assert error.value.context.attempts == 1
 
 
+def test_header_refresh_cannot_repeatedly_consume_its_own_slot() -> None:
+    limiter = dl.RateLimiter(max_rps=1)
+    sends: list[float] = []
+
+    class Auth(dl.NoAuthProvider):
+        def get_headers(self) -> dict[str, str]:
+            other.permissions.entry_acl.get(entry_id="nested")
+            return {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(time.time())
+        return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
+
+    with _client(handle, limiter=limiter) as other, _client(handle, limiter=limiter, auth=Auth()) as outer:
+        with pytest.raises(dl.DataLensConfigurationError, match="same rate_limiter"):
+            outer.permissions.entry_acl.get(entry_id="outer")
+        assert sends == [0]
+        assert other.permissions.entry_acl.get(entry_id="after").editable
+    assert sends == [0, 1]
+
+
 @pytest.mark.parametrize("reset", [None, "80"])
 def test_nested_rpc_refreshes_credentials_without_replaying_request_hooks(reset: str | None) -> None:
     limiter = dl.RateLimiter(max_rps=1 / 70)

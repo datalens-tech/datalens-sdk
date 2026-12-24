@@ -366,7 +366,7 @@ class DataLensHTTPClient:
             while (remaining := limiter._acquire(timing.admission)) is None:
                 # A nested call or a late response moved our slot. Refresh SDK
                 # credentials after waiting, without running user hooks again.
-                if not limiter._prepare(timing.admission):
+                if not limiter._prepare(timing.admission, refreshing=True):
                     raise _SlotUnavailable
                 auth = self._client.auth
                 if isinstance(auth, _AuthProviderHTTPXAuth):
@@ -391,12 +391,21 @@ class DataLensHTTPClient:
                 retry_after=timing.retry_after,
             )
 
-    def _post_attempt(self, path: str, body: Mapping[str, object], timing: _AttemptTiming) -> httpx.Response | None:
+    def _post_attempt(
+        self,
+        path: str,
+        body: Mapping[str, object],
+        timing: _AttemptTiming,
+        previous: httpx.Response | httpx.TransportError | None,
+        iteration: int,
+    ) -> httpx.Response | None:
         limiter = self._rate_limiter
         if limiter is not None and not limiter._prepare(timing.admission):
             return None
         token = _CURRENT_ATTEMPT.set(timing)
         try:
+            if previous is not None:
+                self._log_retry(previous, operation=self._operation(path), url=timing.url, attempt=iteration)
             return self._client.post(path, json=dict(body), timeout=timing.timeout)
         except RateLimitError as error:
             # SDK response translation runs later. This 429 belongs to a callback.
@@ -624,10 +633,10 @@ class DataLensHTTPClient:
                     break
             timeout = self._timeout_for_remaining_budget(policy=retry_policy, remaining=remaining)
             timing = _AttemptTiming(url, timeout, admission)
-            if last is not None:
-                self._log_retry(last, operation=operation, url=url, attempt=iteration)
             try:
-                result: httpx.Response | httpx.TransportError | None = self._post_attempt(path, body, timing)
+                result: httpx.Response | httpx.TransportError | None = self._post_attempt(
+                    path, body, timing, last, iteration
+                )
             except DataLensTransportError as exc:
                 # An SDK call inside auth or a hook has its own admission and send count.
                 raise DataLensTransportError(

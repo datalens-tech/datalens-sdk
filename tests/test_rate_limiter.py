@@ -136,7 +136,9 @@ def test_slow_response_hook_does_not_restart_the_shared_wait(clock: Clock, retry
     assert starts == [0.0, 24.0]
 
 
-def test_short_budgets_leave_shared_pause_and_original_error_intact(clock: Clock) -> None:
+def test_short_budgets_leave_shared_pause_and_original_error_intact(
+    clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
     requests: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -152,6 +154,7 @@ def test_short_budgets_leave_shared_pause_and_original_error_intact(clock: Clock
         assert rejected.value.context.attempts == 1
         assert rejected.value.context.request_id == "r1"
         assert rejected.value.context.retry_after == 2.0
+        assert "Retrying DataLens request" not in caplog.text
         with pytest.raises(dl.DataLensTransportError) as skipped:
             client.post_json("/rpc/getDashboard", {}, retry_policy=policy)
         assert skipped.value.attempts == 0
