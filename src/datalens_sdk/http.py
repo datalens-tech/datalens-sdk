@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -156,12 +156,10 @@ class RetryPolicy:
         if self.jitter not in ("none", "full"):
             raise ValueError("jitter must be 'none' or 'full'")
 
-    def backoff_before_attempt(self, attempt: int, *, retry_after: float | None = None) -> float:
-        """Return the delay before a one-based attempt, including any server hint."""
+    def backoff_before_attempt(self, attempt: int) -> float:
+        """Return the local delay before a one-based retry attempt."""
         if attempt <= 1:
             return 0.0
-        if self.respect_retry_after and retry_after is not None:
-            return retry_after
         try:
             delay = min(math.ldexp(self.backoff_factor, attempt - 2), self.max_backoff)
         except OverflowError:
@@ -269,8 +267,38 @@ class _AttemptTiming:
         ):
             self.retry_at = self.received_at + self.retry_after
 
-    def remaining_delay(self, now: float) -> float | None:
-        return None if self.retry_at is None else max(0.0, self.retry_at - now)
+    def retry_delay(self, policy: RetryPolicy, attempt: int, now: float) -> float:
+        if policy.respect_retry_after and self.retry_at is not None:
+            return max(0.0, self.retry_at - now)
+        return policy.backoff_before_attempt(attempt)
+
+
+class _RPCAuth(httpx.Auth):
+    """Keep RPC timing on requests rebuilt by custom synchronous auth flows."""
+
+    def __init__(self, auth: httpx.Auth) -> None:
+        self._auth = auth
+
+    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+        timing = request.extensions["datalens.timing"]
+        timeout = request.extensions["timeout"]
+        flow = self._auth.sync_auth_flow(request)
+        try:
+            outgoing = next(flow)
+            while True:
+                if outgoing is request or (outgoing.method == request.method and outgoing.url == request.url):
+                    outgoing.extensions["datalens.timing"] = timing
+                    outgoing.extensions.setdefault("timeout", timeout)
+                else:
+                    # Token exchanges may copy the original request's extensions.
+                    outgoing.extensions.pop("datalens.timing", None)
+                response = yield outgoing
+                try:
+                    outgoing = flow.send(response)
+                except StopIteration:
+                    break
+        finally:
+            flow.close()
 
 
 class DataLensHTTPClient:
@@ -294,7 +322,7 @@ class DataLensHTTPClient:
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
-            auth=auth,
+            auth=_RPCAuth(auth) if isinstance(auth, httpx.Auth) else auth,
             headers={
                 "User-Agent": f"datalens-sdk/{sdk_version} ({installation})",
                 "x-dl-api-version": api_version,
@@ -349,7 +377,7 @@ class DataLensHTTPClient:
         timing: _AttemptTiming,
     ) -> httpx.Timeout | None:
         now = time.perf_counter()
-        delay = policy.backoff_before_attempt(attempt, retry_after=timing.remaining_delay(now))
+        delay = timing.retry_delay(policy, attempt, now)
         remaining = deadline - now
         if delay >= remaining:
             return None
