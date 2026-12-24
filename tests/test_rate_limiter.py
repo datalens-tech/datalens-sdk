@@ -417,8 +417,9 @@ def test_finished_sends_do_not_reduce_a_subsequent_quota(clock: Clock, transport
     assert starts == [0, 0.125, 0.25, 12.125]
 
 
-def test_slow_hook_after_queued_screenshot_wait_cannot_use_the_render_reserve(
-    clock: Clock, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("headers", [{"Retry-After": "2", "RateLimit-Reset": "3.8"}, {"Retry-After": "3.8"}])
+def test_slow_hook_after_screenshot_wait_cannot_use_the_render_reserve(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]
 ) -> None:
     monkeypatch.setattr(time, "monotonic", lambda: clock.now)
     renders: list[float] = []
@@ -430,7 +431,7 @@ def test_slow_hook_after_queued_screenshot_wait_cannot_use_the_render_reserve(
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/rpc/getDashScreenshot":
             renders.append(clock.now)
-            return httpx.Response(429, headers={"Retry-After": "2", "RateLimit-Reset": "3.8", "x-request-id": "render"})
+            return httpx.Response(429, headers={**headers, "x-request-id": "render"})
         return httpx.Response(200, json={"entry": {"entryId": "dash-1", "key": "/Reports/Sales", "data": {}}})
 
     with dl.DataLensClientYC(
@@ -475,3 +476,18 @@ def test_expired_admission_does_not_spend_the_last_quota_slot(clock: Clock) -> N
         assert skipped.value.attempts == 0
         client.post_json("/rpc/getDashboard", {}, retry_policy=policy)
     assert starts == [0, 1.125]
+
+
+def test_immediate_screenshot_allows_an_explicit_subsecond_timeout(clock: Clock) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rpc/getDashScreenshot":
+            assert request.extensions["timeout"]["read"] == 0.5
+            return httpx.Response(200, json={"data": "YQ=="})
+        return httpx.Response(200, json={"entry": {"entryId": "dash-1", "key": "/Reports/Sales", "data": {}}})
+
+    with dl.DataLensClientYC(
+        auth=None, transport=httpx.MockTransport(handle), rate_limiter=dl.RateLimiter(max_rps=8)
+    ) as client:
+        dashboard = client.get.dashboard(by_id="dash-1")
+        clock.sleep(1)
+        assert dashboard.screenshot(timeout=0.5).image == b"a"

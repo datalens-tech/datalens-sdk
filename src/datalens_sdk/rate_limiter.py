@@ -28,11 +28,11 @@ class _Admission:
     deadline: float
     not_before: float
     reserve: float
-    queued: bool = False
+    waited: bool = False
 
     def allows(self, start: float) -> bool:
         # An immediate first render can use an explicitly short user timeout.
-        return start < self.deadline and (not self.queued or self.deadline - start >= self.reserve)
+        return start < self.deadline and (not self.waited or self.deadline - start >= self.reserve)
 
 
 class RateLimiter:
@@ -64,7 +64,7 @@ class RateLimiter:
                 now = time.perf_counter()
                 start = max(now, self._next_start, admission.not_before)
                 if start > now:
-                    admission.queued = True
+                    admission.waited = True
                 if not admission.allows(start):
                     return False
                 if start == now:
@@ -77,7 +77,7 @@ class RateLimiter:
         with self._lock:
             now = time.perf_counter()
             if now < self._next_start:
-                admission.queued = True
+                admission.waited = True
                 return None
             if not admission.allows(now):
                 return None

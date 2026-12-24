@@ -187,6 +187,13 @@ class RetryPolicy:
         return error_code in self.retryable_status_codes
 
 
+@dataclass(frozen=True, slots=True)
+class _ScreenshotPolicy(RetryPolicy):
+    """The service may have waited out a 429 before entering the shared limiter."""
+
+    after_rejection: bool = False
+
+
 DEFAULT_RETRY_POLICY = RetryPolicy()
 TRANSIENT_RETRY_POLICY = RetryPolicy(max_attempts=3)
 
@@ -456,7 +463,8 @@ class DataLensHTTPClient:
             delay = timing.retry_delay(policy, iteration, now) if timing is not None else 0.0
             if iteration > 1 and delay >= deadline - now:
                 break
-            timing = _AttemptTiming(_Admission(deadline, now + delay, reserve))
+            waited = isinstance(policy, _ScreenshotPolicy) and policy.after_rejection
+            timing = _AttemptTiming(_Admission(deadline, now + delay, reserve, waited=waited))
             remaining = budget
             if self._rate_limiter is None and attempts:
                 if delay > 0:

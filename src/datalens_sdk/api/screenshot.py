@@ -24,6 +24,7 @@ from datalens_sdk.http import (
     RetryPolicy,
     _AdmissionTimeout,
     _screenshot_error_context,
+    _ScreenshotPolicy,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -31,10 +32,11 @@ SCREENSHOT_OPERATIONS = {"chart": "getChartScreenshot", "dashboard": "getDashScr
 MIN_RATE_LIMIT_WAIT = 1.0
 
 
-def screenshot_retry_policy(timeout: float) -> RetryPolicy:
+def screenshot_retry_policy(timeout: float, *, after_rejection: bool = False) -> RetryPolicy:
     """Wait up to ``timeout`` seconds for one render; the transport never repeats it."""
     connect_timeout = DEFAULT_RETRY_POLICY.connect_timeout
-    return RetryPolicy(
+    return _ScreenshotPolicy(
+        after_rejection=after_rejection,
         total_timeout=timeout + connect_timeout,
         request_timeout=timeout,
         connect_timeout=connect_timeout,
@@ -112,7 +114,7 @@ class ScreenshotService(ScreenshotOperations):
         remaining = request.timeout
         last_rejection: RateLimitError | None = None
         while True:
-            retry_policy = screenshot_retry_policy(remaining)
+            retry_policy = screenshot_retry_policy(remaining, after_rejection=last_rejection is not None)
             try:
                 if request.entity_kind == "chart":
                     return self._api.get_chart_screenshot(payload, retry_policy=retry_policy)
