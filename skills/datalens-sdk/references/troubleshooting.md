@@ -74,7 +74,7 @@ exception, classify that exception below.
 - `yc CLI was not found. Install it from https://yandex.cloud/docs/cli/quickstart.` — the default YC auth shells out to `yc`; the CLI is absent.
 - `YC organization ID is not configured...` / `yc iam create-token ... failed` — the `yc` profile is incomplete.
 - `Object is not bound to client operations. Use a client namespace.` — you constructed a domain object by hand instead of getting it through `client.get.*`/`client.create.*`.
-- `http_client cannot be combined with auth, base_url, transport, event_hooks, or transient_retry_policy` — pick one wiring style.
+- `http_client cannot be combined with auth, base_url, transport, event_hooks, transient_retry_policy, or rate_limiter` — pick one wiring style.
 
 **Handling:** this is an environment or code problem. Re-run `scripts/preflight.sh` and follow [setup.md](setup.md); for the unbound-object case, fetch the entity through the client instead of instantiating it.
 
@@ -154,6 +154,8 @@ The entity is locked, typically because a person has it open for editing in the 
 ## 6. `RateLimitError` (429) — back off, then retry deliberately
 
 429 reports rate limiting. Eligible reads get up to three attempts by default, respecting `Retry-After` within the RPC budget. Check `e.context.attempts`, `e.context.request_id` and `e.context.retry_after` (seconds). Permission changes and ordinary writes get a single attempt.
+
+With a [shared rate limiter](core-concepts.md#request-rate), every 429 can delay other calls, including writes. A local `DataLensTransportError` with `attempts=0` means the limiter could not admit the first attempt within budget. No request was sent for that RPC.
 
 **Handling:** wait meaningfully (seconds, not milliseconds), reduce concurrency and `page_size`-driven fan-out, then retry a failed read once. For writes, a retry requires a known rejection without application; do not replay a permission mutation whose outcome is unknown. If you are batch-creating entities, serialize the loop instead of parallelizing.
 

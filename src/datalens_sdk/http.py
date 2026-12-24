@@ -25,6 +25,7 @@ from datalens_sdk.errors import (
     DataLensTransportError,
     translate_invalid_response_error,
 )
+from datalens_sdk.rate_limiter import RateLimiter
 
 LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ _DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
         521,
     }
 )
+MIN_SCREENSHOT_ATTEMPT_TIMEOUT = 1.0
 _SCREENSHOT_OPERATIONS = frozenset({"getChartScreenshot", "getDashScreenshot"})
 
 
@@ -235,6 +237,18 @@ def _legacy_json_response(
     return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
+class _AdmissionTimeout(Exception):
+    """The limiter could not admit the next attempt within the RPC budget."""
+
+
+@dataclass(slots=True)
+class _Admission:
+    deadline: float
+    not_before: float
+    reserve: float
+    sequence: int = 0
+
+
 class DataLensHTTPClient:
     """Thin synchronous transport shared by the DataLens API namespaces."""
 
@@ -250,8 +264,10 @@ class DataLensHTTPClient:
         event_hooks: HTTPEventHooks | None = None,
         error_transformer: ErrorTransformerProtocol = DATALENS_ERROR_TRANSFORMER,
         transient_retry_policy: RetryPolicy | None = None,
+        rate_limiter: RateLimiter | None = None,
     ) -> None:
         self._installation = installation
+        self._rate_limiter = rate_limiter
         self._transient_retry_policy = transient_retry_policy or TRANSIENT_RETRY_POLICY
         self._error_transformer = error_transformer
         self._client = httpx.Client(
@@ -264,6 +280,11 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
+        if rate_limiter is not None:
+            # Pace after authentication and caller hooks, immediately before dispatch.
+            # Consume quota headers before a slow response hook can delay other threads.
+            self._client.event_hooks["request"].append(self._admit_request)
+            self._client.event_hooks["response"].insert(0, self._observe_response)
 
     def close(self) -> None:
         self._client.close()
@@ -286,31 +307,147 @@ class DataLensHTTPClient:
     def _operation(path: str) -> str:
         return path.removeprefix("/rpc/")
 
-    @staticmethod
-    def _timeout_for_remaining_budget(*, policy: RetryPolicy, remaining: float) -> httpx.Timeout:
-        return httpx.Timeout(
-            min(policy.request_timeout, remaining),
-            connect=min(policy.connect_timeout, remaining),
+    def _admit_request(self, request: httpx.Request) -> None:
+        assert self._rate_limiter is not None
+        admission: _Admission = request.extensions["datalens.admission"]
+        sequence = self._rate_limiter._acquire(
+            deadline=admission.deadline, not_before=admission.not_before, reserve=admission.reserve
+        )
+        if sequence is None:
+            raise _AdmissionTimeout
+        admission.sequence = sequence
+        remaining = admission.deadline - time.perf_counter()
+        if remaining <= 0:
+            raise _AdmissionTimeout
+        for phase, limit in request.extensions["timeout"].items():
+            request.extensions["timeout"][phase] = min(limit, remaining) if limit is not None else remaining
+
+    def _observe_response(self, response: httpx.Response) -> None:
+        assert self._rate_limiter is not None
+        admission: _Admission = response.request.extensions["datalens.admission"]
+        self._rate_limiter._observe(
+            sequence=admission.sequence,
+            status_code=response.status_code,
+            headers=response.headers,
+            retry_after=retry_after_seconds(response.headers.get("retry-after")),
         )
 
-    def _timeout_before_attempt(
-        self,
-        *,
-        policy: RetryPolicy,
-        attempt: int,
-        deadline: float,
-        retry_after: float | None = None,
-    ) -> httpx.Timeout | None:
-        delay = policy.backoff_before_attempt(attempt, retry_after=retry_after)
-        remaining = deadline - time.perf_counter()
-        if delay >= remaining:
-            return None
-        if delay > 0:
-            time.sleep(delay)
-        remaining = deadline - time.perf_counter()
-        if remaining <= 0:
-            return None
-        return self._timeout_for_remaining_budget(policy=policy, remaining=remaining)
+    def _send_with_retries(
+        self, path: str, body: Mapping[str, object], *, policy: RetryPolicy, operation: str, url: str
+    ) -> tuple[httpx.Response, int]:
+        budget = policy.total_timeout
+        reserve = 0.0
+        if self._rate_limiter is not None and operation in _SCREENSHOT_OPERATIONS:
+            # Keep the connection allowance out of the render queue budget.
+            budget = min(budget, policy.request_timeout)
+            reserve = MIN_SCREENSHOT_ATTEMPT_TIMEOUT
+        deadline = time.perf_counter() + budget
+        attempts = 0
+        retry_after = None
+        last: httpx.Response | httpx.TransportError | None = None
+
+        while attempts < policy.max_attempts:
+            delay = policy.backoff_before_attempt(attempts + 1, retry_after=retry_after)
+            extensions: dict[str, object] = {}
+            remaining = budget
+            now = time.perf_counter()
+            if attempts and delay >= deadline - now:
+                break
+            if self._rate_limiter is not None:
+                extensions["datalens.admission"] = _Admission(deadline, now + delay, reserve)
+            elif attempts:
+                if delay > 0:
+                    time.sleep(delay)
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    break
+            timeout = httpx.Timeout(
+                min(policy.request_timeout, remaining), connect=min(policy.connect_timeout, remaining)
+            )
+            started = time.perf_counter()
+            LOGGER.debug(
+                "Sending DataLens request: installation=%s operation=%s method=POST url=%s attempt=%s",
+                self._installation,
+                operation,
+                url,
+                attempts + 1,
+            )
+            try:
+                result: httpx.Response | httpx.TransportError = self._client.post(
+                    path, json=dict(body), timeout=timeout, extensions=extensions
+                )
+            except _AdmissionTimeout:
+                break
+            except httpx.TransportError as exc:
+                result = exc
+
+            attempts += 1
+            if last is not None:
+                self._log_retry(last, operation=operation, url=url, attempt=attempts)
+            last = result
+            retry_after = None
+            if isinstance(result, httpx.TransportError):
+                if not policy.can_retry_transport_error(result):
+                    break
+                continue
+
+            LOGGER.debug(
+                "Received DataLens response: installation=%s operation=%s method=POST url=%s attempt=%s "
+                "status=%s request_id=%s duration=%.3f",
+                self._installation,
+                operation,
+                result.request.url,
+                attempts,
+                result.status_code,
+                result.headers.get("x-request-id"),
+                time.perf_counter() - started,
+            )
+            if not policy.can_retry_error(result.status_code):
+                break
+            if result.status_code in (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE):
+                retry_after = retry_after_seconds(result.headers.get("retry-after"))
+            # HTTPX buffers non-streaming responses. Keep the error body if admission fails.
+            result.close()
+
+        if isinstance(last, httpx.Response):
+            return last, attempts
+        reason = "Rate limiter wait exceeds the request budget" if last is None else str(last) or type(last).__name__
+        LOGGER.error(
+            "DataLens transport failed: installation=%s operation=%s method=POST url=%s attempts=%s message=%s",
+            self._installation,
+            operation,
+            url,
+            attempts,
+            reason,
+        )
+        raise DataLensTransportError(method="POST", url=url, attempts=attempts, reason=reason) from last
+
+    def _log_retry(
+        self, previous: httpx.Response | httpx.TransportError, *, operation: str, url: str, attempt: int
+    ) -> None:
+        if isinstance(previous, httpx.TransportError):
+            LOGGER.warning(
+                "Retrying DataLens request after transport error: installation=%s operation=%s method=POST "
+                "url=%s attempt=%s next_attempt=%s error=%s",
+                self._installation,
+                operation,
+                url,
+                attempt - 1,
+                attempt,
+                previous,
+            )
+        else:
+            LOGGER.warning(
+                "Retrying DataLens request after response: installation=%s operation=%s method=POST url=%s "
+                "status=%s request_id=%s attempt=%s next_attempt=%s",
+                self._installation,
+                operation,
+                url,
+                previous.status_code,
+                previous.headers.get("x-request-id"),
+                attempt - 1,
+                attempt,
+            )
 
     def _log_api_error(self, error: DataLensAPIError, *, operation: str) -> None:
         context = error.context
@@ -414,163 +551,76 @@ class DataLensHTTPClient:
         if retry_policy is TRANSIENT_RETRY_POLICY:
             retry_policy = self._transient_retry_policy
         operation = self._operation(path)
-        url = self._url(path)
-        deadline = time.perf_counter() + retry_policy.total_timeout
-        attempt_timeout = self._timeout_for_remaining_budget(
-            policy=retry_policy,
-            remaining=retry_policy.total_timeout,
+        response, attempt = self._send_with_retries(
+            path, body, policy=retry_policy, operation=operation, url=self._url(path)
         )
-
-        for attempt in range(1, retry_policy.max_attempts + 1):
-            started = time.perf_counter()
-            LOGGER.debug(
-                "Sending DataLens request: installation=%s operation=%s method=POST url=%s attempt=%s",
-                self._installation,
-                operation,
-                url,
-                attempt,
-            )
-            try:
-                response = self._client.post(path, json=dict(body), timeout=attempt_timeout)
-            except httpx.TransportError as exc:
-                duration = time.perf_counter() - started
-                next_timeout = None
-                if retry_policy.can_retry_transport_error(exc) and attempt < retry_policy.max_attempts:
-                    next_timeout = self._timeout_before_attempt(
-                        policy=retry_policy,
-                        attempt=attempt + 1,
-                        deadline=deadline,
-                    )
-                if next_timeout is not None:
-                    LOGGER.warning(
-                        "Retrying DataLens request after transport error: installation=%s operation=%s method=POST "
-                        "url=%s attempt=%s next_attempt=%s duration=%.3f error=%s",
-                        self._installation,
-                        operation,
-                        url,
-                        attempt,
-                        attempt + 1,
-                        duration,
-                        exc,
-                    )
-                    attempt_timeout = next_timeout
-                    continue
-                transport_error = DataLensTransportError(
-                    method="POST",
-                    url=url,
-                    attempts=attempt,
-                    reason=str(exc) or exc.__class__.__name__,
-                )
-                LOGGER.error(
-                    "DataLens transport failed: installation=%s operation=%s method=POST url=%s attempts=%s message=%s",
-                    self._installation,
-                    operation,
-                    url,
-                    attempt,
-                    transport_error.reason,
-                )
-                raise transport_error from exc
-
-            duration = time.perf_counter() - started
-            request_id = response.headers.get("x-request-id")
-            LOGGER.debug(
-                "Received DataLens response: installation=%s operation=%s method=POST url=%s attempt=%s "
-                "status=%s request_id=%s duration=%.3f",
-                self._installation,
-                operation,
-                response.request.url,
-                attempt,
-                response.status_code,
-                request_id,
-                duration,
-            )
-
-            next_timeout = None
-            if retry_policy.can_retry_error(response.status_code) and attempt < retry_policy.max_attempts:
-                next_timeout = self._timeout_before_attempt(
-                    policy=retry_policy,
-                    attempt=attempt + 1,
-                    deadline=deadline,
-                    retry_after=retry_after_seconds(response.headers.get("retry-after"))
-                    if response.status_code in (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE)
-                    else None,
-                )
-            if next_timeout is not None:
+        request_id = response.headers.get("x-request-id")
+        if response.status_code >= 400 and accept_response is not None:
+            candidate_payload: object | None = None
+            candidate_is_decoded = not response.content
+            if response.content:
+                try:
+                    candidate_payload = response.json()
+                except ValueError:
+                    candidate_is_decoded = False
+                else:
+                    candidate_is_decoded = True
+            if candidate_is_decoded and accept_response(response.status_code, candidate_payload):
                 LOGGER.warning(
-                    "Retrying DataLens request after response: installation=%s operation=%s method=POST url=%s "
-                    "status=%s request_id=%s attempt=%s next_attempt=%s",
+                    "Accepting DataLens error response as API payload: installation=%s operation=%s "
+                    "method=POST url=%s status=%s request_id=%s attempt=%s",
                     self._installation,
                     operation,
                     response.request.url,
                     response.status_code,
                     request_id,
                     attempt,
-                    attempt + 1,
                 )
                 response.close()
-                attempt_timeout = next_timeout
-                continue
+                return self._json_response(response, candidate_payload, attempts=attempt)
 
-            if response.status_code >= 400 and accept_response is not None:
-                candidate_payload: object | None = None
-                candidate_is_decoded = not response.content
-                if response.content:
-                    try:
-                        candidate_payload = response.json()
-                    except ValueError:
-                        candidate_is_decoded = False
-                    else:
-                        candidate_is_decoded = True
-                if candidate_is_decoded and accept_response(response.status_code, candidate_payload):
-                    LOGGER.warning(
-                        "Accepting DataLens error response as API payload: installation=%s operation=%s "
-                        "method=POST url=%s status=%s request_id=%s attempt=%s",
-                        self._installation,
-                        operation,
-                        response.request.url,
-                        response.status_code,
-                        request_id,
-                        attempt,
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            api_error = self._api_error(exc, attempts=attempt)
+            self._log_api_error(api_error, operation=operation)
+            response.close()
+            raise self._transform_api_error(api_error) from exc
+
+        if not response.content:
+            response.close()
+            return self._json_response(response, None, attempts=attempt)
+        try:
+            payload: object = response.json()
+        except ValueError as exc:
+            invalid_error = translate_invalid_response_error(
+                operation=operation,
+                reason="response is not valid JSON",
+                request_url=str(response.request.url),
+                request_id=request_id,
+                attempts=attempt,
+                response_status_code=response.status_code,
+            )
+            self._log_api_error(invalid_error, operation=operation)
+            response.close()
+            raise invalid_error from exc
+        if response.status_code == HTTPStatus.OK and operation in _SCREENSHOT_OPERATIONS:
+            context = _screenshot_error_context(payload)
+            if context is not None:
+                if self._rate_limiter is not None and context.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+                    admission: _Admission = response.request.extensions["datalens.admission"]
+                    self._rate_limiter._observe(
+                        sequence=admission.sequence,
+                        status_code=context.status_code,
+                        headers=response.headers,
+                        retry_after=retry_after_seconds(response.headers.get("retry-after")),
                     )
-                    response.close()
-                    return self._json_response(response, candidate_payload, attempts=attempt)
-
-            try:
-                response.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                api_error = self._api_error(exc, attempts=attempt)
+                api_error = self._response_error(context, response, attempts=attempt)
                 self._log_api_error(api_error, operation=operation)
                 response.close()
-                raise self._transform_api_error(api_error) from exc
-
-            if not response.content:
-                response.close()
-                return self._json_response(response, None, attempts=attempt)
-            try:
-                payload: object = response.json()
-            except ValueError as exc:
-                invalid_error = translate_invalid_response_error(
-                    operation=operation,
-                    reason="response is not valid JSON",
-                    request_url=str(response.request.url),
-                    request_id=request_id,
-                    attempts=attempt,
-                    response_status_code=response.status_code,
-                )
-                self._log_api_error(invalid_error, operation=operation)
-                response.close()
-                raise invalid_error from exc
-            if response.status_code == HTTPStatus.OK and operation in _SCREENSHOT_OPERATIONS:
-                context = _screenshot_error_context(payload)
-                if context is not None:
-                    api_error = self._response_error(context, response, attempts=attempt)
-                    self._log_api_error(api_error, operation=operation)
-                    response.close()
-                    raise self._transform_api_error(api_error)
-            response.close()
-            return self._json_response(response, payload, attempts=attempt)
-
-        raise AssertionError("retry loop must return or raise")
+                raise self._transform_api_error(api_error)
+        response.close()
+        return self._json_response(response, payload, attempts=attempt)
 
     @staticmethod
     def _json_response(response: httpx.Response, payload: object, *, attempts: int) -> JSONResponse:

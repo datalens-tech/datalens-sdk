@@ -279,6 +279,22 @@ The API layer selects a policy for each RPC.
 
 On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An injected `http_client=` owns its policy and cannot be combined with these transport options.
 
+### Request rate
+
+Yandex Cloud and Enterprise clients accept an optional `rate_limiter=RateLimiter(max_rps=...)`. Choose a positive rate within the installation's quota and allow for other callers. [Yandex Cloud](https://yandex.cloud/en/docs/datalens/concepts/limits) allows 60 requests per minute per user and 200 per instance. One request per second uses the entire user allowance.
+
+```python
+from datalens_sdk import DataLensClientYC, RateLimiter, RetryPolicy
+
+with DataLensClientYC(
+    transient_retry_policy=RetryPolicy(max_attempts=3),
+    rate_limiter=RateLimiter(max_rps=1),
+) as client:
+    permissions = client.permissions.entry_acl.get(entry_id=entry_id)
+```
+
+One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. When both quota headers are available, the limiter accounts for `RateLimit-Remaining` until reset. Shared pauses overlap the retry delay and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`.
+
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 
 Dashboard update settings distinguish three intents: `UNSET` (default — leave the setting untouched), `None`/a value (write it), and, inside `settings.globalParams` merges, the `REMOVE_PARAM` sentinel (delete this key):

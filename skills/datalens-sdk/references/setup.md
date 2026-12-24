@@ -178,7 +178,7 @@ initialize or obtain tokens as a workaround.
 
 ## Constructing a client
 
-All constructor arguments are keyword-only. Clients are synchronous, work as context managers (`with ... as client:`), and accept `auth=`, `base_url=`, `transport=`, `event_hooks=`, `transient_retry_policy=`, or a prebuilt `http_client=` (mutually exclusive with the others).
+All constructor arguments are keyword-only. Clients are synchronous, work as context managers (`with ... as client:`), and accept `auth=`, `base_url=`, `transport=`, `event_hooks=`, `transient_retry_policy=`, `rate_limiter=`, or a prebuilt `http_client=` (mutually exclusive with the others).
 
 ### Yandex Cloud
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Pass `rate_limiter=RateLimiter(max_rps=...)` to pace all RPC attempts
+  across threads. Shared waits honor 429 cooldowns and reported remaining
+  quotas within each request budget. Rate limiting is opt-in.
+
 ### Changed
 
 - Honor `Retry-After` on HTTP 429 and 503 for retryable RPCs. The default

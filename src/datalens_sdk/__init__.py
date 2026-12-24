@@ -333,6 +333,7 @@ from datalens_sdk.http import (
     ResponseAcceptancePredicate,
     RetryPolicy,
 )
+from datalens_sdk.rate_limiter import RateLimiter
 from datalens_sdk.recipes import (
     DashboardRecipeClient,
     ValidationIssue,
@@ -540,6 +541,7 @@ __all__ = [
     "RLSPatternType",
     "RLSSubjectType",
     "RateLimitError",
+    "RateLimiter",
     "RawConnectionCreate",
     "RawConnectionReplace",
     "RawDashboardCreate",

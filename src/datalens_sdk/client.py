@@ -173,6 +173,7 @@ from datalens_sdk.http import (
     RetryPolicy,
 )
 from datalens_sdk.permissions import PermissionsNamespace as PermissionsNamespace
+from datalens_sdk.rate_limiter import RateLimiter
 from datalens_sdk.raw import RawNamespace
 from datalens_sdk.recipes.dashboard_export import DashboardBundleExporter
 
@@ -1214,6 +1215,7 @@ class DataLensClientBase:
         event_hooks: HTTPEventHooks | None = None,
         http_client: HTTPClientProtocol | None = None,
         transient_retry_policy: RetryPolicy | None = None,
+        rate_limiter: RateLimiter | None = None,
         ui_base_url: str | None = None,
     ) -> None:
         if not self.INSTALLATION:
@@ -1222,10 +1224,11 @@ class DataLensClientBase:
         self._installation_info = self._installations[self.INSTALLATION]
         if http_client is not None:
             if auth is not _DEFAULT_AUTH_PROVIDER or any(
-                value is not None for value in (base_url, transport, event_hooks, transient_retry_policy)
+                value is not None for value in (base_url, transport, event_hooks, transient_retry_policy, rate_limiter)
             ):
                 raise DataLensConfigurationError(
-                    "http_client cannot be combined with auth, base_url, transport, event_hooks, or transient_retry_policy"
+                    "http_client cannot be combined with auth, base_url, transport, event_hooks, "
+                    "transient_retry_policy, or rate_limiter"
                 )
             self._http = http_client
             self._owns_http_client = False
@@ -1251,6 +1254,7 @@ class DataLensClientBase:
                 transport=transport,
                 event_hooks=event_hooks,
                 transient_retry_policy=transient_retry_policy,
+                rate_limiter=rate_limiter,
             )
             self._owns_http_client = True
         dto_module = import_module(f"{self.GENERATED_PACKAGE}.dto")
