@@ -92,31 +92,45 @@ def test_write_reauthenticates_if_another_client_starts_a_cooldown_during_auth()
     assert error.value.context.attempts == 1
 
 
-def test_nested_rpc_in_request_hook_does_not_replay_the_hook() -> None:
-    limiter = dl.RateLimiter(max_rps=1)
-    sends: list[tuple[str, float]] = []
+@pytest.mark.parametrize("reset", [None, "80"])
+def test_nested_rpc_refreshes_credentials_without_replaying_request_hooks(reset: str | None) -> None:
+    limiter = dl.RateLimiter(max_rps=1 / 70)
+    tokens = iter([_ExpiringToken("old", expires_at=65), _ExpiringToken("fresh", expires_at=3600)])
+    sends: list[tuple[str, float, str | None]] = []
+
+    class Auth(dl.YCIAMAuthProvider):
+        def _fetch_token(self) -> _ExpiringToken:
+            return next(tokens)
 
     def handle(request: httpx.Request) -> httpx.Response:
-        sends.append((request.url.path, time.time()))
-        return httpx.Response(200, json={})
+        sends.append((request.url.path, time.time(), request.headers.get("authorization")))
+        if request.url.path == "/rpc/preflight":
+            headers = {"RateLimit-Remaining": "0", "RateLimit-Reset": reset} if reset else {}
+            return httpx.Response(200, headers=headers, json={})
+        return httpx.Response(403)
 
     def preflight(request: httpx.Request | httpx.Response) -> None:
         other.post_json("/rpc/preflight", {})
 
-    def client(hooks: list[Callable[[httpx.Request | httpx.Response], object]]) -> dl.DataLensHTTPClient:
-        return dl.DataLensHTTPClient(
-            installation="enterprise",
+    with (
+        dl.DataLensHTTPClient(
+            installation="yacloud",
             sdk_version="test",
             base_url="https://datalens.test",
             transport=httpx.MockTransport(handle),
             rate_limiter=limiter,
-            event_hooks={"request": hooks},
-        )
+        ) as other,
+        dl.DataLensClientYC(
+            auth=Auth(org_id="test"),
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter,
+            event_hooks={"request": [preflight]},
+        ) as client,
+        pytest.raises(dl.ForbiddenError),
+    ):
+        client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
 
-    with client([]) as other, client([preflight]) as outer:
-        outer.post_json("/rpc/modifyPermissions", {}, retry_policy=dl.RetryPolicy(total_timeout=3))
-
-    assert sends == [("/rpc/preflight", 0), ("/rpc/modifyPermissions", 1)]
+    assert sends == [("/rpc/preflight", 0, None), ("/rpc/modifyPermissions", 80 if reset else 70, "Bearer fresh")]
 
 
 def test_auth_timeout_does_not_discard_503_retry_deadline() -> None:

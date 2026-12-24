@@ -296,7 +296,7 @@ with DataLensClientYC(
 
 One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. A response with `RateLimit-Remaining: 0` and a valid reset time also pauses sends. The limiter does not predict when a positive remaining quota will run out. A write can still receive a 429 and will not be replayed automatically.
 
-Shared pauses overlap retry delays and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`. The client waits before authentication and checks the slot again just before dispatch. A cooldown arriving during authentication can require fresh credentials for an unsent request. Keep custom hooks safe to run again.
+Shared pauses overlap retry delays and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`. The client waits before authentication and checks the slot again just before dispatch. If a nested call or a new cooldown delays dispatch, the SDK refreshes provider headers after the wait without replaying request hooks. Use a header provider for authentication. Keep the request URL unchanged when using SDK credentials with the limiter.
 
 SDK auth providers, including custom header providers, work with the limiter. The low-level `DataLensHTTPClient` supports no auth, `httpx.BasicAuth` and `httpx.DigestAuth` with the limiter. Arbitrary `httpx.Auth` flows may mix token exchanges and RPCs. Use them without the limiter or move token acquisition into a header provider.
 

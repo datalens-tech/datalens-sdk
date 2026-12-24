@@ -9,6 +9,8 @@ import httpx
 import pytest
 
 import datalens_sdk as dl
+from datalens_sdk.api.screenshot import ScreenshotAPI, ScreenshotService
+from datalens_sdk.domain.screenshot import ScreenshotRequest
 
 
 class Clock:
@@ -271,6 +273,56 @@ def test_screenshot_checks_shared_pause_and_render_time_before_sleeping(
             client.get.dashboard(by_id="dash-1")
 
     assert starts == [0.0, 0.125, 0.125 + reset]
+
+
+@pytest.mark.parametrize("render", [False, True])
+def test_nested_admission_failure_keeps_the_outer_dispatch_count(clock: Clock, render: bool) -> None:
+    paths: list[str] = []
+    limiter = dl.RateLimiter(max_rps=1)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if render and len(paths) == 1:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"data": "YQ=="})
+
+    def after_success(response: httpx.Request | httpx.Response) -> None:
+        if isinstance(response, httpx.Response) and response.is_success:
+            nested.post_json("/rpc/inner", {}, retry_policy=dl.RetryPolicy(total_timeout=0.5))
+
+    def send(client: dl.DataLensHTTPClient) -> None:
+        if render:
+            ScreenshotService(api=ScreenshotAPI(client)).get_screenshot(
+                ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", timeout=3)
+            )
+        else:
+            client.post_json("/rpc/modifyPermissions", {})
+
+    with (
+        dl.DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            rate_limiter=limiter,
+            transport=httpx.MockTransport(handle),
+        ) as nested,
+        dl.DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            rate_limiter=limiter,
+            transport=httpx.MockTransport(handle),
+            event_hooks={"response": [after_success]},
+        ) as client,
+        pytest.raises(dl.DataLensTransportError) as failed,
+    ):
+        send(client)
+
+    assert paths == (["/rpc/getChartScreenshot"] * 2 if render else ["/rpc/modifyPermissions"])
+    assert failed.value.url.endswith(paths[-1])
+    assert failed.value.attempts == 1
+    assert isinstance(failed.value.__cause__, dl.DataLensTransportError)
+    assert failed.value.__cause__.attempts == 0
 
 
 def test_waiter_checks_for_a_new_cooldown_before_sending(clock: Clock, monkeypatch: pytest.MonkeyPatch) -> None:

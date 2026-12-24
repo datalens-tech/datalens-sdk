@@ -442,8 +442,11 @@ class _AuthProviderHTTPXAuth(httpx.Auth):
     def __init__(self, provider: AuthProviderProtocol) -> None:
         self._provider = provider
 
-    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+    def apply_headers(self, request: httpx.Request) -> None:
         request.headers.update(self._provider.get_headers())
+
+    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+        self.apply_headers(request)
         yield request
 
     async def async_auth_flow(self, request: httpx.Request) -> AsyncGenerator[httpx.Request, httpx.Response]:

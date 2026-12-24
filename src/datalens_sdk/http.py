@@ -262,7 +262,7 @@ def _legacy_json_response(
 
 
 class _SlotUnavailable(Exception):
-    """The final request hook could not claim a slot immediately."""
+    """The final request hook could not dispatch within the budget."""
 
 
 class _AdmissionTimeout(DataLensTransportError):
@@ -352,20 +352,31 @@ class DataLensHTTPClient:
         # A previous response may have been an intermediate auth challenge.
         timing.retry_at = None
         # A rebuilt request can carry a different client's timeout defaults.
-        limits = request.extensions.setdefault("timeout", {})
+        limits = dict(request.extensions.get("timeout", {}))
         for phase, cap in timing.timeout.as_dict().items():
             limit = limits.get(phase)
             if cap is not None and (limit is None or limit > cap):
                 limits[phase] = cap
+        request.extensions["timeout"] = limits
 
     def _admit_request(self, request: httpx.Request) -> None:
         timing = _CURRENT_ATTEMPT.get()
-        if self._rate_limiter is not None:
-            remaining = self._rate_limiter._acquire(timing.admission, sent=timing.sends > 0)
-            if remaining is None:
-                raise _SlotUnavailable
-            for phase, limit in request.extensions["timeout"].items():
-                request.extensions["timeout"][phase] = min(limit, remaining) if limit is not None else remaining
+        limiter = self._rate_limiter
+        if limiter is not None:
+            while (remaining := limiter._acquire(timing.admission)) is None:
+                # A nested call or a late response moved our slot. Refresh SDK
+                # credentials after waiting, without running user hooks again.
+                if not limiter._prepare(timing.admission):
+                    raise _SlotUnavailable
+                auth = self._client.auth
+                if isinstance(auth, _AuthProviderHTTPXAuth):
+                    if request.url != httpx.URL(timing.url):
+                        raise DataLensConfigurationError("Cannot refresh SDK credentials on a rewritten request URL")
+                    auth.apply_headers(request)
+            request.extensions["timeout"] = {
+                phase: min(limit, remaining) if limit is not None else remaining
+                for phase, limit in request.extensions["timeout"].items()
+            }
             timing.sends += 1
         timing.dispatched_at = time.perf_counter()
 
@@ -382,23 +393,21 @@ class DataLensHTTPClient:
 
     def _post_attempt(self, path: str, body: Mapping[str, object], timing: _AttemptTiming) -> httpx.Response | None:
         limiter = self._rate_limiter
-        while limiter is None or limiter._prepare(timing.admission):
-            token = _CURRENT_ATTEMPT.set(timing)
-            try:
-                return self._client.post(path, json=dict(body), timeout=timing.timeout)
-            except RateLimitError as error:
-                # SDK response translation runs later. This 429 belongs to a callback.
-                error._from_httpx_callback = True
-                raise
-            except _SlotUnavailable:
-                # A new cooldown can require fresh credentials for an unsent request.
-                if timing.sends:
-                    break
-            finally:
-                _CURRENT_ATTEMPT.reset(token)
-                if limiter is not None:
-                    limiter._release()
-        return None
+        if limiter is not None and not limiter._prepare(timing.admission):
+            return None
+        token = _CURRENT_ATTEMPT.set(timing)
+        try:
+            return self._client.post(path, json=dict(body), timeout=timing.timeout)
+        except RateLimitError as error:
+            # SDK response translation runs later. This 429 belongs to a callback.
+            error._from_httpx_callback = True
+            raise
+        except _SlotUnavailable:
+            return None
+        finally:
+            _CURRENT_ATTEMPT.reset(token)
+            if limiter is not None:
+                limiter._release()
 
     def close(self) -> None:
         self._client.close()
@@ -528,11 +537,6 @@ class DataLensHTTPClient:
     ) -> object | None:
         return self._post_json_response(path, body, retry_policy=retry_policy, accept_response=accept_response).payload
 
-    def _uses_native_post(self, *, prefer_object: bool) -> bool:
-        return getattr(self.post_json, "__func__", None) is DataLensHTTPClient.post_json and (
-            not prefer_object or getattr(self.post_json_object, "__func__", None) is DataLensHTTPClient.post_json_object
-        )
-
     def post_json_with_metadata(
         self,
         path: str,
@@ -546,7 +550,10 @@ class DataLensHTTPClient:
         When `prefer_object` is set, preserve overrides of the object method
         as well as overrides of the raw method.
         """
-        if not self._uses_native_post(prefer_object=prefer_object):
+        if getattr(self.post_json, "__func__", None) is not DataLensHTTPClient.post_json or (
+            prefer_object
+            and getattr(self.post_json_object, "__func__", None) is not DataLensHTTPClient.post_json_object
+        ):
             return _legacy_json_response(self, path, body, retry_policy=retry_policy, prefer_object=prefer_object)
         return self._post_json_response(path, body, retry_policy=retry_policy)
 
@@ -621,6 +628,14 @@ class DataLensHTTPClient:
                 self._log_retry(last, operation=operation, url=url, attempt=iteration)
             try:
                 result: httpx.Response | httpx.TransportError | None = self._post_attempt(path, body, timing)
+            except DataLensTransportError as exc:
+                # An SDK call inside auth or a hook has its own admission and send count.
+                raise DataLensTransportError(
+                    method="POST",
+                    url=url,
+                    attempts=attempt + timing.sends if self._rate_limiter is not None else iteration,
+                    reason="An HTTPX callback failed during a nested SDK request",
+                ) from exc
             except httpx.TransportError as exc:
                 result = exc
 
@@ -765,24 +780,22 @@ def _scheduled_object_policy(
 ) -> RetryPolicy | None:
     """Combine the operation window with native admission or wait locally for injected clients."""
     window = _Admission(deadline, not_before, reserve)
-    if not_before and not window.allows(not_before):
-        return None
-    if (
-        isinstance(client, DataLensHTTPClient)
-        and client._uses_native_post(prefer_object=True)
-        and client._rate_limiter is not None
-    ):
-        return _ScheduledPolicy(admission=window, request_timeout=timeout, total_timeout=timeout)
+    limiter = client._rate_limiter if isinstance(client, DataLensHTTPClient) else None
     if not_before:
+        # A custom post method can either send directly or delegate to the native
+        # transport. Wait once for both limits and pass the same deadline through.
+        start = limiter._earliest_start(not_before) if limiter is not None else not_before
         now = time.perf_counter()
-        if not window.allows(now):
+        if not window.allows(max(now, start)):
             return None
-        if not_before > now:
-            time.sleep(not_before - now)
+        if start > now:
+            time.sleep(start - now)
         now = time.perf_counter()
         if not window.allows(now):
             return None
         timeout = deadline - now
+    if limiter is not None:
+        return _ScheduledPolicy(admission=window, request_timeout=timeout, total_timeout=timeout)
     return local_policy(timeout)
 
 

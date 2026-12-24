@@ -444,9 +444,11 @@ def rate_limited(retry_after: str | None, *, wrapped: bool = False) -> httpx.Res
     return httpx.Response(429, headers=headers, json={"message": message})
 
 
-@pytest.mark.parametrize(("delay", "expected"), [(1, [0.0, 1.0]), (10, [0.0])])
+@pytest.mark.parametrize(
+    ("delay", "delegate", "expected"), [(1, False, [0.0, 1.0]), (10, False, [0.0]), (1, True, [0.0])]
+)
 def test_overridden_screenshot_post_keeps_local_wait_and_deadline(
-    monkeypatch: pytest.MonkeyPatch, delay: int, expected: list[float]
+    monkeypatch: pytest.MonkeyPatch, delay: int, delegate: bool, expected: list[float]
 ) -> None:
     now = 0.0
     sends: list[float] = []
@@ -466,7 +468,12 @@ def test_overridden_screenshot_post_keeps_local_wait_and_deadline(
         ) -> dict[str, object]:
             sends.append(now)
             assert len(sends) <= 2
+            if delegate:
+                return super().post_json_object(path, body, retry_policy=retry_policy, accept_response=accept_response)
             raise dl.RateLimitError(dl.APIErrorContext(429, None, "rejected", retry_after=delay))
+
+    def reject(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": str(delay), "RateLimit-Reset": "10"})
 
     monkeypatch.setattr(time, "perf_counter", lambda: now)
     monkeypatch.setattr(time, "sleep", advance)
@@ -476,7 +483,7 @@ def test_overridden_screenshot_post_keeps_local_wait_and_deadline(
             sdk_version="test",
             base_url="https://test",
             rate_limiter=dl.RateLimiter(max_rps=8),
-            transport=httpx.MockTransport(lambda request: pytest.fail("unexpected request")),
+            transport=httpx.MockTransport(reject),
         ) as client,
         pytest.raises(dl.RateLimitError),
     ):
@@ -484,6 +491,7 @@ def test_overridden_screenshot_post_keeps_local_wait_and_deadline(
             ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", timeout=2)
         )
     assert sends == expected
+    assert now == expected[-1]
 
 
 def test_nested_rate_limit_from_response_hook_never_replays_a_render(monkeypatch: pytest.MonkeyPatch) -> None:
