@@ -128,16 +128,21 @@ class ScreenshotService(ScreenshotOperations):
                 if retry_after is None:
                     raise
                 wait = max(retry_after, MIN_RATE_LIMIT_WAIT)
+                received_at = error.context.retry_after_received_at
+                if received_at is not None:
+                    # Response hooks and body reads count toward the wait, including its minimum.
+                    wait = max(0.0, received_at + wait - time.perf_counter())
                 if deadline - time.monotonic() - wait < MIN_SCREENSHOT_ATTEMPT_TIMEOUT:
                     raise
-                LOGGER.warning(
-                    "Screenshot rate limit reached, waiting before the next attempt: operation=%s request_id=%s "
-                    "wait=%.0fs",
-                    operation,
-                    error.context.request_id,
-                    wait,
-                )
-                time.sleep(wait)
+                if wait > 0:
+                    LOGGER.warning(
+                        "Screenshot rate limit reached, waiting before the next attempt: operation=%s request_id=%s "
+                        "wait=%.0fs",
+                        operation,
+                        error.context.request_id,
+                        wait,
+                    )
+                    time.sleep(wait)
                 remaining = deadline - time.monotonic()
                 if remaining < MIN_SCREENSHOT_ATTEMPT_TIMEOUT:
                     raise

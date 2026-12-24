@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+import time
 from types import SimpleNamespace
 from typing import cast
 
@@ -448,6 +449,7 @@ def test_screenshot_waits_out_the_rate_limit_named_by_the_server(
     monkeypatch: pytest.MonkeyPatch, retry_after: str, expected_wait: float, wrapped: bool
 ) -> None:
     sleeps: list[float] = []
+    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
     monkeypatch.setattr("datalens_sdk.api.screenshot.time.sleep", sleeps.append)
     recorder = RecordedTransport(
         screenshot_routes(
@@ -465,8 +467,54 @@ def test_screenshot_waits_out_the_rate_limit_named_by_the_server(
     assert first == second
 
 
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("retry_after", ["4", "Thu, 01 Jan 1970 00:00:04 GMT"])
+@pytest.mark.parametrize(("hook_delay", "expected_sleeps"), [(2.0, [2.0]), (4.5, [])])
+def test_screenshot_retry_after_counts_time_since_headers(
+    monkeypatch: pytest.MonkeyPatch,
+    wrapped: bool,
+    retry_after: str,
+    hook_delay: float,
+    expected_sleeps: list[float],
+) -> None:
+    now = 0.0
+    sleeps: list[float] = []
+    path = "/rpc/getChartScreenshot"
+    recorder = RecordedTransport(
+        screenshot_routes(
+            path, [rate_limited(retry_after, wrapped=wrapped), httpx.Response(200, json={"data": PNG_BASE64})]
+        )
+    )
+
+    def on_response(response: httpx.Request | httpx.Response) -> None:
+        nonlocal now
+        if len(recorder.calls(path)) == 1:
+            now += hook_delay
+
+    def sleep(delay: float) -> None:
+        nonlocal now
+        sleeps.append(delay)
+        now += delay
+
+    monkeypatch.setattr(time, "perf_counter", lambda: now)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(time, "sleep", sleep)
+    with dl.DataLensClientYC(
+        auth=None, transport=httpx.MockTransport(recorder.handler), event_hooks={"response": [on_response]}
+    ) as client:
+        screenshot = client.get.ql_chart(by_id="chart-1").screenshot(timeout=6)
+
+    assert screenshot.image == PNG_BYTES
+    assert sleeps == expected_sleeps
+    first, second = recorder.calls(path)
+    assert first.content == second.content
+    assert second.extensions["timeout"]["read"] == 6 - max(hook_delay, 4)
+
+
 def test_temp_s3_url_waits_out_the_rate_limit_too(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps: list[float] = []
+    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
     monkeypatch.setattr("datalens_sdk.api.screenshot.time.sleep", sleeps.append)
     recorder = RecordedTransport(
         screenshot_routes(
@@ -513,8 +561,10 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_is_unknown_or_leaves_n
 def test_screenshot_raises_rate_limit_error_when_the_wait_overruns_the_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = iter([0.0, 0.0, 3.0])
     sleeps: list[float] = []
+    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
     monkeypatch.setattr(
-        "datalens_sdk.api.screenshot.time", SimpleNamespace(monotonic=clock.__next__, sleep=sleeps.append)
+        "datalens_sdk.api.screenshot.time",
+        SimpleNamespace(monotonic=clock.__next__, perf_counter=time.perf_counter, sleep=sleeps.append),
     )
     recorder = RecordedTransport(
         screenshot_routes(

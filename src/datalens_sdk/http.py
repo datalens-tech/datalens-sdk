@@ -8,6 +8,7 @@ from http import HTTPStatus
 import logging
 import math
 import random
+import re
 import ssl
 import time
 from typing import Literal, Protocol, cast, runtime_checkable
@@ -82,21 +83,36 @@ def _screenshot_error_context(payload: object) -> APIErrorContext | None:
     )
 
 
+# Accept all three HTTP-date forms. The email parser alone also accepts unknown
+# zones and trailing text, which could turn a malformed hint into a long pause.
+_DAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+_CLOCK = r"\d\d:\d\d:\d\d"
+_HTTP_DATE = re.compile(
+    rf"{_DAY}, \d\d {_MONTH} \d{{4}} {_CLOCK} GMT"
+    rf"|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d\d-{_MONTH}-\d\d {_CLOCK} GMT"
+    rf"|{_DAY} {_MONTH} [ \d]\d {_CLOCK} \d{{4}}",
+    re.ASCII,
+)
+
+
 def retry_after_seconds(value: str | None) -> float | None:
     """Return seconds until retry for a delay (including fractional seconds) or HTTP date."""
     if value is None:
         return None
-    try:
+    value = value.strip()
+    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
         seconds = float(value)
-    except ValueError:
-        try:
-            when = parsedate_to_datetime(value)
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
-            return max(0.0, when.timestamp() - time.time())
-        except (ValueError, TypeError, OverflowError, OSError):
-            return None
-    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+        return seconds if math.isfinite(seconds) else None
+    if not _HTTP_DATE.fullmatch(value):
+        return None
+    try:
+        when = parsedate_to_datetime(value)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(0.0, when.timestamp() - time.time())
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,7 +343,9 @@ class DataLensHTTPClient:
 
     def _admit_request(self, request: httpx.Request) -> None:
         assert self._rate_limiter is not None
-        timing: _AttemptTiming = request.extensions["datalens.timing"]
+        timing = request.extensions.get("datalens.timing")
+        if not isinstance(timing, _AttemptTiming):
+            return
         sequence = self._rate_limiter._acquire(
             deadline=timing.deadline, not_before=timing.not_before, reserve=timing.reserve
         )
@@ -341,7 +359,10 @@ class DataLensHTTPClient:
             request.extensions["timeout"][phase] = min(limit, remaining) if limit is not None else remaining
 
     def _observe_response(self, response: httpx.Response) -> None:
-        timing: _AttemptTiming = response.request.extensions["datalens.timing"]
+        # HTTPX also runs hooks for independent requests yielded by an auth flow.
+        timing = response.request.extensions.get("datalens.timing")
+        if not isinstance(timing, _AttemptTiming):
+            return
         timing.observe(response)
         if self._rate_limiter is not None:
             self._rate_limiter._observe(
@@ -488,8 +509,13 @@ class DataLensHTTPClient:
         context.request_id = response.headers.get("x-request-id")
         context.request_method = response.request.method
         context.attempts = attempts
-        timing: _AttemptTiming = response.request.extensions["datalens.timing"]
-        context.retry_after = timing.retry_after
+        timing = response.request.extensions.get("datalens.timing")
+        if isinstance(timing, _AttemptTiming):
+            context.retry_after = timing.retry_after
+            if timing.retry_after is not None:
+                context.retry_after_received_at = timing.received_at
+        else:
+            context.retry_after = retry_after_seconds(response.headers.get("retry-after"))
         return DataLensAPIError(context)
 
     @classmethod
@@ -624,8 +650,12 @@ class DataLensHTTPClient:
         if response.status_code == HTTPStatus.OK and operation in _SCREENSHOT_OPERATIONS:
             context = _screenshot_error_context(payload)
             if context is not None:
-                if self._rate_limiter is not None and context.status_code == HTTPStatus.TOO_MANY_REQUESTS:
-                    timing: _AttemptTiming = response.request.extensions["datalens.timing"]
+                timing = response.request.extensions.get("datalens.timing")
+                if (
+                    self._rate_limiter is not None
+                    and context.status_code == HTTPStatus.TOO_MANY_REQUESTS
+                    and isinstance(timing, _AttemptTiming)
+                ):
                     self._rate_limiter._observe(
                         sequence=timing.sequence,
                         status_code=context.status_code,

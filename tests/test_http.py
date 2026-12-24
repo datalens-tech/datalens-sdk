@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
 import logging
 import ssl
 
@@ -98,8 +98,43 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
     assert "operation=getDataset" in caplog.text
 
 
+def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    sleeps: list[float] = []
+
+    class RefreshAuth(httpx.Auth):
+        def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+            yield httpx.Request("POST", "https://auth.test/token")
+            yield request
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/token":
+            return httpx.Response(200, headers={"Retry-After": "1000"})
+        if len(calls) == 2:
+            return httpx.Response(429, headers={"Retry-After": "3"})
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: 0.0)
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        auth=RefreshAuth(),
+        transport=httpx.MockTransport(handle),
+    ) as client:
+        DatasetAPI(client).get("dataset-1")
+
+    assert calls == ["/token", "/rpc/getDataset"] * 2
+    assert sleeps == [3.0]
+
+
 @pytest.mark.parametrize("status", [429, 503])
-@pytest.mark.parametrize("retry_after", ["24", "Thu, 01 Jan 1970 00:00:24 GMT"])
+@pytest.mark.parametrize(
+    "retry_after",
+    ["24", "Thu, 01 Jan 1970 00:00:24 GMT", "Thursday, 01-Jan-70 00:00:24 GMT", "Thu Jan  1 00:00:24 1970"],
+)
 def test_retry_after_is_a_minimum_even_above_the_backoff_cap(
     monkeypatch: pytest.MonkeyPatch, status: int, retry_after: str
 ) -> None:
@@ -170,7 +205,10 @@ def test_retry_after_includes_response_hooks_and_body_reads(
     assert starts == [0.0, max(24.0, 2.0 + body_delay)]
 
 
-@pytest.mark.parametrize("header", [None, "-1", "later", "nan", "inf"])
+@pytest.mark.parametrize(
+    "header",
+    [None, "-1", "later", "nan", "inf", "1_000", "1 Jan 2050 00:00:00 nonsense", "Thu, 01 Jan 1970 00:00:24 GMT junk"],
+)
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 521])
 def test_transient_errors_use_full_jitter_without_a_valid_hint(
     monkeypatch: pytest.MonkeyPatch, header: str | None, status: int
