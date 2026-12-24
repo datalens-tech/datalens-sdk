@@ -25,6 +25,7 @@ from datalens_sdk.errors import (
     APIErrorContext,
     DataLensAPIError,
     DataLensTransportError,
+    RateLimitError,
     translate_invalid_response_error,
 )
 
@@ -319,8 +320,12 @@ class DataLensHTTPClient:
         timing = _CURRENT_ATTEMPT.get()
         # A previous response may have been an intermediate auth challenge.
         timing.retry_at = None
-        if "timeout" not in request.extensions:
-            request.extensions["timeout"] = timing.timeout.as_dict()
+        # A rebuilt request can carry a different client's timeout defaults.
+        limits = request.extensions.setdefault("timeout", {})
+        for phase, cap in timing.timeout.as_dict().items():
+            limit = limits.get(phase)
+            if cap is not None and (limit is None or limit > cap):
+                limits[phase] = cap
 
     @staticmethod
     def _observe_response(response: httpx.Response) -> None:
@@ -330,6 +335,10 @@ class DataLensHTTPClient:
         token = _CURRENT_ATTEMPT.set(timing)
         try:
             return self._client.post(path, json=dict(body), timeout=timing.timeout)
+        except RateLimitError as error:
+            # SDK response translation runs later. This 429 belongs to a callback.
+            error._from_httpx_callback = True
+            raise
         finally:
             _CURRENT_ATTEMPT.reset(token)
 

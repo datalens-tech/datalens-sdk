@@ -154,7 +154,8 @@ class LockedError(DataLensAPIError):
 
 
 class RateLimitError(DataLensAPIError):
-    pass
+    # A nested call in auth, a transport or a hook may have failed independently.
+    _from_httpx_callback: bool = False
 
 
 class ServerError(DataLensAPIError):

@@ -112,7 +112,7 @@ class ScreenshotService(ScreenshotOperations):
                 return self._api.get_dash_screenshot(payload, retry_policy=retry_policy)
             except RateLimitError as error:
                 retry_after = error.context.retry_after
-                if retry_after is None:
+                if error._from_httpx_callback or error.context.status_code != 429 or retry_after is None:
                     raise
                 wait = max(retry_after, MIN_RATE_LIMIT_WAIT)
                 received_at = error.context.retry_after_received_at

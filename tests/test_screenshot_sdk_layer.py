@@ -443,6 +443,39 @@ def rate_limited(retry_after: str | None, *, wrapped: bool = False) -> httpx.Res
     return httpx.Response(429, headers=headers, json={"message": message})
 
 
+def test_nested_rate_limit_from_response_hook_never_replays_a_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "sleep", lambda delay: pytest.fail("unexpected retry"))
+    paths: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/rpc/nested":
+            return httpx.Response(429, headers={"Retry-After": "1", "x-request-id": "nested"})
+        return httpx.Response(200, json={"data": PNG_BASE64})
+
+    def hook(response: httpx.Request | httpx.Response) -> None:
+        nested.post_json("/rpc/nested", {})
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud", sdk_version="test", base_url="https://test", transport=httpx.MockTransport(handle)
+        ) as nested,
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            transport=httpx.MockTransport(handle),
+            event_hooks={"response": [hook]},
+        ) as client,
+        pytest.raises(dl.RateLimitError) as raised,
+    ):
+        ScreenshotService(api=ScreenshotAPI(client)).get_screenshot(
+            ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1")
+        )
+    assert paths == ["/rpc/getChartScreenshot", "/rpc/nested"]
+    assert raised.value.context.request_id == "nested"
+
+
 @pytest.mark.parametrize("wrapped", [False, True])
 @pytest.mark.parametrize(("retry_after", "expected_wait"), [("7", 7.0), ("0", 1.0)])
 def test_screenshot_waits_out_the_rate_limit_named_by_the_server(
