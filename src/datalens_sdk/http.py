@@ -8,6 +8,7 @@ from http import HTTPStatus
 import logging
 import math
 import random
+import ssl
 import time
 from typing import Literal, Protocol, cast, runtime_checkable
 
@@ -152,9 +153,19 @@ class RetryPolicy:
         return random.uniform(0.0, delay) if self.jitter == "full" else delay
 
     def can_retry_transport_error(self, error: httpx.TransportError) -> bool:
-        return self.retry_transport_errors and isinstance(
+        if not self.retry_transport_errors or not isinstance(
             error, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
-        )
+        ):
+            return False
+        # HTTPX wraps certificate verification failures in ConnectError via httpcore.
+        cause = error.__cause__
+        seen: set[int] = set()
+        while cause is not None and id(cause) not in seen:
+            if isinstance(cause, ssl.SSLCertVerificationError):
+                return False
+            seen.add(id(cause))
+            cause = cause.__cause__
+        return True
 
     def can_retry_error(self, error_code: int) -> bool:
         return error_code in self.retryable_status_codes

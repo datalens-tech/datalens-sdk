@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import logging
+import ssl
 
 import httpx
 import pytest
@@ -464,6 +465,14 @@ def test_only_transient_transport_errors_are_retried(error: type[httpx.Transport
 
     assert raised.value.attempts == attempts
     assert isinstance(raised.value.__cause__, error)
+
+
+def test_certificate_verification_failure_is_not_transient() -> None:
+    cause = OSError("TLS handshake failed")
+    cause.__cause__ = ssl.SSLCertVerificationError("expired")
+    error = httpx.ConnectError("connection failed")
+    error.__cause__ = cause
+    assert not RetryPolicy(max_attempts=3).can_retry_transport_error(error)
 
 
 def test_dataset_http_400_with_component_errors_is_returned_with_base_log(
