@@ -254,6 +254,7 @@ class _AttemptTiming:
     """Keep the server hint even if reading the response body fails."""
 
     received_at: float = 0.0
+    original_url: httpx.URL | None = None
     retry_after: float | None = None
     retry_at: float | None = None
 
@@ -280,13 +281,19 @@ class _RPCAuth(httpx.Auth):
         self._auth = auth
 
     def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        timing = request.extensions["datalens.timing"]
+        timing: _AttemptTiming = request.extensions["datalens.timing"]
+        timing.original_url = request.url
         timeout = request.extensions["timeout"]
         flow = self._auth.sync_auth_flow(request)
         try:
             outgoing = next(flow)
             while True:
-                if outgoing is request or (outgoing.method == request.method and outgoing.url == request.url):
+                # Signing can rebuild the RPC with additional query parameters.
+                if outgoing is request or (
+                    outgoing.method == request.method
+                    and outgoing.url.copy_with(query=None, fragment=None)
+                    == request.url.copy_with(query=None, fragment=None)
+                ):
                     outgoing.extensions["datalens.timing"] = timing
                     outgoing.extensions.setdefault("timeout", timeout)
                 else:
@@ -299,6 +306,14 @@ class _RPCAuth(httpx.Auth):
                     break
         finally:
             flow.close()
+
+
+def _response_url(response: httpx.Response) -> str:
+    """Keep query parameters added by authentication out of SDK diagnostics."""
+    timing = response.request.extensions.get("datalens.timing")
+    if isinstance(timing, _AttemptTiming) and timing.original_url is not None:
+        return str(timing.original_url)
+    return str(response.request.url)
 
 
 class DataLensHTTPClient:
@@ -407,7 +422,7 @@ class DataLensHTTPClient:
 
     @staticmethod
     def _response_error(context: APIErrorContext, response: httpx.Response, *, attempts: int) -> DataLensAPIError:
-        context.request_url = str(response.request.url)
+        context.request_url = _response_url(response)
         context.request_id = response.headers.get("x-request-id")
         context.request_method = response.request.method
         context.attempts = attempts
@@ -564,7 +579,7 @@ class DataLensHTTPClient:
                 "status=%s request_id=%s duration=%.3f",
                 self._installation,
                 operation,
-                response.request.url,
+                _response_url(response),
                 attempt,
                 response.status_code,
                 request_id,
@@ -585,7 +600,7 @@ class DataLensHTTPClient:
                     "status=%s request_id=%s attempt=%s next_attempt=%s",
                     self._installation,
                     operation,
-                    response.request.url,
+                    _response_url(response),
                     response.status_code,
                     request_id,
                     attempt,
@@ -611,7 +626,7 @@ class DataLensHTTPClient:
                         "method=POST url=%s status=%s request_id=%s attempt=%s",
                         self._installation,
                         operation,
-                        response.request.url,
+                        _response_url(response),
                         response.status_code,
                         request_id,
                         attempt,
@@ -636,7 +651,7 @@ class DataLensHTTPClient:
                 invalid_error = translate_invalid_response_error(
                     operation=operation,
                     reason="response is not valid JSON",
-                    request_url=str(response.request.url),
+                    request_url=_response_url(response),
                     request_id=request_id,
                     attempts=attempt,
                     response_status_code=response.status_code,
@@ -660,7 +675,7 @@ class DataLensHTTPClient:
     def _json_response(response: httpx.Response, payload: object, *, attempts: int) -> JSONResponse:
         return JSONResponse(
             payload=payload,
-            request_url=str(response.request.url),
+            request_url=_response_url(response),
             request_id=response.headers.get("x-request-id"),
             attempts=attempts,
             response_status_code=response.status_code,

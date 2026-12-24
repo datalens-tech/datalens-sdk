@@ -100,7 +100,7 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
 
 @pytest.mark.parametrize("rebuild", [False, True])
 def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
-    monkeypatch: pytest.MonkeyPatch, rebuild: bool
+    monkeypatch: pytest.MonkeyPatch, rebuild: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     calls: list[str] = []
     sleeps: list[float] = []
@@ -109,7 +109,8 @@ def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
         def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
             yield httpx.Request("POST", "https://auth.test/token", extensions=request.extensions if rebuild else None)
             if rebuild:
-                request = httpx.Request(request.method, request.url, headers=request.headers, content=request.content)
+                url = request.url.copy_add_param("signature", "signed-query")
+                request = httpx.Request(request.method, url, headers=request.headers, content=request.content)
             yield request
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -133,6 +134,7 @@ def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
     ) as client:
         DatasetAPI(client).get("dataset-1")
 
+    assert "signed-query" not in caplog.text
     assert calls == ["/token", "/rpc/getDataset"] * 2
     assert sleeps == [3.0]
 
