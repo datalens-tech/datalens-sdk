@@ -321,11 +321,12 @@ class DataLensHTTPClient:
         # A previous response may have been an intermediate auth challenge.
         timing.retry_at = None
         # A rebuilt request can carry a different client's timeout defaults.
-        limits = request.extensions.setdefault("timeout", {})
+        limits = dict(request.extensions.get("timeout", {}))
         for phase, cap in timing.timeout.as_dict().items():
             limit = limits.get(phase)
             if cap is not None and (limit is None or limit > cap):
                 limits[phase] = cap
+        request.extensions["timeout"] = limits
 
     @staticmethod
     def _observe_response(response: httpx.Response) -> None:

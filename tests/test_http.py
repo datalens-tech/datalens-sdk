@@ -100,6 +100,32 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
     assert "operation=getDataset" in caplog.text
 
 
+def test_auth_timeouts_are_capped_per_request_without_changing_shared_defaults() -> None:
+    defaults = httpx.Timeout(30).as_dict()
+    reads: list[float] = []
+
+    class Auth(httpx.Auth):
+        def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
+            request.extensions["timeout"] = defaults
+            yield request
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        reads.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={})
+
+    with DataLensHTTPClient(
+        installation="enterprise",
+        sdk_version="test",
+        base_url="https://test",
+        auth=Auth(),
+        transport=httpx.MockTransport(handle),
+    ) as client:
+        for budget in (1, 30):
+            client.post_json("/rpc/example", {}, retry_policy=RetryPolicy(total_timeout=budget))
+
+    assert reads == [1, 30]
+
+
 @pytest.mark.parametrize("signed_path", [None, "/rpc/getDataset", "/proxy/rpc/getDataset"])
 def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
     monkeypatch: pytest.MonkeyPatch, signed_path: str | None, caplog: pytest.LogCaptureFixture
