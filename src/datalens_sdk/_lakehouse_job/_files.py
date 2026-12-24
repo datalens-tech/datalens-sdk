@@ -15,8 +15,8 @@ from tempfile import TemporaryDirectory
 from typing import BinaryIO
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from datalens_sdk._job_deadline import remaining
-from datalens_sdk.api._job_paths import JobSource, open_root
+from datalens_sdk._lakehouse_job._deadline import remaining
+from datalens_sdk._lakehouse_job._paths import JobSource, open_root
 from datalens_sdk.domain.specs.lakehouse_job import JobFileDeclarations, JobFileMetadata, JobFilesMetadata
 from datalens_sdk.errors import DataLensError, DataLensValidationError
 

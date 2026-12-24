@@ -1063,8 +1063,9 @@ def test_lakehouse_job_creation_is_typed_for_yandex_cloud() -> None:
         )
         assert_type(builder.description("details"), LakehouseJobCreate)
         if TYPE_CHECKING:
-            assert_type(builder.build(), LakehouseOperation)
-            assert_type(builder.build_and_wait(), LakehouseJobCreated)
+            operation = builder.build(timeout=120)
+            assert_type(operation, LakehouseOperation)
+            assert_type(LakehouseJobCreated.from_operation(operation.wait(timeout=600)), LakehouseJobCreated)
 
 
 def test_lakehouse_operation_surface_is_visible_to_static_tools() -> None:

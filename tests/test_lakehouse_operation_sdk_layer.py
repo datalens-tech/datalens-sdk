@@ -438,7 +438,12 @@ class FakeOperations:
         self.delay = delay
         self.last_returned: LakehouseOperation | None = None
 
-    def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation:
+    def get_lakehouse_operation(
+        self,
+        operation_id: str,
+        *,
+        retry_budget: float | None = None,
+    ) -> LakehouseOperation:
         self.calls.append(operation_id)
         if self.clock is not None:
             self.call_times.append(self.clock.now)
@@ -761,9 +766,14 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
             super().__init__(api=api)
             self.calls: list[str] = []
 
-        def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation:
+        def get_lakehouse_operation(
+            self,
+            operation_id: str,
+            *,
+            retry_budget: float | None = None,
+        ) -> LakehouseOperation:
             self.calls.append(operation_id)
-            return super().get_lakehouse_operation(operation_id)
+            return super().get_lakehouse_operation(operation_id, retry_budget=retry_budget)
 
     with DataLensHTTPClient(
         installation="yacloud",

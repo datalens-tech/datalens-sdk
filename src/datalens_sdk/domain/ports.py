@@ -102,13 +102,17 @@ class LakehouseJobOperations(Protocol):
         spec: LakehouseJobCreateSpec,
         *,
         deadline: float,
-        wait: bool,
     ) -> LakehouseOperation: ...
 
 
 @runtime_checkable
 class LakehouseOperationOperations(Protocol):
-    def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation: ...
+    def get_lakehouse_operation(
+        self,
+        operation_id: str,
+        *,
+        retry_budget: float | None = None,
+    ) -> LakehouseOperation: ...
 
 
 @runtime_checkable

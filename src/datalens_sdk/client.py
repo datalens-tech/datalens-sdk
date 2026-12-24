@@ -175,7 +175,6 @@ from datalens_sdk.http import (
     HTTPClientProtocol,
     HTTPEventHooks,
 )
-from datalens_sdk.lakehouse_job_http import LakehouseJobHTTPClient
 from datalens_sdk.permissions import PermissionsNamespace as PermissionsNamespace
 from datalens_sdk.raw import RawNamespace
 from datalens_sdk.recipes.dashboard_export import DashboardBundleExporter
@@ -1584,7 +1583,7 @@ class DataLensClientYC(DataLensClientBase):
         return (
             YCCreateNamespace(
                 lakehouse_job_operations=LakehouseJobService(
-                    api=LakehouseJobAPI(LakehouseJobHTTPClient(self._http)),
+                    api=LakehouseJobAPI(self._http),
                     lakehouse_operations=lakehouse_operation_service,
                     dto_module=cast(LakehouseOperationDtoModule, dto_module),
                 ),

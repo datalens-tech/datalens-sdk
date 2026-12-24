@@ -16,7 +16,7 @@ from typing import TypeVar
 
 import httpx
 
-from datalens_sdk._job_deadline import remaining
+from datalens_sdk._lakehouse_job._deadline import remaining
 from datalens_sdk.errors import translate_invalid_response_error
 
 _T = TypeVar("_T")

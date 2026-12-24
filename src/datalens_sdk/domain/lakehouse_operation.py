@@ -84,14 +84,15 @@ class LakehouseOperation:
         current = self
         deadline = None if validated_timeout is None else time.monotonic() + validated_timeout
         while True:
-            if deadline is not None and time.monotonic() >= deadline:
+            retry_budget = None if deadline is None else deadline - time.monotonic()
+            if retry_budget is not None and retry_budget <= 0:
                 assert validated_timeout is not None
                 raise DataLensOperationTimeoutError(
                     operation_id=self.id,
                     timeout=validated_timeout,
                     last_operation=current,
                 )
-            current = current.refresh()
+            current = self._operations.get_lakehouse_operation(self.id, retry_budget=retry_budget)
             if current.done:
                 return current
             if deadline is None:

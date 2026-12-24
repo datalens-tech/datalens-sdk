@@ -26,19 +26,9 @@ class LakehouseJobCreated:
 
     @classmethod
     def from_operation(cls, operation: LakehouseOperation) -> Self:
-        return cls._result(operation, include_detail=False)
-
-    @classmethod
-    def _result(
-        cls,
-        operation: LakehouseOperation,
-        *,
-        include_detail: bool,
-    ) -> Self:
-        if operation.error is not None:
-            detail = operation.error.message if include_detail else ""
-            message = f"Job creation failed. {detail}" if detail else "Job creation failed"
-            raise LakehouseJobCreationError(operation, message)
+        """Read a completed creation result without issuing another request."""
+        if operation.done and operation.error is not None:
+            raise LakehouseJobCreationError(operation)
         job_id = (operation.response or {}).get("id")
         if not operation.done or not isinstance(job_id, str) or not job_id.strip():
             raise translate_invalid_response_error(
@@ -50,16 +40,12 @@ class LakehouseJobCreated:
 
 
 class LakehouseJobCreationError(DataLensError):
-    """The operation failed or polling stopped. Inspect operation.error for server details."""
+    """Job creation failed. Inspect operation.error for server details."""
 
-    def __init__(
-        self,
-        operation: LakehouseOperation,
-        message: str,
-    ) -> None:
+    def __init__(self, operation: LakehouseOperation) -> None:
         self.operation = operation
         self.operation_id = operation.id
-        super().__init__(f"{message} (operation {operation.id!r})")
+        super().__init__(f"Job creation failed (operation {operation.id!r})")
 
 
 def _required(value: str, field: str) -> str:
@@ -101,21 +87,8 @@ class LakehouseJobCreate:
         return self
 
     def build(self, *, timeout: float = 600.0) -> LakehouseOperation:
-        """Submit a new Job, uploading missing files, and return its operation."""
-        return self._submit(timeout, wait=False)
-
-    def _submit(
-        self,
-        timeout: float,
-        *,
-        wait: bool,
-    ) -> LakehouseOperation:
+        """Submit the Job and return its operation. Waiting has a separate timeout."""
         if self._operations is None:
             raise DataLensConfigurationError("Lakehouse Job creation is not bound to client operations")
         seconds = _finite_number(timeout, name="timeout", allow_zero=False)
-        return self._operations.create_lakehouse_job(self._spec, deadline=time.monotonic() + seconds, wait=wait)
-
-    def build_and_wait(self, *, timeout: float = 600.0) -> LakehouseJobCreated:
-        """Submit and wait with a single time budget for file preparation, RPCs and uploads."""
-        # Only the Job HTTP client filters the server message against request credentials.
-        return LakehouseJobCreated._result(self._submit(timeout, wait=True), include_detail=True)
+        return self._operations.create_lakehouse_job(self._spec, deadline=time.monotonic() + seconds)

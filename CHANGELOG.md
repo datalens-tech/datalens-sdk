@@ -5,11 +5,14 @@
 ### Added
 
 - Add `client.create.lakehouse_job(...)` on Yandex Cloud for creating a Job
-  from YAML with local files and Python modules. Use `build()` to get its
-  operation or `build_and_wait()` to get the Job and operation IDs.
+  from YAML with local files and Python modules. `build()` returns a
+  `LakehouseOperation`. Use `LakehouseJobCreated.from_operation(operation.wait())`
+  to obtain the Job and operation IDs.
 
 ### Fixed
 
+- Honor HTTP 429 `Retry-After` when retrying Job creation and Lakehouse
+  operation reads. Skip retries that cannot fit in the remaining budget.
 - Accept `null` in optional Lakehouse operation fields when calling
   `client.get.lakehouse_operation()` or `refresh()`, including `nanos` in
   creation and modification timestamps. A null `error.details`

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from email.utils import parsedate_to_datetime
 from http import HTTPStatus
 import logging
 import math
@@ -76,14 +77,22 @@ def _screenshot_error_context(payload: object) -> APIErrorContext | None:
     )
 
 
-def retry_after_seconds(value: str | None) -> float | None:
-    """Parse a Retry-After header given as a number of seconds; other forms are ignored."""
+def retry_after_seconds(value: str | None, *, allow_date: bool = False) -> float | None:
+    """Parse a delay in seconds, optionally accepting an HTTP date."""
     if value is None:
         return None
     try:
         seconds = float(value)
     except ValueError:
-        return None
+        if not allow_date:
+            return None
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                return None
+            seconds = when.timestamp() - time.time()
+        except (ValueError, OverflowError, OSError):
+            return None
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
@@ -109,6 +118,7 @@ class RetryPolicy:
     max_backoff: float = 1.0
     retryable_status_codes: frozenset[int] = field(default_factory=lambda: _DEFAULT_RETRYABLE_STATUS_CODES)
     retry_transport_errors: bool = True
+    respect_retry_after: bool = False
 
     def __post_init__(self) -> None:
         if self.total_timeout <= 0:
@@ -271,8 +281,11 @@ class DataLensHTTPClient:
         policy: RetryPolicy,
         attempt: int,
         deadline: float,
+        response: httpx.Response | None = None,
     ) -> httpx.Timeout | None:
         delay = policy.backoff_before_attempt(attempt)
+        if policy.respect_retry_after and response is not None and response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+            delay = max(delay, retry_after_seconds(response.headers.get("retry-after"), allow_date=True) or 0.0)
         remaining = deadline - time.perf_counter()
         if delay >= remaining:
             return None
@@ -458,6 +471,7 @@ class DataLensHTTPClient:
                     policy=retry_policy,
                     attempt=attempt + 1,
                     deadline=deadline,
+                    response=response,
                 )
             if next_timeout is not None:
                 LOGGER.warning(

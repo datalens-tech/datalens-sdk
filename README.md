@@ -336,73 +336,15 @@ tell which of them use the parameters. `url()` uses `ui_base_url`, which is
 `DataLensClientEnterprise`. See the
 [dashboard state reference](skills/datalens-sdk/references/dashboard-state.md).
 
-## Create a Lakehouse Job
+## Lakehouse Jobs
 
-Use `DataLensClientYC` with a collection and a cloud environment. The endpoint must
-support `parseLakehouseJobConfig`, `createLakehouseJob` and `getLakehouseOperation`.
-The first two actions are not in the bundled OpenAPI specification yet.
+On Yandex Cloud, use `client.create.lakehouse_job(...).build()` to submit a YAML
+configuration to a collection and cloud environment. The SDK packages local
+Python modules and uploads missing files. Save the returned operation ID and
+call `operation.wait()` when you need the result. Creating a Job does not run it.
 
-```python
-from datalens_sdk import DataLensClientYC, EntryLocation
-
-with DataLensClientYC() as client:
-    result = (
-        client.create.lakehouse_job(
-            config="jobs/example.yaml",
-            name="Example Job",
-            location=EntryLocation.collection("<collection-id>"),
-            cloud_environment_id="<cloud-environment-id>",
-        )
-        .description("Daily import")
-        .build_and_wait(timeout=600)
-    )
-    print(result.job_id, result.operation_id)
-```
-
-The service parses the UTF-8 YAML file (up to 32 KiB). The SDK resolves declared
-inputs and Python modules relative to the YAML directory, snapshots them and
-uploads only the requested content via signed HTTPS URLs. Each prepared file
-must be smaller than 5 GiB. Distinct content can total up to 10 GiB.
-The SDK checks each opened file against its directory entry. On Windows it
-keeps parent directories open while copying and rejects junctions and other
-reparse points inside module directories.
-
-**Keep modules in a dedicated directory.** A module directory is zipped recursively,
-including hidden files such as `.env` and `.git`. Symlinks inside it are rejected.
-A single Python file is zipped too. Existing ZIP files are sent unchanged.
-This fragment of `jobs/example.yaml` includes the contents of `jobs/job_modules/`:
-
-```yaml
-env:
-  python:
-    local-paths:
-      - job_modules
-```
-
-`build_and_wait()` budgets 600 seconds by default for submission and polling.
-Each RPC can use the remaining time in that budget.
-Creation retries reuse the same idempotency key, including after uploads.
-Transient transport errors, HTTP 429 and 5xx responses are retried during
-creation and polling. The first poll runs after one second. Transient errors
-double the delay up to ten seconds. A pending response resets it to one second.
-
-To customize Job requests, pass an HTTPX transport with `DataLensClientYC(transport=...)`.
-Job creation uses the HTTP session directly and bypasses `post_json` and
-`post_json_object` overrides. JSON-only clients cannot submit Jobs. The default
-upload transport respects `HTTPS_PROXY` and `NO_PROXY` for the storage host.
-
-If submission times out before the SDK receives an operation, it raises
-`DataLensJobTimeoutError`. A request already sent may still create a Job.
-Check for it before starting a new submission. A timeout while polling raises
-`DataLensOperationTimeoutError`. Use `error.last_operation.refresh()` or
-`client.get.lakehouse_operation(by_id=error.operation_id)` to check the result.
-
-If the creation response is malformed, `InvalidResponseError.operation_id`
-holds the operation ID when available. Check that operation before resubmitting.
-
-Use `build()` instead to receive a bound `LakehouseOperation` immediately after
-submission. Call its `wait()` and check `error` before reading `response`.
-Each call to either builder method starts a new submission with a fresh key.
+See [Lakehouse Jobs](skills/datalens-sdk/references/lakehouse-jobs.md) for a
+Python example, file limits, timeouts, and recovery after an interrupted wait.
 
 ## Examples
 

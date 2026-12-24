@@ -12,8 +12,8 @@ from urllib.request import getproxies, proxy_bypass
 
 import httpx
 
-from datalens_sdk._job_deadline import remaining
-from datalens_sdk._job_http_limits import (
+from datalens_sdk._lakehouse_job._deadline import remaining
+from datalens_sdk._lakehouse_job._http_limits import (
     ResponseLimits,
     close_response,
     run_until,
@@ -43,7 +43,6 @@ from datalens_sdk.http import (
 class JobRPC(Enum):
     PARSE = ("parseLakehouseJobConfig", None, None)
     CREATE = ("createLakehouseJob", 1.0, 16 << 20)
-    POLL = ("getLakehouseOperation", 2.0, None)
 
     def __init__(
         self,
@@ -100,7 +99,11 @@ class LakehouseJobHTTPClient:
             except (DataLensTransportError, DataLensAPIError) as exc:
                 if delay is None or not self._retryable(exc):
                     raise self._failure(exc) from None
-            time.sleep(min(delay, remaining(request.deadline)))
+                retry_after = self._retry_after(exc)
+                budget = remaining(request.deadline)
+                if retry_after >= budget:
+                    raise self._failure(exc) from None
+            time.sleep(min(max(delay, retry_after), budget))
             delay = min(2 * delay, 10.0)
             attempt += 1
 
@@ -117,7 +120,7 @@ class LakehouseJobHTTPClient:
             ) from None
         raw = self._decode(request, response, attempt)
         # A complete operation received in time takes precedence over a timeout
-        # during decoding. The waiter checks the deadline before the next poll.
+        # during decoding. Waiting starts only when the caller requests it.
         if request.rpc is JobRPC.PARSE or not response.is_success:
             remaining(request.deadline)
         return self._operation_message(raw, response)
@@ -200,7 +203,7 @@ class LakehouseJobHTTPClient:
             request_method="POST",
             request_url=str(response.request.url),
             attempts=attempt,
-            retry_after=retry_after_seconds(response.headers.get("retry-after")),
+            retry_after=retry_after_seconds(response.headers.get("retry-after"), allow_date=True),
         )
 
     @staticmethod
@@ -219,6 +222,12 @@ class LakehouseJobHTTPClient:
             return False
         status = error.context.status_code
         return status == 429 or 500 <= status < 600
+
+    @staticmethod
+    def _retry_after(error: DataLensTransportError | DataLensAPIError) -> float:
+        if isinstance(error, DataLensAPIError) and error.context.status_code == 429:
+            return error.context.retry_after or 0.0
+        return 0.0
 
     def _failure(self, error: DataLensTransportError | DataLensAPIError) -> Exception:
         if isinstance(error, (InvalidResponseError, DataLensTransportError)):
