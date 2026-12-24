@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 from http import HTTPStatus
 import logging
 import math
+import random
 import time
-from typing import Protocol, cast, runtime_checkable
+from typing import Literal, Protocol, cast, runtime_checkable
 
 import httpx
 
@@ -30,13 +33,12 @@ ResponseAcceptancePredicate = Callable[[int, object | None], bool]
 
 _DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
     {
+        HTTPStatus.REQUEST_TIMEOUT,
         HTTPStatus.TOO_MANY_REQUESTS,
         HTTPStatus.INTERNAL_SERVER_ERROR,
-        HTTPStatus.NOT_IMPLEMENTED,
         HTTPStatus.BAD_GATEWAY,
         HTTPStatus.SERVICE_UNAVAILABLE,
         HTTPStatus.GATEWAY_TIMEOUT,
-        521,
     }
 )
 _SCREENSHOT_OPERATIONS = frozenset({"getChartScreenshot", "getDashScreenshot"})
@@ -77,13 +79,19 @@ def _screenshot_error_context(payload: object) -> APIErrorContext | None:
 
 
 def retry_after_seconds(value: str | None) -> float | None:
-    """Parse a Retry-After header given as a number of seconds; other forms are ignored."""
+    """Return seconds until retry for a delay (including fractional seconds) or HTTP date."""
     if value is None:
         return None
     try:
         seconds = float(value)
     except ValueError:
-        return None
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            return max(0.0, when.timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            return None
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
@@ -99,37 +107,53 @@ class RetryPolicy:
     at the start of each attempt and governs retry admission, including
     backoff. An attempt in progress can finish after the budget expires.
     HTTPX applies read and write limits per chunk.
+
+    With `respect_retry_after`, the server's delay on 429 and 503 takes
+    precedence over local backoff, even above `max_backoff`. Otherwise
+    `jitter="full"` samples uniformly from zero to the capped backoff.
     """
 
     total_timeout: float = 100.0
     request_timeout: float = 30.0
     connect_timeout: float = 30.0
     max_attempts: int = 1
-    backoff_factor: float = 0.1
-    max_backoff: float = 1.0
+    backoff_factor: float = 2.0
+    max_backoff: float = 10.0
     retryable_status_codes: frozenset[int] = field(default_factory=lambda: _DEFAULT_RETRYABLE_STATUS_CODES)
     retry_transport_errors: bool = True
+    respect_retry_after: bool = True
+    jitter: Literal["none", "full"] = "full"
 
     def __post_init__(self) -> None:
-        if self.total_timeout <= 0:
-            raise ValueError("total_timeout must be positive")
-        if self.request_timeout <= 0:
-            raise ValueError("request_timeout must be positive")
-        if self.connect_timeout <= 0:
-            raise ValueError("connect_timeout must be positive")
-        if self.max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
-        if self.backoff_factor < 0:
-            raise ValueError("backoff_factor must not be negative")
-        if self.max_backoff < 0:
-            raise ValueError("max_backoff must not be negative")
+        for name in ("total_timeout", "request_timeout", "connect_timeout"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        if isinstance(self.max_attempts, bool) or not isinstance(self.max_attempts, int) or self.max_attempts < 1:
+            raise ValueError("max_attempts must be a positive integer")
+        for name in ("backoff_factor", "max_backoff"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
+        if self.jitter not in ("none", "full"):
+            raise ValueError("jitter must be 'none' or 'full'")
 
-    def backoff_before_attempt(self, attempt: int) -> float:
-        """Return the delay before a one-based retry attempt."""
-
+    def backoff_before_attempt(self, attempt: int, *, retry_after: float | None = None) -> float:
+        """Return the delay before a one-based attempt, including any server hint."""
         if attempt <= 1:
             return 0.0
-        return min(self.backoff_factor * (2.0 ** (attempt - 2)), self.max_backoff)
+        if self.respect_retry_after and retry_after is not None:
+            return retry_after
+        try:
+            delay = min(math.ldexp(self.backoff_factor, attempt - 2), self.max_backoff)
+        except OverflowError:
+            delay = self.max_backoff
+        return random.uniform(0.0, delay) if self.jitter == "full" else delay
+
+    def can_retry_transport_error(self, error: httpx.TransportError) -> bool:
+        return self.retry_transport_errors and isinstance(
+            error, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
+        )
 
     def can_retry_error(self, error_code: int) -> bool:
         return error_code in self.retryable_status_codes
@@ -213,8 +237,10 @@ class DataLensHTTPClient:
         transport: httpx.BaseTransport | None = None,
         event_hooks: HTTPEventHooks | None = None,
         error_transformer: ErrorTransformerProtocol = DATALENS_ERROR_TRANSFORMER,
+        transient_retry_policy: RetryPolicy | None = None,
     ) -> None:
         self._installation = installation
+        self._transient_retry_policy = transient_retry_policy or TRANSIENT_RETRY_POLICY
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
@@ -261,8 +287,9 @@ class DataLensHTTPClient:
         policy: RetryPolicy,
         attempt: int,
         deadline: float,
+        retry_after: float | None = None,
     ) -> httpx.Timeout | None:
-        delay = policy.backoff_before_attempt(attempt)
+        delay = policy.backoff_before_attempt(attempt, retry_after=retry_after)
         remaining = deadline - time.perf_counter()
         if delay >= remaining:
             return None
@@ -370,6 +397,10 @@ class DataLensHTTPClient:
         retry_policy: RetryPolicy,
         accept_response: ResponseAcceptancePredicate | None = None,
     ) -> JSONResponse:
+        # Only RPCs explicitly marked by the API layer opt into the client override.
+        # An equal, separately supplied policy still belongs to the caller.
+        if retry_policy is TRANSIENT_RETRY_POLICY:
+            retry_policy = self._transient_retry_policy
         operation = self._operation(path)
         url = self._url(path)
         deadline = time.perf_counter() + retry_policy.total_timeout
@@ -392,7 +423,7 @@ class DataLensHTTPClient:
             except httpx.TransportError as exc:
                 duration = time.perf_counter() - started
                 next_timeout = None
-                if retry_policy.retry_transport_errors and attempt < retry_policy.max_attempts:
+                if retry_policy.can_retry_transport_error(exc) and attempt < retry_policy.max_attempts:
                     next_timeout = self._timeout_before_attempt(
                         policy=retry_policy,
                         attempt=attempt + 1,
@@ -448,6 +479,9 @@ class DataLensHTTPClient:
                     policy=retry_policy,
                     attempt=attempt + 1,
                     deadline=deadline,
+                    retry_after=retry_after_seconds(response.headers.get("retry-after"))
+                    if response.status_code in (HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE)
+                    else None,
                 )
             if next_timeout is not None:
                 LOGGER.warning(

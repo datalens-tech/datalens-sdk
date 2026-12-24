@@ -17,6 +17,7 @@ from datalens_sdk import (
     DataLensTransportError,
     LockedError,
     NotFoundError,
+    RateLimitError,
     ResponseAcceptancePredicate,
     RetryPolicy,
     ServerError,
@@ -27,7 +28,7 @@ from datalens_sdk.api.dataset import DatasetAPI
 
 
 def test_retry_policy_validates_and_calculates_capped_backoff() -> None:
-    policy = RetryPolicy(max_attempts=4, backoff_factor=0.25, max_backoff=0.4)
+    policy = RetryPolicy(max_attempts=4, backoff_factor=0.25, max_backoff=0.4, jitter="none")
 
     assert RetryPolicy() == DEFAULT_RETRY_POLICY
     assert DEFAULT_RETRY_POLICY.max_attempts == 1
@@ -35,7 +36,7 @@ def test_retry_policy_validates_and_calculates_capped_backoff() -> None:
     assert DEFAULT_RETRY_POLICY.request_timeout == 30.0
     assert DEFAULT_RETRY_POLICY.connect_timeout == 30.0
     assert [policy.backoff_before_attempt(attempt) for attempt in range(1, 5)] == [0.0, 0.25, 0.4, 0.4]
-    assert policy.retryable_status_codes == frozenset({429, 500, 501, 502, 503, 504, 521})
+    assert policy.retryable_status_codes == frozenset({408, 429, 500, 502, 503, 504})
     assert policy.can_retry_error(503)
     assert not policy.can_retry_error(505)
     with pytest.raises(ValueError, match="max_attempts"):
@@ -50,6 +51,13 @@ def test_retry_policy_validates_and_calculates_capped_backoff() -> None:
         RetryPolicy(backoff_factor=-0.1)
     with pytest.raises(ValueError, match="max_backoff"):
         RetryPolicy(max_backoff=-0.1)
+    with pytest.raises(ValueError, match="total_timeout"):
+        RetryPolicy(total_timeout=float("nan"))
+    with pytest.raises(ValueError, match="max_backoff"):
+        RetryPolicy(max_backoff=float("inf"))
+    with pytest.raises(ValueError, match="jitter"):
+        RetryPolicy(jitter="other")  # type: ignore[arg-type]
+    assert policy.backoff_before_attempt(2000) == 0.4
 
 
 def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
@@ -67,6 +75,7 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
         return responses.pop(0)
 
     sleeps: list[float] = []
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
     monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
     caplog.set_level(logging.DEBUG, logger="datalens_sdk.http")
 
@@ -81,19 +90,110 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
 
     assert payload["id"] == "dataset-1"
     assert len(requests) == 2
-    assert sleeps == [0.1]
+    assert sleeps == [2.0]
     assert requests[0].headers["user-agent"] == "datalens-sdk/1.2.3 (yacloud)"
     assert requests[0].headers["x-dl-api-version"] == "42"
     assert "Retrying DataLens request after response" in caplog.text
     assert "operation=getDataset" in caplog.text
 
 
-def test_mutating_rpc_is_not_retried_and_logs_no_request_body(caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("retry_after", ["24", "Thu, 01 Jan 1970 00:00:24 GMT"])
+def test_retry_after_is_a_minimum_even_above_the_backoff_cap(
+    monkeypatch: pytest.MonkeyPatch, status: int, retry_after: str
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("datalens_sdk.http.time.time", lambda: 0.0)
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    responses = [
+        httpx.Response(status, headers={"Retry-After": retry_after}),
+        httpx.Response(200, json={"id": "dataset-1"}),
+    ]
+
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        transport=httpx.MockTransport(lambda request: responses.pop(0)),
+    ) as client:
+        assert DatasetAPI(client).get("dataset-1")["id"] == "dataset-1"
+
+    assert sleeps == [24.0]
+
+
+@pytest.mark.parametrize("header", [None, "-1", "later", "nan", "inf"])
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
+def test_transient_errors_use_full_jitter_without_a_valid_hint(
+    monkeypatch: pytest.MonkeyPatch, header: str | None, status: int
+) -> None:
+    sleeps: list[float] = []
+    windows: list[tuple[float, float]] = []
+
+    def sample(low: float, high: float) -> float:
+        windows.append((low, high))
+        return (low + high) / 2
+
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", sample)
+    headers = {"Retry-After": header} if header is not None else {}
+    responses = [
+        httpx.Response(status, headers=headers),
+        httpx.Response(status, headers=headers),
+        httpx.Response(200, json={}),
+    ]
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://example.test",
+        transport=httpx.MockTransport(lambda request: responses.pop(0)),
+    ) as client:
+        DatasetAPI(client).get("dataset-1")
+
+    assert windows == [(0, 2), (0, 4)]
+    assert sleeps == [1, 2]
+
+
+def test_retry_after_can_be_ignored_and_jitter_disabled() -> None:
+    policy = RetryPolicy(max_attempts=3, backoff_factor=5, max_backoff=10, jitter="none", respect_retry_after=False)
+    assert policy.backoff_before_attempt(2, retry_after=24) == 5
+    assert policy.backoff_before_attempt(3, retry_after=9) == 10
+
+
+def test_retry_after_outside_the_budget_preserves_the_original_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            headers={"Retry-After": "100", "x-request-id": "limited"},
+            json={"code": "ERR.RATE_LIMIT", "message": "slow down"},
+        )
+
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", lambda delay: pytest.fail("unexpected sleep"))
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://example.test",
+            transport=httpx.MockTransport(handle),
+        ) as client,
+        pytest.raises(RateLimitError) as raised,
+    ):
+        DatasetAPI(client).get("dataset-1")
+
+    assert raised.value.context.attempts == 1
+    assert raised.value.context.retry_after == 100
+    assert raised.value.context.request_id == "limited"
+    assert raised.value.context.code == "ERR.RATE_LIMIT"
+
+
+@pytest.mark.parametrize(("status", "error"), [(503, ServerError), (429, RateLimitError)])
+def test_mutating_rpc_is_not_retried_and_logs_no_request_body(
+    caplog: pytest.LogCaptureFixture, status: int, error: type[Exception]
+) -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(503, json={"message": "failed"})
+        return httpx.Response(status, headers={"Retry-After": "7"}, json={"message": "failed"})
 
     caplog.set_level(logging.DEBUG, logger="datalens_sdk.http")
     with (
@@ -104,7 +204,7 @@ def test_mutating_rpc_is_not_retried_and_logs_no_request_body(caplog: pytest.Log
             base_url="https://example.test",
             transport=httpx.MockTransport(handler),
         ) as http_client,
-        pytest.raises(ServerError, match="failed"),
+        pytest.raises(error, match="failed"),
     ):
         DatasetAPI(http_client).create({"secret": "must-not-be-logged"})
 
@@ -185,7 +285,7 @@ def test_retry_attempt_timeouts_are_capped_by_remaining_total_budget(monkeypatch
         http_client.post_json(
             "/rpc/getConnection",
             {},
-            retry_policy=RetryPolicy(max_attempts=2, backoff_factor=0.1),
+            retry_policy=RetryPolicy(max_attempts=2, backoff_factor=0.1, jitter="none"),
         )
 
     assert len(requests) == 2
@@ -270,12 +370,13 @@ def test_conflict_status_is_not_retried_even_for_read_rpc() -> None:
     assert "request=POST https://example.test/rpc/getDataset" in str(exc_info.value)
 
 
-def test_unlisted_server_status_is_not_retried_for_read_rpc() -> None:
+@pytest.mark.parametrize("status", [501, 505, 521])
+def test_unlisted_server_status_is_not_retried_for_read_rpc(status: int) -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        return httpx.Response(505, json={"message": "HTTP version not supported"})
+        return httpx.Response(status, json={"message": "HTTP version not supported"})
 
     with (
         DataLensHTTPClient(
@@ -305,6 +406,7 @@ def test_transport_errors_retry_then_raise_typed_context(
         raise httpx.ConnectError("network down", request=request)
 
     sleeps: list[float] = []
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
     monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
     caplog.set_level(logging.WARNING, logger="datalens_sdk.http")
 
@@ -321,7 +423,7 @@ def test_transport_errors_retry_then_raise_typed_context(
         DatasetAPI(http_client).get("dataset-1")
 
     assert len(requests) == 3
-    assert sleeps == [0.1, 0.2]
+    assert sleeps == [2.0, 4.0]
     assert exc_info.value.method == "POST"
     expected_url = f"{base_url}/rpc/getDataset"
     assert exc_info.value.url == expected_url
@@ -331,6 +433,37 @@ def test_transport_errors_retry_then_raise_typed_context(
     assert exc_info.value.reason == "network down"
     assert caplog.text.count("Retrying DataLens request after transport error") == 2
     assert "DataLens transport failed" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("error", "attempts"),
+    [
+        (httpx.ReadTimeout, 3),
+        (httpx.ReadError, 3),
+        (httpx.RemoteProtocolError, 3),
+        (httpx.LocalProtocolError, 1),
+        (httpx.UnsupportedProtocol, 1),
+        (httpx.ProxyError, 1),
+    ],
+)
+def test_only_transient_transport_errors_are_retried(error: type[httpx.TransportError], attempts: int) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise error("failed", request=request)
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://example.test",
+            transport=httpx.MockTransport(handle),
+            transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0),
+        ) as client,
+        pytest.raises(DataLensTransportError) as raised,
+    ):
+        DatasetAPI(client).get("dataset-1")
+
+    assert raised.value.attempts == attempts
+    assert isinstance(raised.value.__cause__, error)
 
 
 def test_dataset_http_400_with_component_errors_is_returned_with_base_log(

@@ -109,6 +109,41 @@ The provider signs a five-minute PS256 JWT, exchanges it for an Enterprise
 access token, and refreshes the access token automatically before it expires.
 Client JWT lifetimes are configurable up to the Enterprise limit of 10 minutes.
 
+## Retries and timeouts
+
+Yandex Cloud and Enterprise clients make up to **three attempts per eligible RPC**,
+including the original request. The SDK selects these operations explicitly.
+They include reads and some idempotent operations such as saving a dashboard
+state by content hash. Creating, updating or deleting a dashboard and changing
+permissions each get one attempt. If a follow-up read fails, only that read
+can repeat. Screenshots have their own timeout and 429 handling.
+
+The built-in policy retries HTTP 408, 429, 500, 502, 503 and 504, HTTPX timeouts,
+network errors and remote protocol errors. On 429 or 503, a valid `Retry-After`
+in seconds or as an HTTP date takes precedence over local backoff. Otherwise
+full jitter picks a delay uniformly from 0–2 seconds, then 0–4 seconds.
+The default 10-second backoff cap applies only to local delays.
+
+The 100-second per-RPC budget includes attempts and waits. The client returns
+the last error if the delay would exhaust that budget. Each HTTPX phase has a
+30-second timeout capped by the remaining budget at the start of the attempt.
+An in-flight request can finish later, as HTTPX applies some limits per chunk.
+
+Pass `transient_retry_policy` to configure the built-in transport. This example
+allows longer delays between reads when a server gives no retry time.
+
+```python
+from datalens_sdk import DataLensClientYC, RetryPolicy
+
+policy = RetryPolicy(max_attempts=3, backoff_factor=5, max_backoff=10, jitter="full")
+with DataLensClientYC(transient_retry_policy=policy) as client:
+    dashboard = client.get.dashboard(by_id="<dashboard-id>")
+```
+
+Use `RetryPolicy(max_attempts=1)` to disable these retries. Choose
+`jitter="none"` for deterministic exponential delays or `respect_retry_after=False`
+to use only local backoff. An injected `http_client` owns its own retry settings.
+
 ## Core concepts
 
 The client groups operations by intent:

@@ -74,7 +74,7 @@ exception, classify that exception below.
 - `yc CLI was not found. Install it from https://yandex.cloud/docs/cli/quickstart.` — the default YC auth shells out to `yc`; the CLI is absent.
 - `YC organization ID is not configured...` / `yc iam create-token ... failed` — the `yc` profile is incomplete.
 - `Object is not bound to client operations. Use a client namespace.` — you constructed a domain object by hand instead of getting it through `client.get.*`/`client.create.*`.
-- `http_client cannot be combined with auth, base_url, transport, or event_hooks` — pick one wiring style.
+- `http_client cannot be combined with auth, base_url, transport, event_hooks, or transient_retry_policy` — pick one wiring style.
 
 **Handling:** this is an environment or code problem. Re-run `scripts/preflight.sh` and follow [setup.md](setup.md); for the unbound-object case, fetch the entity through the client instead of instantiating it.
 
@@ -153,7 +153,7 @@ The entity is locked, typically because a person has it open for editing in the 
 
 ## 6. `RateLimitError` (429) — back off, then retry deliberately
 
-429 reports rate limiting. Reads are retried up to 3 times with backoff inside the SDK; writes are never retried automatically (`max_attempts=1`), so a write 429 was a single attempt.
+429 reports rate limiting. Eligible reads get up to three attempts by default, respecting `Retry-After` within the RPC budget. Check `e.context.attempts`, `e.context.request_id` and `e.context.retry_after` (seconds). Permission changes and ordinary writes get a single attempt.
 
 **Handling:** wait meaningfully (seconds, not milliseconds), reduce concurrency and `page_size`-driven fan-out, then retry a failed read once. For writes, a retry requires a known rejection without application; do not replay a permission mutation whose outcome is unknown. If you are batch-creating entities, serialize the loop instead of parallelizing.
 
@@ -171,7 +171,7 @@ Raised client-side at build/execute time (and sometimes at the offending builder
 
 ## 8. `DataLensTransportError` — the request may or may not have arrived
 
-DNS failure, connection refused, TLS problems, timeouts. There is **no `e.context` and no `request_id`** — use `e.method`, `e.url`, `e.attempts`, `e.reason`. Reads were already retried up to 3 times before this surfaced. A screenshot is the exception: it is sent once, and after a timeout the render may still be running on the server.
+DNS failure, connection refused, TLS problems, timeouts. There is **no `e.context` and no `request_id`** — use `e.method`, `e.url`, `e.attempts`, `e.reason`. Eligible reads get up to three attempts by default for timeouts, network errors and remote protocol errors. A screenshot is the exception: it is sent once, and after a timeout the render may still be running on the server.
 
 **Handling:** verify `e.url` is the endpoint you expect (typos in `DATALENS_BASE_URL` show up here) and check VPN/proxy/network before retrying a read. A failed **write** may have been applied: use authorized reads to inspect current state before deciding the next action. Do not resubmit an uncertain permission mutation. A later create conflict does not establish which attempt or actor created the existing entry; verify it using section 4. For a **screenshot** that timed out, raise `timeout` instead of re-running the same call. See [screenshots.md](screenshots.md).
 

@@ -270,13 +270,14 @@ duplicates, publish extra revisions, or reapply non-idempotent actions.
 
 ### Retries: writes are never retried by default
 
-The transport picks a `RetryPolicy` per operation:
+The API layer selects a policy for each RPC.
 
-- **Writes** (create/update/delete/validate) use the default policy with `max_attempts=1` — one shot, no retry.
-- **Reads** (all getters, listings) use an internal 3-attempt policy with exponential backoff, retrying 429/5xx and transport errors automatically.
-- **Screenshots** (`screenshot()`, `get_temp_s3_url()`) are a read with their own policy: one attempt within the call's `timeout`, because a started render is never repeated. Only a 429, which is rejected before rendering, is waited out by its `Retry-After`. See [screenshots.md](screenshots.md).
+- Writes such as dashboard mutations and permission changes get one attempt. A failed follow-up read never causes the transport to replay the write.
+- Reads and explicitly retryable operations such as `validateDataset` and content-deduplicated `createEntryState` get up to three attempts by default. The SDK retries 408, 429, 500, 502, 503 and 504, timeouts, network errors and remote protocol errors.
+- On 429 and 503 the client waits for `Retry-After` (seconds or HTTP date) when present and valid. Otherwise it picks a random delay of 0–2 seconds, then 0–4 seconds. The 100-second budget covers requests and waits for one RPC.
+- Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
-The retry policy is not a constructor knob. To change write retries you must inject a custom transport via `http_client=` (an object implementing `post_json`/`post_json_object` that overrides `retry_policy` before delegating). `http_client=` is mutually exclusive with `auth=`, `base_url=`, `transport=`, and `event_hooks=` — combining them raises `DataLensConfigurationError`. Think twice: creates are not idempotent, so blind write retries can produce 409s.
+On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An injected `http_client=` owns its policy and cannot be combined with these transport options.
 
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 

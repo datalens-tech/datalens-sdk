@@ -170,6 +170,7 @@ from datalens_sdk.http import (
     DataLensHTTPClient,
     HTTPClientProtocol,
     HTTPEventHooks,
+    RetryPolicy,
 )
 from datalens_sdk.permissions import PermissionsNamespace as PermissionsNamespace
 from datalens_sdk.raw import RawNamespace
@@ -1212,6 +1213,7 @@ class DataLensClientBase:
         transport: httpx.BaseTransport | None = None,
         event_hooks: HTTPEventHooks | None = None,
         http_client: HTTPClientProtocol | None = None,
+        transient_retry_policy: RetryPolicy | None = None,
         ui_base_url: str | None = None,
     ) -> None:
         if not self.INSTALLATION:
@@ -1220,10 +1222,10 @@ class DataLensClientBase:
         self._installation_info = self._installations[self.INSTALLATION]
         if http_client is not None:
             if auth is not _DEFAULT_AUTH_PROVIDER or any(
-                value is not None for value in (base_url, transport, event_hooks)
+                value is not None for value in (base_url, transport, event_hooks, transient_retry_policy)
             ):
                 raise DataLensConfigurationError(
-                    "http_client cannot be combined with auth, base_url, transport, or event_hooks"
+                    "http_client cannot be combined with auth, base_url, transport, event_hooks, or transient_retry_policy"
                 )
             self._http = http_client
             self._owns_http_client = False
@@ -1248,6 +1250,7 @@ class DataLensClientBase:
                 auth=_AuthProviderHTTPXAuth(auth_provider),
                 transport=transport,
                 event_hooks=event_hooks,
+                transient_retry_policy=transient_retry_policy,
             )
             self._owns_http_client = True
         dto_module = import_module(f"{self.GENERATED_PACKAGE}.dto")
