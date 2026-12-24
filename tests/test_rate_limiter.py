@@ -323,7 +323,7 @@ def test_nested_admission_failure_keeps_the_outer_dispatch_count(clock: Clock, r
 
     assert paths == (["/rpc/getChartScreenshot"] * 2 if render else ["/rpc/modifyPermissions"])
     assert failed.value.url.endswith(paths[-1])
-    assert failed.value.attempts == 1
+    assert failed.value.attempts == len(paths)
     assert isinstance(failed.value.__cause__, dl.DataLensTransportError)
     assert failed.value.__cause__.attempts == 0
 

@@ -723,12 +723,13 @@ def test_lakehouse_get_retries_one_transient_failure_then_succeeds(monkeypatch: 
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
 
 
-def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_lakehouse_wait_accepts_terminal_retry_after_polling_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = FakeClock()
     _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", clock.monotonic)
     requests: list[httpx.Request] = []
     responses = [
-        httpx.Response(503, json={"message": "try again"}),
+        httpx.Response(503, headers={"Retry-After": "60"}),
         httpx.Response(200, json={"id": "operation-1", "done": True, "metadata": {}}),
     ]
 
@@ -750,7 +751,6 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
         sdk_version="test",
         base_url="https://lakehouse.test",
         transport=httpx.MockTransport(handle),
-        transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0),
     ) as http_client:
         service = CountingService(api=LakehouseOperationAPI(http_client))
         result = replace(_snapshot(), _operations=service).wait(timeout=5.0)
@@ -758,7 +758,7 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
     assert result.done is True
     assert service.calls == ["operation-1"]
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert clock.sleeps == []
+    assert clock.sleeps == [60.0]
 
 
 @pytest.mark.parametrize(

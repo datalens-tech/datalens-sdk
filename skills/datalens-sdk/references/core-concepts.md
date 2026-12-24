@@ -278,7 +278,9 @@ The API layer selects a policy for each RPC.
 - The default `total_timeout` of 100 seconds covers attempts and waits for one RPC. To increase it while keeping three attempts, use `RetryPolicy(max_attempts=3, total_timeout=180)`. A request already in progress can finish after the budget expires.
 - Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
-On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An operation can accept an error status as a result before retries are considered. For example, `getDataset` and `validateDataset` return a dataset with `component_errors` even if your policy retries HTTP 400. An injected `http_client=` owns its policy and cannot be combined with these transport options.
+On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. The supplied policy replaces all defaults for these calls. `RetryPolicy()` makes one attempt. Use `RetryPolicy(max_attempts=3, jitter="none")` for three attempts with deterministic local delays. An operation can accept an error status as a result before retries are considered. For example, `getDataset` and `validateDataset` return a dataset with `component_errors` even if your policy retries HTTP 400. An injected `http_client=` owns its policy and cannot be combined with these transport options.
+
+Low-level wrappers should forward `retry_policy` unchanged. The native client recognizes the API layer's `TRANSIENT_RETRY_POLICY` by identity. A copy, even with equal values, counts as an explicit policy and keeps its own settings.
 
 ### Request rate
 
@@ -296,13 +298,11 @@ with DataLensClientYC(
 
 One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. A response with `RateLimit-Remaining: 0` and a valid reset time also pauses sends. The limiter does not predict when a positive remaining quota will run out. A write can still receive a 429 and will not be replayed automatically.
 
-Shared pauses overlap retry delays and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`. The client waits before authentication and checks the slot again just before dispatch. If a nested call or a new cooldown delays dispatch, the SDK refreshes provider headers after the wait without replaying request hooks. A refresh replaces the complete set of provider headers.
+Shared pauses overlap retry delays and consume the RPC budget, even with retries or `respect_retry_after` disabled. The client waits before authentication and checks again immediately before dispatch. If an earlier response extends the pause during preparation, the SDK refreshes the provider's full header set after waiting without replaying request hooks. Keep the URL and provider headers unchanged in hooks. A conflicting edit prevents refresh and raises `DataLensConfigurationError`. Keep hooks short because a slow hook can outlive a token.
 
-Only one thread at a time prepares a request for a given limiter. An auth provider or request hook that waits for another thread to send through the same limiter can stall both calls until the waiting RPC times out. Let the hook return before waiting for that work.
+Only one thread at a time prepares a request per limiter. Auth providers and request hooks cannot make a nested call on the same thread through that limiter. The SDK raises `DataLensConfigurationError` before the nested send. Use an independent limiter or move the call to a response hook, which runs after dispatch. Avoid waiting for another thread that needs the same limiter during preparation.
 
-Keep the request URL and provider headers unchanged in request hooks. If the SDK needs to refresh credentials after such a change, it raises `DataLensConfigurationError` before dispatch. A credential refresh that calls an RPC through the same limiter also raises this error because each nested send would consume the slot reserved for the outer call.
-
-SDK auth providers, including custom header providers, work with the limiter. The low-level `DataLensHTTPClient` supports no auth, `httpx.BasicAuth` and `httpx.DigestAuth` with the limiter. Arbitrary `httpx.Auth` flows may mix token exchanges and RPCs. Use them without the limiter or move token acquisition into a header provider.
+The limiter supports SDK header providers, including custom ones. Low-level `DataLensHTTPClient` also supports no auth and HTTPX Basic auth. Digest and custom HTTPX auth flows may send multiple requests per attempt and require disabling the limiter.
 
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 

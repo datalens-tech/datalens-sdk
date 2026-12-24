@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Callable
 from http import HTTPStatus
 import math
 import re
@@ -13,15 +13,7 @@ from datalens_sdk.errors import DataLensConfigurationError
 if TYPE_CHECKING:
     import httpx
 
-
-@dataclass(frozen=True, slots=True)
-class _Admission:
-    deadline: float
-    not_before: float = 0.0
-    reserve: float = 0.0
-
-    def allows(self, start: float) -> bool:
-        return start < self.deadline and self.deadline - start >= self.reserve
+    from datalens_sdk.http import _Admission
 
 
 class RateLimiter:
@@ -40,24 +32,23 @@ class RateLimiter:
         self._condition = Condition()
         self._next_start = 0.0
         self._preparing: int | None = None
-        self._refreshing = False
 
-    def _prepare(self, admission: _Admission, *, refreshing: bool = False) -> bool:
-        """Let one thread authenticate when a slot is due, without spending it."""
+    def _prepare(self, admission: _Admission) -> bool:
+        """Reserve preparation for one thread. Never hold the lock across user code."""
+        owner = get_ident()
         while True:
             with self._condition:
-                if not refreshing and self._refreshing and self._preparing == get_ident():
-                    # Each nested send would steal the slot and trigger another refresh.
-                    raise DataLensConfigurationError("Credential refresh cannot reuse the same rate_limiter")
+                if self._preparing == owner:
+                    raise DataLensConfigurationError(
+                        "Auth providers and request hooks cannot reuse the same rate_limiter"
+                    )
                 now = time.perf_counter()
                 start = max(now, self._next_start, admission.not_before)
                 if not admission.allows(start):
                     return False
                 if start == now:
-                    # An auth provider or hook can make a nested call on the same thread.
-                    if self._preparing in (None, get_ident()):
-                        self._preparing = get_ident()
-                        self._refreshing = refreshing
+                    if self._preparing is None:
+                        self._preparing = owner
                         return True
                     if not self._condition.wait(admission.deadline - now):
                         return False
@@ -65,27 +56,31 @@ class RateLimiter:
             time.sleep(start - now)
 
     def _release(self) -> None:
-        """Release preparation on dispatch or when auth or a hook failed."""
+        """Release before network I/O or on a pre-dispatch failure."""
         with self._condition:
             if self._preparing == get_ident():
                 self._preparing = None
-                self._refreshing = False
                 self._condition.notify_all()
 
-    def _earliest_start(self, not_before: float) -> float:
-        """Check feasibility without claiming the slot or starting authentication."""
-        with self._condition:
-            return max(self._next_start, not_before)
-
-    def _acquire(self, admission: _Admission) -> float | None:
-        """Atomically claim a slot at dispatch and return the remaining budget."""
-        with self._condition:
-            now = time.perf_counter()
-            if now < self._next_start or not admission.allows(now):
-                return None
-            self._next_start = now + self._interval
-            self._release()
-            return admission.deadline - now
+    def _acquire(self, admission: _Admission, refresh: Callable[[], None]) -> float | None:
+        """A response already in flight can extend the pause during preparation."""
+        needs_refresh = False
+        while True:
+            with self._condition:
+                now = time.perf_counter()
+                start = max(now, self._next_start)
+                if not admission.allows(start):
+                    return None
+                if start == now and not needs_refresh:
+                    self._next_start = now + self._interval
+                    self._release()
+                    return admission.deadline - now
+            if start > now:
+                time.sleep(start - now)
+                needs_refresh = True
+            else:
+                refresh()
+                needs_refresh = False
 
     def _observe(
         self,

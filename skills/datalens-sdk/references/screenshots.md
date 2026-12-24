@@ -167,26 +167,29 @@ link.
 ## Rate limit, timeouts, and failures
 
 Yandex Cloud currently accepts 3 screenshots per minute for charts and 3 per
-minute for dashboards. `get_temp_s3_url()` counts as one. When the server
-answers that the limit is reached, the SDK waits for the time the server names
-and sends the request again, as long as that wait fits in `timeout`. The client
-counts the delay from receipt of the response headers. Time spent in response
-hooks or reading the body counts toward the wait. A fourth
-screenshot in a row can therefore take up to a minute longer. When the wait
-does not fit, or the server names none, the call fails with `RateLimitError`;
-`error.context.retry_after` holds the named seconds. Do not add your own retry
-loop around it.
+minute for dashboards. `get_temp_s3_url()` counts as one. The native client
+resubmits only after the render endpoint rejects the current request with
+HTTP 429 or a 429 error inside HTTP 200 and provides a valid `Retry-After`.
+It waits at least one second from receipt of the response headers and reserves
+at least one second for the next attempt. Response hooks and body reads count
+toward the delay. If the delay is missing or leaves too little time, the SDK
+raises `RateLimitError`. Check `error.context.retry_after` for the delay in
+seconds, or `None` if no valid hint was provided.
 
-A render usually takes a few seconds. For a heavy dashboard raise `timeout`
-instead of repeating the call: the SDK never repeats a render that started.
-A client-side timeout raises `DataLensTransportError`.
+A wrapper that forwards `retry_policy` unchanged preserves the render deadline.
+An injected client that raises `RateLimitError` on its own controls its own
+retry behavior. The SDK cannot verify that exception's origin. Digest and
+custom HTTPX auth flows can also return an unrelated response, so automatic
+render resubmission is disabled for them.
 
-This differs from other reads, which the SDK retries by itself. After a
-`DataLensTransportError` or a `ServerError` the render may still be running
-on the server, so the general advice in
-[troubleshooting.md](troubleshooting.md) to re-run a failed read does not
-apply as is: raise `timeout` after a client-side timeout, re-run at most once
-after a `ServerError`, then report the request id.
+A shared limiter applies to the first render and every resubmission. If the
+first attempt cannot start in time, `DataLensTransportError.attempts` is zero.
+A quota reset alone never authorizes another render.
+
+A heavy dashboard may need a larger `timeout`. A `DataLensTransportError`
+after dispatch or a `ServerError` can leave a render running. Check the original
+request ID, if available, before considering another call. Avoid adding an
+automatic retry loop.
 
 A chart that fails inside DataLens does not fail the call: the picture is
 returned with the chart's error drawn in it. A QL parameter value whose shape

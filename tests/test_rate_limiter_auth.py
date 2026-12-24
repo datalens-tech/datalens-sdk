@@ -61,116 +61,133 @@ def test_retry_refreshes_iam_token_after_long_cooldown() -> None:
     assert sends == [(0, "Bearer old"), (70, "Bearer fresh")]
 
 
-def test_write_reauthenticates_if_another_client_starts_a_cooldown_during_auth() -> None:
+@pytest.mark.parametrize(("phase", "change_auth"), [("auth", False), ("hook", False), ("hook", True)])
+def test_late_cooldown_refreshes_provider_headers_without_replaying_hooks(phase: str, change_auth: bool) -> None:
     limiter = dl.RateLimiter(max_rps=1)
-    sends: list[tuple[float, str]] = []
+    sent, release = Event(), Event()
+    auth_times: list[float] = []
+    hook_times: list[float] = []
+    sends: list[tuple[float, httpx.Headers]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        sends.append((time.time(), request.headers["authorization"]))
+        sends.append((time.time(), request.headers))
         return httpx.Response(403)
 
     def reject(request: httpx.Request) -> httpx.Response:
+        sent.set()
+        assert release.wait(timeout=5)
         return httpx.Response(429, headers={"Retry-After": "70"})
+
+    def finish_earlier_request() -> None:
+        release.set()
+        with pytest.raises(dl.RateLimitError):
+            pending.result(timeout=5)
 
     class Auth(dl.NoAuthProvider):
         def get_headers(self) -> dict[str, str]:
-            issued = time.time()
-            if issued == 0:
-                # Interleave a different RPC after issuing the token but before admission.
-                with pytest.raises(dl.RateLimitError):
-                    other.permissions.entry_acl.modify(entry_id="other", diff=dl.EntryPermissionsDiff())
-            return {"Authorization": f"Bearer issued-at-{issued:.0f}", "x-dl-org-id": "test"}
+            auth_times.append(time.time())
+            if len(auth_times) == 1:
+                if phase == "auth":
+                    finish_earlier_request()
+                return {"Authorization": "old"}
+            return {"X-Api-Key": "new"}
+
+    def on_request(request: httpx.Request | httpx.Response) -> None:
+        hook_times.append(time.time())
+        request.headers["x-hook"] = "keep"
+        if change_auth:
+            del request.headers["Authorization"]
+        if phase == "hook":
+            finish_earlier_request()
 
     with (
         _client(reject, limiter=limiter) as other,
-        _client(handle, auth=Auth(), limiter=limiter) as client,
-        pytest.raises(dl.ForbiddenError) as error,
+        dl.DataLensClientYC(
+            auth=Auth(),
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter,
+            event_hooks={"request": [on_request]},
+        ) as client,
+        ThreadPoolExecutor(max_workers=1) as pool,
     ):
-        client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
+        pending = pool.submit(other.permissions.entry_acl.modify, entry_id="other", diff=dl.EntryPermissionsDiff())
+        try:
+            assert sent.wait(timeout=5)
+            if change_auth:
+                with pytest.raises(dl.DataLensConfigurationError, match="provider headers"):
+                    client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
+                assert sends == []
+            else:
+                with pytest.raises(dl.ForbiddenError) as error:
+                    client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
+                assert error.value.context.attempts == 1
+                assert len(sends) == 1
+                when, headers = sends[0]
+                assert when == 71
+                assert "authorization" not in headers
+                assert headers["x-api-key"] == "new"
+                assert headers["x-hook"] == "keep"
+        finally:
+            release.set()
 
-    assert sends == [(70, "Bearer issued-at-70")]
-    assert error.value.context.attempts == 1
+    assert auth_times == [1, 71]
+    assert hook_times == [1]
 
 
-def test_header_refresh_cannot_repeatedly_consume_its_own_slot() -> None:
+def test_extended_cooldown_exceeding_deadline_skips_credential_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    limiter = dl.RateLimiter(max_rps=1)
+    auth_times: list[float] = []
+    advance = time.sleep
+
+    class Auth(dl.NoAuthProvider):
+        def get_headers(self) -> dict[str, str]:
+            auth_times.append(time.time())
+            return {"Authorization": "original"}
+
+    def on_request(request: httpx.Request | httpx.Response) -> None:
+        limiter._observe(status_code=429, headers=httpx.Headers(), received_at=time.perf_counter(), retry_after=2)
+
+    def extend_during_wait(delay: float) -> None:
+        assert delay == 2
+        advance(1)
+        limiter._observe(status_code=429, headers=httpx.Headers(), received_at=time.perf_counter(), retry_after=10)
+        advance(1)
+
+    monkeypatch.setattr(time, "sleep", extend_during_wait)
+    with (
+        dl.DataLensClientYC(
+            auth=Auth(),
+            transport=httpx.MockTransport(lambda request: pytest.fail("unexpected RPC")),
+            rate_limiter=limiter,
+            transient_retry_policy=dl.RetryPolicy(total_timeout=5),
+            event_hooks={"request": [on_request]},
+        ) as client,
+        pytest.raises(dl.DataLensTransportError) as error,
+    ):
+        client.permissions.entry_acl.get(entry_id="entry-1")
+
+    assert error.value.attempts == 0
+    assert auth_times == [0]
+    assert time.time() == 2
+
+
+@pytest.mark.parametrize("phase", ["auth", "request"])
+def test_same_limiter_reentry_during_preparation_fails_before_either_send(phase: str) -> None:
     limiter = dl.RateLimiter(max_rps=1)
     sends: list[float] = []
 
     class Auth(dl.NoAuthProvider):
         def get_headers(self) -> dict[str, str]:
-            other.permissions.entry_acl.get(entry_id="nested")
+            if phase == "auth":
+                other.permissions.entry_acl.get(entry_id="nested")
             return {}
+
+    def on_request(request: httpx.Request | httpx.Response) -> None:
+        if phase == "request":
+            other.permissions.entry_acl.get(entry_id="nested")
 
     def handle(request: httpx.Request) -> httpx.Response:
         sends.append(time.time())
-        return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
-
-    with _client(handle, limiter=limiter) as other, _client(handle, limiter=limiter, auth=Auth()) as outer:
-        with pytest.raises(dl.DataLensConfigurationError, match="same rate_limiter"):
-            outer.permissions.entry_acl.get(entry_id="outer")
-        assert sends == [0]
-        assert other.permissions.entry_acl.get(entry_id="after").editable
-    assert sends == [0, 1]
-
-
-@pytest.mark.parametrize("reset", [None, "80"])
-def test_nested_rpc_refreshes_credentials_without_replaying_request_hooks(reset: str | None) -> None:
-    limiter = dl.RateLimiter(max_rps=1 / 70)
-    tokens = iter([_ExpiringToken("old", expires_at=65), _ExpiringToken("fresh", expires_at=3600)])
-    sends: list[tuple[str, float, str | None]] = []
-
-    class Auth(dl.YCIAMAuthProvider):
-        def _fetch_token(self) -> _ExpiringToken:
-            return next(tokens)
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        sends.append((request.url.path, time.time(), request.headers.get("authorization")))
-        if request.url.path == "/rpc/preflight":
-            headers = {"RateLimit-Remaining": "0", "RateLimit-Reset": reset} if reset else {}
-            return httpx.Response(200, headers=headers, json={})
-        return httpx.Response(403)
-
-    def preflight(request: httpx.Request | httpx.Response) -> None:
-        other.post_json("/rpc/preflight", {})
-
-    with (
-        dl.DataLensHTTPClient(
-            installation="yacloud",
-            sdk_version="test",
-            base_url="https://datalens.test",
-            transport=httpx.MockTransport(handle),
-            rate_limiter=limiter,
-        ) as other,
-        dl.DataLensClientYC(
-            auth=Auth(org_id="test"),
-            transport=httpx.MockTransport(handle),
-            rate_limiter=limiter,
-            event_hooks={"request": [preflight]},
-        ) as client,
-        pytest.raises(dl.ForbiddenError),
-    ):
-        client.permissions.entry_acl.modify(entry_id="entry-1", diff=dl.EntryPermissionsDiff())
-
-    assert sends == [("/rpc/preflight", 0, None), ("/rpc/modifyPermissions", 80 if reset else 70, "Bearer fresh")]
-
-
-@pytest.mark.parametrize("change_auth", [False, True])
-def test_refresh_replaces_the_provider_header_set_and_preserves_hook_headers(change_auth: bool) -> None:
-    limiter = dl.RateLimiter(max_rps=1)
-    sends: list[httpx.Headers] = []
-
-    class Auth(dl.NoAuthProvider):
-        def get_headers(self) -> dict[str, str]:
-            return {"Authorization": "old"} if time.time() == 0 else {"X-Api-Key": "new"}
-
-    def preflight(request: httpx.Request | httpx.Response) -> None:
-        request.headers["x-hook"] = "keep"
-        if change_auth:
-            del request.headers["Authorization"]
-        other.permissions.entry_acl.get(entry_id="nested")
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        sends.append(request.headers)
         return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
 
     with (
@@ -179,19 +196,73 @@ def test_refresh_replaces_the_provider_header_set_and_preserves_hook_headers(cha
             auth=Auth(),
             transport=httpx.MockTransport(handle),
             rate_limiter=limiter,
-            event_hooks={"request": [preflight]},
+            event_hooks={"request": [on_request]},
+        ) as outer,
+    ):
+        with pytest.raises(dl.DataLensConfigurationError, match="same rate_limiter"):
+            outer.permissions.entry_acl.get(entry_id="outer")
+        assert sends == []
+        assert other.permissions.entry_acl.get(entry_id="after").editable
+    assert sends == [0]
+
+
+@pytest.mark.parametrize("phase", ["request", "response"])
+def test_hook_can_use_an_independent_limiter_or_reuse_one_after_dispatch(phase: str) -> None:
+    limiter = dl.RateLimiter(max_rps=1)
+    sends: list[tuple[str, float]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append((request.url.path, time.time()))
+        return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
+
+    def nested(request: httpx.Request | httpx.Response) -> None:
+        other.post_json("/rpc/nested", {})
+
+    with (
+        dl.DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://datalens.test",
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter if phase == "response" else dl.RateLimiter(max_rps=1),
+        ) as other,
+        dl.DataLensClientYC(
+            auth=None,
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter,
+            event_hooks={phase: [nested]},
         ) as client,
     ):
-        if change_auth:
-            with pytest.raises(dl.DataLensConfigurationError, match="provider headers"):
-                client.permissions.entry_acl.get(entry_id="outer")
-            assert len(sends) == 1
-        else:
-            assert client.permissions.entry_acl.get(entry_id="outer").editable
-            assert len(sends) == 2
-            assert "authorization" not in sends[-1]
-            assert sends[-1]["x-api-key"] == "new"
-            assert sends[-1]["x-hook"] == "keep"
+        assert client.permissions.entry_acl.get(entry_id="outer").editable
+
+    if phase == "request":
+        assert sends == [("/rpc/nested", 0), ("/rpc/getPermissions", 0)]
+    else:
+        assert sends == [("/rpc/getPermissions", 0), ("/rpc/nested", 1)]
+
+
+@pytest.mark.parametrize("custom_provider", [False, True])
+def test_pacing_never_enables_basic_auth_from_url_credentials(custom_provider: bool) -> None:
+    sends: list[tuple[bool, str | None]] = []
+
+    class Auth(dl.NoAuthProvider):
+        def get_headers(self) -> dict[str, str]:
+            return {"X-Api-Key": "custom"}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(("authorization" in request.headers, request.headers.get("x-api-key")))
+        return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
+
+    for limiter in (None, dl.RateLimiter(max_rps=1)):
+        with dl.DataLensClientYC(
+            auth=Auth() if custom_provider else None,
+            base_url="https://demo:dummy@example.invalid",
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter,
+        ) as client:
+            client.permissions.entry_acl.get(entry_id="entry-1")
+
+    assert sends == [(False, "custom" if custom_provider else None)] * 2
 
 
 def test_auth_timeout_does_not_discard_503_retry_deadline() -> None:
@@ -240,28 +311,37 @@ def test_auth_failures_observe_backoff_without_counting_rpc_sends() -> None:
     assert error.value.reason == "token endpoint unavailable"
 
 
-def test_digest_challenge_counts_the_rpc_sent_before_admission_fails() -> None:
-    starts: list[float] = []
+def test_limiter_preserves_explicit_basic_auth() -> None:
+    sends: list[tuple[float, str]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        starts.append(time.time())
-        return httpx.Response(401, headers={"WWW-Authenticate": 'Digest realm="example", nonce="123", qop="auth"'})
+        sends.append((time.time(), request.headers["authorization"].split()[0]))
+        return httpx.Response(200, json={})
 
-    with (
+    with dl.DataLensHTTPClient(
+        installation="enterprise",
+        sdk_version="test",
+        base_url="https://datalens.test",
+        auth=httpx.BasicAuth("demo", "test"),
+        transport=httpx.MockTransport(handle),
+        rate_limiter=dl.RateLimiter(max_rps=1),
+    ) as client:
+        client.post_json("/rpc/getDashboard", {})
+        client.post_json("/rpc/getDashboard", {})
+
+    assert sends == [(0, "Basic"), (1, "Basic")]
+
+
+def test_limiter_rejects_digest_auth_before_sending() -> None:
+    with pytest.raises(dl.DataLensConfigurationError, match="auth"):
         dl.DataLensHTTPClient(
             installation="enterprise",
             sdk_version="test",
             base_url="https://datalens.test",
             auth=httpx.DigestAuth("demo", "test"),
-            transport=httpx.MockTransport(handle),
+            transport=httpx.MockTransport(lambda request: pytest.fail("unexpected request")),
             rate_limiter=dl.RateLimiter(max_rps=1),
-        ) as client,
-        pytest.raises(dl.DataLensTransportError) as error,
-    ):
-        client.post_json("/rpc/getDashboard", {}, retry_policy=dl.RetryPolicy(total_timeout=0.5))
-
-    assert starts == [0]
-    assert error.value.attempts == 1
+        )
 
 
 def test_limiter_rejects_untracked_custom_httpx_auth_before_sending() -> None:
@@ -328,7 +408,7 @@ def test_contenders_prepare_auth_and_request_hooks_once_per_send(monkeypatch: py
     assert auth_times == hook_times == [0, 0.125]
 
 
-def test_digest_challenge_continues_without_restarting_the_first_send() -> None:
+def test_digest_challenge_still_works_without_a_limiter() -> None:
     sends: list[tuple[float, bool]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -343,7 +423,6 @@ def test_digest_challenge_continues_without_restarting_the_first_send() -> None:
         base_url="https://datalens.test",
         auth=httpx.DigestAuth("demo", "test"),
         transport=httpx.MockTransport(handle),
-        rate_limiter=dl.RateLimiter(max_rps=1),
     ) as client:
-        assert client.post_json_with_metadata("/rpc/getDashboard", {}).attempts == 2
-    assert sends == [(0, False), (1, True)]
+        assert client.post_json_with_metadata("/rpc/getDashboard", {}).attempts == 1
+    assert sends == [(0, False), (0, True)]

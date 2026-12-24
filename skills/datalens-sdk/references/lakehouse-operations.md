@@ -43,11 +43,16 @@ terminal_snapshot = new_snapshot.wait(timeout=600.0, poll_interval=2.0)
 
 `by_id` is a required keyword-only non-empty string. With time remaining,
 `wait()` refreshes immediately, then polls at a fixed interval (defaults: 600
-seconds total, 2 seconds between polls). Pass `timeout=None` for no deadline.
+seconds for polling, 2 seconds between polls). Pass `timeout=None` for no deadline.
 It returns the same object without a request when the current snapshot already has
 `done=True`. There is no automatic polling, backoff, callback, async variant,
 or implicit retry of the mutation that produced the operation. Individual
 read-only refresh requests use the SDK's transient retry policy.
+
+The polling deadline is checked between refreshes. Each refresh has a separate
+RPC budget. For example, a refresh started by `wait(timeout=5)` can wait
+60 seconds for `Retry-After` and still return a terminal result. If it returns
+a pending snapshot after the deadline, `wait()` raises `DataLensOperationTimeoutError`.
 
 ## Terminal errors and timeouts
 
