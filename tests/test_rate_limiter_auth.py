@@ -154,6 +154,46 @@ def test_nested_rpc_refreshes_credentials_without_replaying_request_hooks(reset:
     assert sends == [("/rpc/preflight", 0, None), ("/rpc/modifyPermissions", 80 if reset else 70, "Bearer fresh")]
 
 
+@pytest.mark.parametrize("change_auth", [False, True])
+def test_refresh_replaces_the_provider_header_set_and_preserves_hook_headers(change_auth: bool) -> None:
+    limiter = dl.RateLimiter(max_rps=1)
+    sends: list[httpx.Headers] = []
+
+    class Auth(dl.NoAuthProvider):
+        def get_headers(self) -> dict[str, str]:
+            return {"Authorization": "old"} if time.time() == 0 else {"X-Api-Key": "new"}
+
+    def preflight(request: httpx.Request | httpx.Response) -> None:
+        request.headers["x-hook"] = "keep"
+        if change_auth:
+            del request.headers["Authorization"]
+        other.permissions.entry_acl.get(entry_id="nested")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.headers)
+        return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
+
+    with (
+        _client(handle, limiter=limiter) as other,
+        dl.DataLensClientYC(
+            auth=Auth(),
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter,
+            event_hooks={"request": [preflight]},
+        ) as client,
+    ):
+        if change_auth:
+            with pytest.raises(dl.DataLensConfigurationError, match="provider headers"):
+                client.permissions.entry_acl.get(entry_id="outer")
+            assert len(sends) == 1
+        else:
+            assert client.permissions.entry_acl.get(entry_id="outer").editable
+            assert len(sends) == 2
+            assert "authorization" not in sends[-1]
+            assert sends[-1]["x-api-key"] == "new"
+            assert sends[-1]["x-hook"] == "keep"
+
+
 def test_auth_timeout_does_not_discard_503_retry_deadline() -> None:
     starts: list[float] = []
     auth_times: list[float] = []

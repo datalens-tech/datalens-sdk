@@ -276,6 +276,7 @@ class _AttemptTiming:
     url: str
     timeout: httpx.Timeout
     admission: _Admission
+    provider_headers: httpx.Headers | None = field(default=None, repr=False)
     sends: int = 0
     dispatched_at: float = 0.0
     received_at: float = 0.0
@@ -327,13 +328,18 @@ class DataLensHTTPClient:
             raise DataLensConfigurationError(
                 "rate_limiter requires SDK header auth, HTTPX BasicAuth or DigestAuth, or no auth"
             )
+        # For a paced request keep the provider's complete header set so a
+        # refresh can replace it before dispatch without replaying user hooks.
+        self._provider = (
+            auth.provider if rate_limiter is not None and isinstance(auth, _AuthProviderHTTPXAuth) else None
+        )
         self._rate_limiter = rate_limiter
         self._installation = installation
         self._transient_retry_policy = transient_retry_policy or TRANSIENT_RETRY_POLICY
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
-            auth=auth,
+            auth=auth if self._provider is None else None,
             headers={
                 "User-Agent": f"datalens-sdk/{sdk_version} ({installation})",
                 "x-dl-api-version": api_version,
@@ -346,9 +352,24 @@ class DataLensHTTPClient:
         # HTTPX runs response hooks after headers and before buffering the body.
         self._client.event_hooks["response"].insert(0, self._observe_response)
 
-    @staticmethod
-    def _prepare_request(request: httpx.Request) -> None:
+    def _apply_provider_headers(self, request: httpx.Request, timing: _AttemptTiming) -> None:
+        if self._provider is None:
+            return
+        previous = timing.provider_headers
+        if previous is not None and request.url != httpx.URL(timing.url):
+            raise DataLensConfigurationError("Cannot refresh SDK credentials on a rewritten request URL")
+        current = httpx.Headers(self._provider.get_headers())
+        if previous is not None:
+            if any(request.headers.get(key) != previous.get(key) for key in set(previous) | set(current)):
+                raise DataLensConfigurationError("Cannot refresh SDK credentials after a hook changed provider headers")
+            for key in previous:
+                del request.headers[key]
+        request.headers.update(current)
+        timing.provider_headers = current
+
+    def _prepare_request(self, request: httpx.Request) -> None:
         timing = _CURRENT_ATTEMPT.get()
+        self._apply_provider_headers(request, timing)
         # A previous response may have been an intermediate auth challenge.
         timing.retry_at = None
         # A rebuilt request can carry a different client's timeout defaults.
@@ -368,11 +389,7 @@ class DataLensHTTPClient:
                 # credentials after waiting, without running user hooks again.
                 if not limiter._prepare(timing.admission, refreshing=True):
                     raise _SlotUnavailable
-                auth = self._client.auth
-                if isinstance(auth, _AuthProviderHTTPXAuth):
-                    if request.url != httpx.URL(timing.url):
-                        raise DataLensConfigurationError("Cannot refresh SDK credentials on a rewritten request URL")
-                    auth.apply_headers(request)
+                self._apply_provider_headers(request, timing)
             request.extensions["timeout"] = {
                 phase: min(limit, remaining) if limit is not None else remaining
                 for phase, limit in request.extensions["timeout"].items()
