@@ -298,6 +298,8 @@ One limiter spaces all attempts across threads in the same process, including wr
 
 Shared pauses overlap retry delays and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`. The client waits before authentication and checks the slot again just before dispatch. If a nested call or a new cooldown delays dispatch, the SDK refreshes provider headers after the wait without replaying request hooks. A refresh replaces the complete set of provider headers.
 
+Only one thread at a time prepares a request for a given limiter. An auth provider or request hook that waits for another thread to send through the same limiter can stall both calls until the waiting RPC times out. Let the hook return before waiting for that work.
+
 Keep the request URL and provider headers unchanged in request hooks. If the SDK needs to refresh credentials after such a change, it raises `DataLensConfigurationError` before dispatch. A credential refresh that calls an RPC through the same limiter also raises this error because each nested send would consume the slot reserved for the outer call.
 
 SDK auth providers, including custom header providers, work with the limiter. The low-level `DataLensHTTPClient` supports no auth, `httpx.BasicAuth` and `httpx.DigestAuth` with the limiter. Arbitrary `httpx.Auth` flows may mix token exchanges and RPCs. Use them without the limiter or move token acquisition into a header provider.
