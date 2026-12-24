@@ -251,7 +251,11 @@ def _legacy_json_response(
     return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
-class _AdmissionTimeout(Exception):
+class _SlotUnavailable(Exception):
+    """The final request hook could not claim a slot immediately."""
+
+
+class _AdmissionTimeout(DataLensTransportError):
     """The limiter could not admit the next attempt within the RPC budget."""
 
 
@@ -262,6 +266,7 @@ class _AttemptTiming:
     deadline: float
     not_before: float
     reserve: float
+    sends: int = 0
     sequence: int = 0
     received_at: float = 0.0
     retry_after: float | None = None
@@ -374,15 +379,18 @@ class DataLensHTTPClient:
         timing = request.extensions.get("datalens.timing")
         if not isinstance(timing, _AttemptTiming):
             return
-        sequence = self._rate_limiter._acquire(
-            deadline=timing.deadline, not_before=timing.not_before, reserve=timing.reserve
-        )
-        if sequence is None:
-            raise _AdmissionTimeout
+        while (sequence := self._rate_limiter._try_acquire(deadline=timing.deadline)) is None:
+            # Restart an unsent request with fresh credentials. Once HTTPX has sent
+            # a challenge request, we must continue the same auth flow or stop.
+            if not timing.sends or not self._rate_limiter._wait(
+                deadline=timing.deadline, not_before=timing.not_before, reserve=timing.reserve
+            ):
+                raise _SlotUnavailable
         timing.sequence = sequence
         remaining = timing.deadline - time.perf_counter()
         if remaining <= 0:
-            raise _AdmissionTimeout
+            raise _SlotUnavailable
+        timing.sends += 1
         for phase, limit in request.extensions["timeout"].items():
             request.extensions["timeout"][phase] = min(limit, remaining) if limit is not None else remaining
 
@@ -401,6 +409,27 @@ class DataLensHTTPClient:
                 retry_at=timing.retry_at,
             )
 
+    def _post_attempt(
+        self, path: str, body: Mapping[str, object], *, timeout: httpx.Timeout, timing: _AttemptTiming
+    ) -> httpx.Response | None:
+        limiter = self._rate_limiter
+        # Resolve both waits before authentication. Another caller can claim the
+        # slot during auth, so the final hook must still check it under the lock.
+        while limiter is None or limiter._wait(
+            deadline=timing.deadline, not_before=timing.not_before, reserve=timing.reserve
+        ):
+            try:
+                return self._client.post(path, json=dict(body), timeout=timeout, extensions={"datalens.timing": timing})
+            except _SlotUnavailable:
+                if timing.sends:
+                    break
+            finally:
+                # The response hook normally releases tracking, but a failed
+                # transport can exit without receiving any response headers.
+                if limiter is not None and timing.sequence:
+                    limiter._finish(timing.sequence)
+        return None
+
     def _send_with_retries(
         self, path: str, body: Mapping[str, object], *, policy: RetryPolicy, operation: str, url: str
     ) -> tuple[httpx.Response, int]:
@@ -415,10 +444,11 @@ class DataLensHTTPClient:
         timing: _AttemptTiming | None = None
         last: httpx.Response | httpx.TransportError | None = None
 
-        while attempts < policy.max_attempts:
+        # Bound authentication failures even when they never reach the RPC transport.
+        for iteration in range(1, policy.max_attempts + 1):
             now = time.perf_counter()
-            delay = timing.retry_delay(policy, attempts + 1, now) if timing is not None else 0.0
-            if attempts and delay >= deadline - now:
+            delay = timing.retry_delay(policy, iteration, now) if timing is not None else 0.0
+            if iteration > 1 and delay >= deadline - now:
                 break
             timing = _AttemptTiming(deadline, now + delay, reserve)
             remaining = budget
@@ -440,17 +470,21 @@ class DataLensHTTPClient:
                 attempts + 1,
             )
             try:
-                result: httpx.Response | httpx.TransportError = self._client.post(
-                    path, json=dict(body), timeout=timeout, extensions={"datalens.timing": timing}
+                result: httpx.Response | httpx.TransportError | None = self._post_attempt(
+                    path, body, timeout=timeout, timing=timing
                 )
-            except _AdmissionTimeout:
-                break
             except httpx.TransportError as exc:
                 result = exc
 
-            attempts += 1
+            if result is None:
+                if timing.sends:
+                    # An interrupted authentication challenge already sent this RPC.
+                    attempts += timing.sends
+                    last = None
+                break
+            attempts += timing.sends if self._rate_limiter is not None else 1
             if last is not None:
-                self._log_retry(last, operation=operation, url=url, attempt=attempts)
+                self._log_retry(last, operation=operation, url=url, attempt=iteration)
             last = result
             if isinstance(result, httpx.TransportError):
                 if not policy.can_retry_transport_error(result):
@@ -484,7 +518,8 @@ class DataLensHTTPClient:
             attempts,
             reason,
         )
-        raise DataLensTransportError(method="POST", url=url, attempts=attempts, reason=reason) from last
+        error_type = _AdmissionTimeout if last is None else DataLensTransportError
+        raise error_type(method="POST", url=url, attempts=attempts, reason=reason) from last
 
     def _log_retry(
         self, previous: httpx.Response | httpx.TransportError, *, operation: str, url: str, attempt: int

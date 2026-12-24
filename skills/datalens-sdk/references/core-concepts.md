@@ -294,7 +294,9 @@ with DataLensClientYC(
     permissions = client.permissions.entry_acl.get(entry_id=entry_id)
 ```
 
-One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. When both quota headers are available, the limiter accounts for `RateLimit-Remaining` until reset. Shared pauses overlap the retry delay and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`.
+One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. When both quota headers are available, the limiter accounts for `RateLimit-Remaining` until reset. It counts overlapping requests conservatively because the server can process them out of order. This can leave some quota unused. Shared pauses overlap the retry delay and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`.
+
+The client waits before authentication and checks the slot again just before dispatch. If another caller claimed it, the client can repeat authentication and request hooks for an unsent RPC. Keep custom hooks safe to run again.
 
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 

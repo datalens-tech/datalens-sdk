@@ -155,7 +155,7 @@ The entity is locked, typically because a person has it open for editing in the 
 
 429 reports rate limiting. Eligible reads get up to three attempts by default, respecting `Retry-After` within the RPC budget. Check `e.context.attempts`, `e.context.request_id` and `e.context.retry_after` (seconds). Permission changes and ordinary writes get a single attempt.
 
-With a [shared rate limiter](core-concepts.md#request-rate), every 429 can delay other calls, including writes. A local `DataLensTransportError` with `attempts=0` means the limiter could not admit the first attempt within budget. No request was sent for that RPC.
+With a [shared rate limiter](core-concepts.md#request-rate), every 429 can delay other calls, including writes. With the limiter enabled, `DataLensTransportError.attempts` counts RPC sends. Zero means the RPC was never dispatched. Check `reason` for a wait exceeding the budget or a transport failure during authorization. A separate token request may have been sent.
 
 **Handling:** wait meaningfully (seconds, not milliseconds), reduce concurrency and `page_size`-driven fan-out, then retry a failed read once. For writes, a retry requires a known rejection without application; do not replay a permission mutation whose outcome is unknown. If you are batch-creating entities, serialize the loop instead of parallelizing.
 

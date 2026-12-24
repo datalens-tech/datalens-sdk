@@ -13,7 +13,6 @@ from datalens_sdk.domain.screenshot import EntityScreenshot, ScreenshotRequest
 from datalens_sdk.error_transformers import DATALENS_ERROR_TRANSFORMER
 from datalens_sdk.errors import (
     DataLensAPIError,
-    DataLensTransportError,
     RateLimitError,
     translate_dto_validation_error,
     translate_invalid_response_error,
@@ -23,6 +22,7 @@ from datalens_sdk.http import (
     MIN_SCREENSHOT_ATTEMPT_TIMEOUT,
     HTTPClientProtocol,
     RetryPolicy,
+    _AdmissionTimeout,
     _screenshot_error_context,
 )
 
@@ -117,7 +117,7 @@ class ScreenshotService(ScreenshotOperations):
                 if request.entity_kind == "chart":
                     return self._api.get_chart_screenshot(payload, retry_policy=retry_policy)
                 return self._api.get_dash_screenshot(payload, retry_policy=retry_policy)
-            except DataLensTransportError as exc:
+            except _AdmissionTimeout as exc:
                 # A shared cooldown can outlast this render's own Retry-After.
                 if exc.attempts == 0 and last_rejection is not None:
                     raise last_rejection from exc

@@ -6,7 +6,9 @@
 
 - Pass `rate_limiter=RateLimiter(max_rps=...)` to pace all RPC attempts
   across threads. Shared waits honor 429 cooldowns and reported remaining
-  quotas within each request budget. Rate limiting is opt-in.
+  quotas within each request budget. The client waits before authentication,
+  rechecks the slot before dispatch and counts overlapping sends conservatively.
+  Rate limiting is opt-in.
 
 ### Changed
 

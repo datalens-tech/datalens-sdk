@@ -26,7 +26,8 @@ class RateLimiter:
     """Space RPC attempts across all threads and clients sharing this instance.
 
     The first attempt starts immediately. Server quota headers can delay later
-    attempts beyond the minimum interval of 1 / max_rps seconds.
+    attempts beyond the minimum interval of 1 / max_rps seconds. Quota estimates
+    conservatively count overlapping attempts in case the server reordered them.
     """
 
     def __init__(self, *, max_rps: float) -> None:
@@ -38,10 +39,13 @@ class RateLimiter:
         self._lock = Lock()
         self._sequence = 0
         self._next_start = 0.0
+        # Snapshot the number of earlier unresolved sends at each dispatch.
+        self._in_flight: dict[int, int] = {}
         # Keyed by the last start allowed before each reset, independent of response order.
         self._windows: dict[int, float] = {}
 
-    def _acquire(self, *, deadline: float, not_before: float, reserve: float) -> int | None:
+    def _wait(self, *, deadline: float, not_before: float, reserve: float) -> bool:
+        """Wait before authentication, without reserving a slot."""
         queued = False
         while True:
             with self._lock:
@@ -49,14 +53,28 @@ class RateLimiter:
                 start = max(now, self._next_start, not_before)
                 queued = queued or start > now
                 if start >= deadline or (queued and deadline - start < reserve):
-                    return None
+                    return False
                 if start == now:
-                    self._sequence += 1
-                    reset = self._windows.pop(self._sequence, 0.0)
-                    self._next_start = max(now + self._interval, reset)
-                    return self._sequence
+                    return True
             # A concurrent response can extend the wait while we sleep.
             time.sleep(start - now)
+
+    def _try_acquire(self, *, deadline: float) -> int | None:
+        """Claim a slot only if the authenticated request can be sent now."""
+        with self._lock:
+            now = time.perf_counter()
+            if now >= deadline or now < self._next_start:
+                return None
+            self._sequence += 1
+            self._in_flight[self._sequence] = len(self._in_flight)
+            reset = self._windows.pop(self._sequence, 0.0)
+            self._next_start = max(now + self._interval, reset)
+            return self._sequence
+
+    def _finish(self, sequence: int) -> None:
+        """Release tracking after a failed send without refunding its slot."""
+        with self._lock:
+            self._in_flight.pop(sequence, None)
 
     def _observe(
         self,
@@ -69,18 +87,21 @@ class RateLimiter:
     ) -> None:
         reset = _reset_seconds(headers.get("RateLimit-Reset", ""))
         with self._lock:
+            earlier = self._in_flight.pop(sequence, None)
             if status_code == HTTPStatus.TOO_MANY_REQUESTS:
+                # A screenshot's 200 response may later reveal a 429 in its body.
                 self._next_start = max(self._next_start, retry_at or 0.0, received_at + (reset or 0.0))
                 return
 
             remaining = headers.get("RateLimit-Remaining", "").strip()
-            if not reset or not remaining.isascii() or not remaining.isdecimal():
+            if earlier is None or not reset or not remaining.isascii() or not remaining.isdecimal():
                 return
-            # Count attempts that started while this response was in flight.
             # A count larger than the sequence counter can realistically reach is irrelevant.
             if len(remaining) > 20:
                 return
-            last = sequence + int(remaining)
+            # Earlier sends still pending at dispatch may have reached the server
+            # later. Later starts already count against the sequence threshold.
+            last = sequence + int(remaining) - earlier
             until = received_at + reset
             if last <= self._sequence:
                 self._next_start = max(self._next_start, until)

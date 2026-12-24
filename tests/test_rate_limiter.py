@@ -350,3 +350,68 @@ def test_limiter_can_be_shared_explicitly_across_clients(clock: Clock) -> None:
         first.post_json("/rpc/getDashboard", {})
 
     assert starts == [0, 0, 12, 13]
+
+
+@pytest.mark.parametrize("first_finishes_early", [False, True])
+def test_quota_covers_earlier_sends_that_reach_the_server_later(clock: Clock, first_finishes_early: bool) -> None:
+    starts: list[float] = []
+    first_started = Event()
+    release_first = Event()
+    first_done = Event()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        starts.append(clock.now)
+        if len(starts) == 1:
+            first_started.set()
+            assert release_first.wait(timeout=5)
+        elif len(starts) == 2:
+            # The server processed the second send first. The first can consume
+            # the last slot even if its response arrives before these headers.
+            headers = {"RateLimit-Remaining": "1", "RateLimit-Reset": "12"}
+            if first_finishes_early:
+                release_first.set()
+                assert first_done.wait(timeout=5)
+            return httpx.Response(200, headers=headers, json={})
+        return httpx.Response(200, json={})
+
+    with _client(handle) as client, ThreadPoolExecutor(max_workers=1) as pool:
+
+        def first() -> None:
+            client.post_json("/rpc/getDashboard", {})
+            first_done.set()
+
+        pending = pool.submit(first)
+        try:
+            assert first_started.wait(timeout=5)
+            client.post_json("/rpc/getDashboard", {})
+            with pytest.raises(dl.DataLensTransportError) as skipped:
+                client.post_json("/rpc/getDashboard", {}, retry_policy=dl.RetryPolicy(total_timeout=1))
+            assert skipped.value.attempts == 0
+        finally:
+            release_first.set()
+        pending.result(timeout=5)
+        client.post_json("/rpc/getDashboard", {})
+
+    assert starts == [0, 0.125, 12.125]
+
+
+@pytest.mark.parametrize("transport_error", [False, True])
+def test_finished_sends_do_not_reduce_a_subsequent_quota(clock: Clock, transport_error: bool) -> None:
+    starts: list[float] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        starts.append(clock.now)
+        if len(starts) == 1:
+            if transport_error:
+                raise httpx.ReadTimeout("interrupted", request=request)
+            return httpx.Response(429)
+        headers = {"RateLimit-Remaining": "1", "RateLimit-Reset": "12"} if len(starts) == 2 else {}
+        return httpx.Response(200, headers=headers, json={})
+
+    with _client(handle) as client:
+        with pytest.raises(dl.DataLensTransportError if transport_error else dl.RateLimitError):
+            client.post_json("/rpc/getDashboard", {})
+        for _ in range(3):
+            client.post_json("/rpc/getDashboard", {})
+
+    assert starts == [0, 0.125, 0.25, 12.125]
