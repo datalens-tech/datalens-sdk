@@ -90,7 +90,7 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
 
     assert payload["id"] == "dataset-1"
     assert len(requests) == 2
-    assert sleeps == [2.0]
+    assert sleeps == [1.0]
     assert requests[0].headers["user-agent"] == "datalens-sdk/1.2.3 (yacloud)"
     assert requests[0].headers["x-dl-api-version"] == "42"
     assert "Retrying DataLens request after response" in caplog.text
@@ -149,8 +149,8 @@ def test_transient_errors_use_full_jitter_without_a_valid_hint(
     ) as client:
         DatasetAPI(client).get("dataset-1")
 
-    assert windows == [(0, 2), (0, 4)]
-    assert sleeps == [1, 2]
+    assert windows == [(0, 1), (0, 2)]
+    assert sleeps == [0.5, 1]
 
 
 def test_retry_after_can_be_ignored_and_jitter_disabled() -> None:
@@ -423,7 +423,7 @@ def test_transport_errors_retry_then_raise_typed_context(
         DatasetAPI(http_client).get("dataset-1")
 
     assert len(requests) == 3
-    assert sleeps == [2.0, 4.0]
+    assert sleeps == [1.0, 2.0]
     assert exc_info.value.method == "POST"
     expected_url = f"{base_url}/rpc/getDataset"
     assert exc_info.value.url == expected_url

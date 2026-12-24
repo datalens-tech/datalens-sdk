@@ -121,7 +121,7 @@ can repeat. Screenshots have their own timeout and 429 handling.
 The built-in policy retries HTTP 408, 429, 500, 502, 503 and 504, HTTPX timeouts,
 network errors and remote protocol errors. On 429 or 503, a valid `Retry-After`
 in seconds or as an HTTP date takes precedence over local backoff. Otherwise
-full jitter picks a delay uniformly from 0–2 seconds, then 0–4 seconds.
+full jitter picks a delay uniformly from 0–1 seconds, then 0–2 seconds.
 The default 10-second backoff cap applies only to local delays.
 
 The 100-second per-RPC budget includes attempts and waits. The client returns

@@ -723,7 +723,7 @@ def test_lakehouse_get_retries_one_transient_failure_then_succeeds(monkeypatch: 
 
     assert operation.id == "operation-1"
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert sleeps == [2.0]
+    assert sleeps == [1.0]
 
 
 def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -761,7 +761,7 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
     assert result.done is True
     assert service.calls == ["operation-1"]
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert clock.sleeps == [2.0]
+    assert clock.sleeps == [1.0]
 
 
 @pytest.mark.parametrize(
@@ -809,7 +809,7 @@ def test_lakehouse_wait_propagates_api_transport_and_dto_errors(
             source.wait(timeout=10.0)
 
     assert len(requests) == attempts
-    assert clock.sleeps == ([2.0, 4.0] if failure == "transport" else [])
+    assert clock.sleeps == ([1.0, 2.0] if failure == "transport" else [])
     if failure == "api":
         api_error = cast(DataLensAPIError, raised.value)
         assert api_error.context == APIErrorContext(

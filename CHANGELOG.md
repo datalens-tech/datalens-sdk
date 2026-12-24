@@ -5,7 +5,7 @@
 ### Changed
 
 - Honor `Retry-After` on HTTP 429 and 503 for retryable RPCs. The default
-  three attempts now use full jitter over 0–2 and 0–4 seconds without a hint.
+  three attempts now use full jitter over 0–1 and 0–2 seconds without a hint.
   Retry 408 and stop retrying 501, 521 and non-transient transport errors.
   Configure either client with `transient_retry_policy=RetryPolicy(...)`.
   To retain the old local delays use `max_attempts=3`, `backoff_factor=0.1`,

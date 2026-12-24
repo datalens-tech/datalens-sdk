@@ -274,7 +274,7 @@ The API layer selects a policy for each RPC.
 
 - Writes such as dashboard mutations and permission changes get one attempt. A failed follow-up read never causes the transport to replay the write.
 - Reads and explicitly retryable operations such as `validateDataset` and content-deduplicated `createEntryState` get up to three attempts by default. The SDK retries 408, 429, 500, 502, 503 and 504, timeouts, network errors and remote protocol errors.
-- On 429 and 503 the client waits for `Retry-After` (seconds or HTTP date) when present and valid. Otherwise it picks a random delay of 0–2 seconds, then 0–4 seconds. The 100-second budget covers requests and waits for one RPC.
+- On 429 and 503 the client waits for `Retry-After` (seconds or HTTP date) when present and valid. Otherwise it picks a random delay of 0–1 seconds, then 0–2 seconds. The 100-second budget covers requests and waits for one RPC.
 - Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
 On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An injected `http_client=` owns its policy and cannot be combined with these transport options.

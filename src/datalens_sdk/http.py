@@ -117,7 +117,7 @@ class RetryPolicy:
     request_timeout: float = 30.0
     connect_timeout: float = 30.0
     max_attempts: int = 1
-    backoff_factor: float = 2.0
+    backoff_factor: float = 1.0
     max_backoff: float = 10.0
     retryable_status_codes: frozenset[int] = field(default_factory=lambda: _DEFAULT_RETRYABLE_STATUS_CODES)
     retry_transport_errors: bool = True

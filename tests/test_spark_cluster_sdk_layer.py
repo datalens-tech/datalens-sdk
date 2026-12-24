@@ -992,7 +992,7 @@ def test_spark_get_and_refresh_map_complete_cluster_and_retry_reads(monkeypatch:
 
     assert [request.url.path for request in transport.requests] == ["/rpc/getSparkCluster"] * 3
     assert transport.bodies() == [{"id": "public-1"}] * 3
-    assert sleeps == [2.0]
+    assert sleeps == [1.0]
     expected = SparkCluster(
         id="public-1",
         cluster_id="",
