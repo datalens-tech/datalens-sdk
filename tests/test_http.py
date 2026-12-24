@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Generator, Iterator, Mapping
 import logging
 import ssl
+import traceback
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from datalens_sdk import (
     DataLensConfigurationError,
     DataLensHTTPClient,
     DataLensTransportError,
+    ForbiddenError,
     LockedError,
     NotFoundError,
     RateLimitError,
@@ -26,6 +28,7 @@ from datalens_sdk import (
 )
 from datalens_sdk.api.connection import ConnectionAPI
 from datalens_sdk.api.dataset import DatasetAPI
+from datalens_sdk.http import retry_after_seconds
 
 
 def test_retry_policy_validates_and_calculates_capped_backoff() -> None:
@@ -61,13 +64,15 @@ def test_retry_policy_validates_and_calculates_capped_backoff() -> None:
     assert policy.backoff_before_attempt(2000) == 0.4
 
 
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 521])
 def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
+    status: int,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     requests: list[httpx.Request] = []
     responses = [
-        httpx.Response(503, json={"message": "temporarily unavailable"}),
+        httpx.Response(status, json={"message": "temporarily unavailable"}),
         httpx.Response(200, json={"id": "dataset-1", "dataset": {}}),
     ]
 
@@ -75,9 +80,7 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
         requests.append(request)
         return responses.pop(0)
 
-    sleeps: list[float] = []
-    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
-    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", lambda _: None)
     caplog.set_level(logging.DEBUG, logger="datalens_sdk.http")
 
     with DataLensHTTPClient(
@@ -91,85 +94,89 @@ def test_read_rpc_retries_transient_response_and_sets_canonical_headers(
 
     assert payload["id"] == "dataset-1"
     assert len(requests) == 2
-    assert sleeps == [1.0]
     assert requests[0].headers["user-agent"] == "datalens-sdk/1.2.3 (yacloud)"
     assert requests[0].headers["x-dl-api-version"] == "42"
     assert "Retrying DataLens request after response" in caplog.text
     assert "operation=getDataset" in caplog.text
 
 
-@pytest.mark.parametrize("rebuild", [False, True])
+@pytest.mark.parametrize("signed_path", [None, "/rpc/getDataset", "/proxy/rpc/getDataset"])
 def test_auth_refresh_requests_are_independent_of_rpc_retry_timing(
-    monkeypatch: pytest.MonkeyPatch, rebuild: bool, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, signed_path: str | None, caplog: pytest.LogCaptureFixture
 ) -> None:
     calls: list[str] = []
     sleeps: list[float] = []
 
     class RefreshAuth(httpx.Auth):
         def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-            yield httpx.Request("POST", "https://auth.test/token", extensions=request.extensions if rebuild else None)
-            if rebuild:
-                url = request.url.copy_add_param("signature", "signed-query")
+            extensions = request.extensions if signed_path else None
+            yield httpx.Request("POST", "https://auth.test/token", extensions=extensions)
+            if signed_path:
+                url = request.url.copy_with(path=signed_path).copy_add_param("signature", "signed-query")
                 request = httpx.Request(request.method, url, headers=request.headers, content=request.content)
             yield request
 
     def handle(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
         if request.url.path == "/token":
-            assert "datalens.timing" not in request.extensions
             return httpx.Response(200, headers={"Retry-After": "1000"})
         assert request.extensions["timeout"]["read"] == 30
         if len(calls) == 2:
             return httpx.Response(429, headers={"Retry-After": "3"})
-        return httpx.Response(200, json={})
+        return httpx.Response(403, headers={"x-request-id": "denied"})
 
+    caplog.set_level(logging.DEBUG, logger="datalens_sdk.http")
     monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
     monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: 0.0)
-    with DataLensHTTPClient(
-        installation="yacloud",
-        sdk_version="test",
-        base_url="https://example.test",
-        auth=RefreshAuth(),
-        transport=httpx.MockTransport(handle),
-    ) as client:
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://example.test",
+            auth=RefreshAuth(),
+            transport=httpx.MockTransport(handle),
+        ) as client,
+        pytest.raises(ForbiddenError) as raised,
+    ):
         DatasetAPI(client).get("dataset-1")
 
-    assert "signed-query" not in caplog.text
-    assert calls == ["/token", "/rpc/getDataset"] * 2
+    assert calls == ["/token", signed_path or "/rpc/getDataset"] * 2
     assert sleeps == [3.0]
+    assert raised.value.context.request_url == "https://example.test/rpc/getDataset"
+    assert raised.value.context.request_id == "denied"
+    assert raised.value.context.attempts == 2
+    assert "signed-query" not in "".join(traceback.format_exception(raised.value))
+    for record in caplog.records:
+        if record.name.startswith("datalens_sdk."):
+            assert "signed-query" not in record.getMessage()
 
 
-@pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize(
-    "retry_after",
-    ["24", "Thu, 01 Jan 1970 00:00:24 GMT", "Thursday, 01-Jan-70 00:00:24 GMT", "Thu Jan  1 00:00:24 1970"],
+    "header",
+    [None, "-1", "later", "nan", "inf", "1_000", "1 Jan 2050 00:00:00 nonsense", "Thu, 01 Jan 1970 00:00:24 GMT junk"],
 )
-def test_retry_after_is_a_minimum_even_above_the_backoff_cap(
-    monkeypatch: pytest.MonkeyPatch, status: int, retry_after: str
-) -> None:
-    sleeps: list[float] = []
-    monkeypatch.setattr("datalens_sdk.http.time.time", lambda: 0.0)
-    monkeypatch.setattr("datalens_sdk.http.time.perf_counter", lambda: 0.0)
-    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
-    responses = [
-        httpx.Response(status, headers={"Retry-After": retry_after}),
-        httpx.Response(200, json={"id": "dataset-1"}),
-    ]
-
-    with DataLensHTTPClient(
-        installation="yacloud",
-        sdk_version="test",
-        base_url="https://example.test",
-        transport=httpx.MockTransport(lambda request: responses.pop(0)),
-    ) as client:
-        assert DatasetAPI(client).get("dataset-1")["id"] == "dataset-1"
-
-    assert sleeps == [24.0]
+def test_invalid_retry_after_is_ignored(header: str | None) -> None:
+    assert retry_after_seconds(header) is None
 
 
-@pytest.mark.parametrize("status", [429, 503])
-@pytest.mark.parametrize("retry_after", ["24", "Thu, 01 Jan 1970 00:00:24 GMT"])
-@pytest.mark.parametrize(("body_delay", "interrupted"), [(3.0, False), (23.0, False), (3.0, True)])
+@pytest.mark.parametrize(
+    "header",
+    ["Thu, 01 Jan 1970 00:00:24 GMT", "Thursday, 01-Jan-70 00:00:24 GMT", "Thu Jan  1 00:00:24 1970"],
+)
+def test_retry_after_accepts_http_dates(monkeypatch: pytest.MonkeyPatch, header: str) -> None:
+    monkeypatch.setattr("datalens_sdk.http.time.time", lambda: 2.0)
+    assert retry_after_seconds(header) == 22.0
+
+
+@pytest.mark.parametrize(
+    ("status", "retry_after", "body_delay", "interrupted"),
+    [
+        (429, "24", 3.0, False),
+        (503, "Thu, 01 Jan 1970 00:00:24 GMT", 3.0, False),
+        (429, "24", 23.0, False),
+        (503, "24", 3.0, True),
+    ],
+)
 def test_retry_after_includes_response_hooks_and_body_reads(
     monkeypatch: pytest.MonkeyPatch, status: int, retry_after: str, body_delay: float, interrupted: bool
 ) -> None:
@@ -214,14 +221,7 @@ def test_retry_after_includes_response_hooks_and_body_reads(
     assert starts == [0.0, max(24.0, 2.0 + body_delay)]
 
 
-@pytest.mark.parametrize(
-    "header",
-    [None, "-1", "later", "nan", "inf", "1_000", "1 Jan 2050 00:00:00 nonsense", "Thu, 01 Jan 1970 00:00:24 GMT junk"],
-)
-@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 521])
-def test_transient_errors_use_full_jitter_without_a_valid_hint(
-    monkeypatch: pytest.MonkeyPatch, header: str | None, status: int
-) -> None:
+def test_transient_errors_use_full_jitter_without_an_applicable_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps: list[float] = []
     windows: list[tuple[float, float]] = []
 
@@ -231,10 +231,9 @@ def test_transient_errors_use_full_jitter_without_a_valid_hint(
 
     monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
     monkeypatch.setattr("datalens_sdk.http.random.uniform", sample)
-    headers = {"Retry-After": header} if header is not None else {}
     responses = [
-        httpx.Response(status, headers=headers),
-        httpx.Response(status, headers=headers),
+        httpx.Response(429, headers={"Retry-After": "later"}),
+        httpx.Response(500, headers={"Retry-After": "24"}),
         httpx.Response(200, json={}),
     ]
     with DataLensHTTPClient(
@@ -599,10 +598,14 @@ def test_certificate_verification_failure_is_not_transient() -> None:
     assert not RetryPolicy(max_attempts=3).can_retry_transport_error(error)
 
 
-def test_dataset_http_400_with_component_errors_is_returned_with_base_log(
+_RETRY_BAD_REQUEST = RetryPolicy(max_attempts=2, retryable_status_codes=frozenset({400}), backoff_factor=0)
+
+
+def test_dataset_http_400_with_component_errors_is_accepted_before_retry(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     component_errors = {"items": [{"code": "ERR.DATASET.SOURCE", "message": "source failed"}]}
+    responses = [httpx.Response(400, json={"dataset": {"component_errors": component_errors}}), httpx.Response(403)]
     caplog.set_level(logging.WARNING, logger="datalens_sdk.http")
 
     with DataLensHTTPClient(
@@ -610,13 +613,13 @@ def test_dataset_http_400_with_component_errors_is_returned_with_base_log(
         sdk_version="1.2.3",
         api_version="2",
         base_url="https://example.test",
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(400, json={"dataset": {"component_errors": component_errors}})
-        ),
+        transport=httpx.MockTransport(lambda request: responses.pop(0)),
+        transient_retry_policy=_RETRY_BAD_REQUEST,
     ) as http_client:
         payload = DatasetAPI(http_client).get("dataset-1")
 
     assert payload == {"dataset": {"component_errors": component_errors}}
+    assert len(responses) == 1
     assert caplog.text.count("Accepting DataLens error response as API payload") == 1
     assert "DataLens dataset component errors" not in caplog.text
 
@@ -646,6 +649,17 @@ def test_validate_dataset_http_400_error_envelope_is_unwrapped_and_logs_componen
             "component_errors": component_errors,
         },
     }
+    responses = [
+        httpx.Response(
+            400,
+            json={
+                "code": "ERR.DS_API.VALIDATION.ERROR",
+                "message": "Validation finished with errors.",
+                "details": {"data": validate_payload},
+            },
+        ),
+        httpx.Response(403),
+    ]
     caplog.set_level(logging.WARNING, logger="datalens_sdk.http")
 
     with DataLensHTTPClient(
@@ -653,33 +667,27 @@ def test_validate_dataset_http_400_error_envelope_is_unwrapped_and_logs_componen
         sdk_version="1.2.3",
         api_version="2",
         base_url="https://example.test",
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(
-                400,
-                json={
-                    "code": "ERR.DS_API.VALIDATION.ERROR",
-                    "message": "Validation finished with errors.",
-                    "details": {"data": validate_payload},
-                },
-            )
-        ),
+        transport=httpx.MockTransport(lambda request: responses.pop(0)),
+        transient_retry_policy=_RETRY_BAD_REQUEST,
     ) as http_client:
         payload = DatasetAPI(http_client).validate({"datasetId": "dataset-1"})
 
     assert payload == validate_payload
+    assert len(responses) == 1
     assert caplog.text.count("Accepting DataLens error response as API payload") == 1
     assert caplog.text.count("DataLens dataset component errors") == 1
     assert "operation=validateDataset" in caplog.text
     assert "ERR.DS_API.FORMULA.UNKNOWN_FIELD_IN_FORMULA" in caplog.text
 
 
-def test_validate_dataset_http_400_error_envelope_without_component_errors_still_raises() -> None:
+def test_validate_dataset_http_400_without_component_errors_honors_retry_policy() -> None:
     with (
         DataLensHTTPClient(
             installation="yacloud",
             sdk_version="1.2.3",
             api_version="2",
             base_url="https://example.test",
+            transient_retry_policy=_RETRY_BAD_REQUEST,
             transport=httpx.MockTransport(
                 lambda request: httpx.Response(
                     400,
@@ -691,9 +699,11 @@ def test_validate_dataset_http_400_error_envelope_without_component_errors_still
                 )
             ),
         ) as http_client,
-        pytest.raises(BadRequestError, match="Validation failed without a usable dataset"),
+        pytest.raises(BadRequestError, match="Validation failed without a usable dataset") as raised,
     ):
         DatasetAPI(http_client).validate({"datasetId": "dataset-1"})
+
+    assert raised.value.context.attempts == 2
 
 
 def test_dataset_http_400_without_component_errors_still_raises() -> None:

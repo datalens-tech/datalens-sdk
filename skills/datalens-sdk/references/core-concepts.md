@@ -278,7 +278,7 @@ The API layer selects a policy for each RPC.
 - The default `total_timeout` of 100 seconds covers attempts and waits for one RPC. To increase it while keeping three attempts, use `RetryPolicy(max_attempts=3, total_timeout=180)`. A request already in progress can finish after the budget expires.
 - Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
-On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An injected `http_client=` owns its policy and cannot be combined with these transport options.
+On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. Set `max_attempts=1` to disable retries or `jitter="none"` for deterministic backoff. An operation can accept an error status as a result before retries are considered. For example, `getDataset` and `validateDataset` return a dataset with `component_errors` even if your policy retries HTTP 400. An injected `http_client=` owns its policy and cannot be combined with these transport options.
 
 ### Request rate
 
@@ -294,9 +294,11 @@ with DataLensClientYC(
     permissions = client.permissions.entry_acl.get(entry_id=entry_id)
 ```
 
-One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. When both quota headers are available, the limiter accounts for `RateLimit-Remaining` until reset. It counts overlapping requests conservatively because the server can process them out of order. This can leave some quota unused. Shared pauses overlap the retry delay and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`.
+One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. A response with `RateLimit-Remaining: 0` and a valid reset time also pauses sends. The limiter does not predict when a positive remaining quota will run out. A write can still receive a 429 and will not be replayed automatically.
 
-The client waits before authentication and checks the slot again just before dispatch. If another caller claimed it, the client can repeat authentication and request hooks for an unsent RPC. Keep custom hooks safe to run again.
+Shared pauses overlap retry delays and consume the RPC budget. They also apply if the individual retry policy disables retries or ignores `Retry-After`. The client waits before authentication and checks the slot again just before dispatch. A cooldown arriving during authentication can require fresh credentials for an unsent request. Keep custom hooks safe to run again.
+
+SDK auth providers, including custom header providers, work with the limiter. The low-level `DataLensHTTPClient` supports no auth, `httpx.BasicAuth` and `httpx.DigestAuth` with the limiter. Arbitrary `httpx.Auth` flows may mix token exchanges and RPCs. Use them without the limiter or move token acquisition into a header provider.
 
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 

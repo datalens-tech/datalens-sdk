@@ -179,7 +179,7 @@ def test_transport_retries_also_consume_slots(clock: Clock) -> None:
 
 
 @pytest.mark.parametrize("late_quota", [False, True])
-def test_late_response_accounts_for_other_threads_and_cannot_shorten_a_pause(clock: Clock, late_quota: bool) -> None:
+def test_late_response_can_extend_but_never_shorten_a_pause(clock: Clock, late_quota: bool) -> None:
     starts: list[float] = []
     first_started = Event()
     release_first = Event()
@@ -190,7 +190,7 @@ def test_late_response_accounts_for_other_threads_and_cannot_shorten_a_pause(clo
             first_started.set()
             assert release_first.wait(timeout=5)
             if late_quota:
-                return httpx.Response(200, headers={"RateLimit-Remaining": "1", "RateLimit-Reset": "24"}, json={})
+                return httpx.Response(200, headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "24"}, json={})
             return httpx.Response(429, headers={"Retry-After": "2"})
         if len(starts) == 2 and not late_quota:
             return httpx.Response(429, headers={"Retry-After": "24"})
@@ -217,53 +217,58 @@ def test_late_response_accounts_for_other_threads_and_cannot_shorten_a_pause(clo
     assert starts == [0.0, 0.125, 24.125]
 
 
-@pytest.mark.parametrize(
-    ("remaining", "reset", "third_start"), [("1", "12", 12.0), ("?", "12", 0.25), ("0", "?", 0.25)]
-)
-def test_local_starts_decrement_a_known_remaining_quota(
-    clock: Clock, remaining: str, reset: str, third_start: float
-) -> None:
+@pytest.mark.parametrize(("remaining", "reset"), [("1", "12"), ("?", "12"), ("0", "?")])
+def test_only_explicit_exhaustion_with_a_reset_adds_a_pause(clock: Clock, remaining: str, reset: str) -> None:
     starts: list[float] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         starts.append(clock.now)
-        headers = {"RateLimit-Remaining": remaining, "RateLimit-Reset": reset} if len(starts) == 1 else {}
-        return httpx.Response(200, headers=headers, json={})
+        hints = {"RateLimit-Remaining": remaining, "RateLimit-Reset": reset} if len(starts) == 1 else {}
+        return httpx.Response(200, headers=hints, json={})
 
     with _client(handle) as client:
         for _ in range(3):
-            client.post_json("/rpc/getDashboard", {})
-
-    assert starts == [0.0, 0.125, third_start]
+            client.post_json("/rpc/example", {})
+    assert starts == [0, 0.125, 0.25]
 
 
 @pytest.mark.parametrize("wrapped", [False, True])
-@pytest.mark.parametrize("reset", [4.5, 12.0])
-def test_screenshot_rejection_survives_a_longer_shared_pause(
-    clock: Clock, monkeypatch: pytest.MonkeyPatch, wrapped: bool, reset: float
+@pytest.mark.parametrize(("retry", "reset"), [(25, 28), (25, 29), (25, 60), (None, 60)])
+def test_screenshot_checks_shared_pause_and_render_time_before_sleeping(
+    clock: Clock, wrapped: bool, retry: int | None, reset: int
 ) -> None:
-    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
     starts: list[float] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         starts.append(clock.now)
-        if request.url.path == "/rpc/getDashScreenshot":
+        if request.url.path != "/rpc/getDashScreenshot":
+            return httpx.Response(200, json={"entry": {"entryId": "dash-1", "key": "/Reports/Sales", "data": {}}})
+        if len(starts) == 2:
+            headers = {"RateLimit-Reset": str(reset), "x-request-id": "render"}
+            if retry is not None:
+                headers["Retry-After"] = str(retry)
             return httpx.Response(
                 200 if wrapped else 429,
-                headers={"Retry-After": "2", "RateLimit-Reset": str(reset), "x-request-id": "render"},
+                headers=headers,
                 json={"status": 429, "code": "ERR.RATE_LIMIT", "message": "slow down"},
             )
-        return httpx.Response(200, json={"entry": {"entryId": "dash-1", "key": "/Reports/Sales", "data": {}}})
+        assert request.extensions["timeout"]["read"] == 1.875
+        return httpx.Response(200, json={"data": "YQ=="})
 
     with dl.DataLensClientYC(
         auth=None, transport=httpx.MockTransport(handle), rate_limiter=dl.RateLimiter(max_rps=8)
     ) as client:
         dashboard = client.get.dashboard(by_id="dash-1")
-        with pytest.raises(dl.RateLimitError) as error:
-            dashboard.screenshot(timeout=5)
-        assert error.value.context.request_id == "render"
-        assert error.value.context.retry_after == 2
-        client.get.dashboard(by_id="dash-1")
+        if reset == 28:
+            assert dashboard.screenshot(timeout=30).image == b"a"
+        else:
+            with pytest.raises(dl.RateLimitError) as error:
+                dashboard.screenshot(timeout=30)
+            assert error.value.context.request_id == "render"
+            assert error.value.context.retry_after == retry
+            assert error.value.context.attempts == 1
+            assert clock.now == 0.125
+            client.get.dashboard(by_id="dash-1")
 
     assert starts == [0.0, 0.125, 0.125 + reset]
 
@@ -352,76 +357,8 @@ def test_limiter_can_be_shared_explicitly_across_clients(clock: Clock) -> None:
     assert starts == [0, 0, 12, 13]
 
 
-@pytest.mark.parametrize("first_finishes_early", [False, True])
-def test_quota_covers_earlier_sends_that_reach_the_server_later(clock: Clock, first_finishes_early: bool) -> None:
-    starts: list[float] = []
-    first_started = Event()
-    release_first = Event()
-    first_done = Event()
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        starts.append(clock.now)
-        if len(starts) == 1:
-            first_started.set()
-            assert release_first.wait(timeout=5)
-        elif len(starts) == 2:
-            # The server processed the second send first. The first can consume
-            # the last slot even if its response arrives before these headers.
-            headers = {"RateLimit-Remaining": "1", "RateLimit-Reset": "12"}
-            if first_finishes_early:
-                release_first.set()
-                assert first_done.wait(timeout=5)
-            return httpx.Response(200, headers=headers, json={})
-        return httpx.Response(200, json={})
-
-    with _client(handle) as client, ThreadPoolExecutor(max_workers=1) as pool:
-
-        def first() -> None:
-            client.post_json("/rpc/getDashboard", {})
-            first_done.set()
-
-        pending = pool.submit(first)
-        try:
-            assert first_started.wait(timeout=5)
-            client.post_json("/rpc/getDashboard", {})
-            with pytest.raises(dl.DataLensTransportError) as skipped:
-                client.post_json("/rpc/getDashboard", {}, retry_policy=dl.RetryPolicy(total_timeout=1))
-            assert skipped.value.attempts == 0
-        finally:
-            release_first.set()
-        pending.result(timeout=5)
-        client.post_json("/rpc/getDashboard", {})
-
-    assert starts == [0, 0.125, 12.125]
-
-
-@pytest.mark.parametrize("transport_error", [False, True])
-def test_finished_sends_do_not_reduce_a_subsequent_quota(clock: Clock, transport_error: bool) -> None:
-    starts: list[float] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        starts.append(clock.now)
-        if len(starts) == 1:
-            if transport_error:
-                raise httpx.ReadTimeout("interrupted", request=request)
-            return httpx.Response(429)
-        headers = {"RateLimit-Remaining": "1", "RateLimit-Reset": "12"} if len(starts) == 2 else {}
-        return httpx.Response(200, headers=headers, json={})
-
-    with _client(handle) as client:
-        with pytest.raises(dl.DataLensTransportError if transport_error else dl.RateLimitError):
-            client.post_json("/rpc/getDashboard", {})
-        for _ in range(3):
-            client.post_json("/rpc/getDashboard", {})
-
-    assert starts == [0, 0.125, 0.25, 12.125]
-
-
 @pytest.mark.parametrize("headers", [{"Retry-After": "2", "RateLimit-Reset": "3.8"}, {"Retry-After": "3.8"}])
-def test_slow_hook_after_screenshot_wait_cannot_use_the_render_reserve(
-    clock: Clock, monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]
-) -> None:
-    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+def test_slow_hook_after_screenshot_wait_cannot_use_the_render_reserve(clock: Clock, headers: dict[str, str]) -> None:
     renders: list[float] = []
 
     def slow_hook(request: httpx.Request | httpx.Response) -> None:
@@ -447,7 +384,7 @@ def test_slow_hook_after_screenshot_wait_cannot_use_the_render_reserve(
     assert renders == [0.125]
 
 
-def test_expired_admission_does_not_spend_the_last_quota_slot(clock: Clock) -> None:
+def test_expired_admission_releases_preparation_without_spending_a_slot(clock: Clock) -> None:
     starts: list[float] = []
     hooks = 0
 
@@ -459,7 +396,7 @@ def test_expired_admission_does_not_spend_the_last_quota_slot(clock: Clock) -> N
 
     def handle(request: httpx.Request) -> httpx.Response:
         starts.append(clock.now)
-        return httpx.Response(200, headers={"RateLimit-Remaining": "1", "RateLimit-Reset": "60"}, json={})
+        return httpx.Response(200, json={})
 
     with dl.DataLensHTTPClient(
         installation="enterprise",
@@ -478,10 +415,11 @@ def test_expired_admission_does_not_spend_the_last_quota_slot(clock: Clock) -> N
     assert starts == [0, 1.125]
 
 
-def test_immediate_screenshot_allows_an_explicit_subsecond_timeout(clock: Clock) -> None:
+def test_subsecond_first_render_after_spacing(clock: Clock) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/rpc/getDashScreenshot":
-            assert request.extensions["timeout"]["read"] == 0.5
+            assert clock.now == 0.125
+            assert request.extensions["timeout"]["read"] == 0.375
             return httpx.Response(200, json={"data": "YQ=="})
         return httpx.Response(200, json={"entry": {"entryId": "dash-1", "key": "/Reports/Sales", "data": {}}})
 
@@ -489,5 +427,4 @@ def test_immediate_screenshot_allows_an_explicit_subsecond_timeout(clock: Clock)
         auth=None, transport=httpx.MockTransport(handle), rate_limiter=dl.RateLimiter(max_rps=8)
     ) as client:
         dashboard = client.get.dashboard(by_id="dash-1")
-        clock.sleep(1)
         assert dashboard.screenshot(timeout=0.5).image == b"a"

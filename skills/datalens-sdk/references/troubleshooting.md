@@ -155,11 +155,11 @@ The entity is locked, typically because a person has it open for editing in the 
 
 429 reports rate limiting. Eligible reads get up to three attempts by default, respecting `Retry-After` within the RPC budget. Check `e.context.attempts`, `e.context.request_id` and `e.context.retry_after` (seconds). Permission changes and ordinary writes get a single attempt.
 
-With a [shared rate limiter](core-concepts.md#request-rate), every 429 can delay other calls, including writes. With the limiter enabled, `DataLensTransportError.attempts` counts RPC sends. Zero means the RPC was never dispatched. Check `reason` for a wait exceeding the budget or a transport failure during authorization. A separate token request may have been sent.
+With a [shared rate limiter](core-concepts.md#request-rate), every 429 can delay other calls, including writes. With the limiter enabled, `DataLensTransportError.attempts` counts RPC sends. Zero means the RPC was never dispatched. Check `reason` for a wait exceeding the budget or a transport failure during authorization. A separate token request may have been sent. A custom low-level `httpx.Auth` flow with a limiter raises `DataLensConfigurationError` before dispatch. Use a header provider instead.
 
 **Handling:** wait meaningfully (seconds, not milliseconds), reduce concurrency and `page_size`-driven fan-out, then retry a failed read once. For writes, a retry requires a known rejection without application; do not replay a permission mutation whose outcome is unknown. If you are batch-creating entities, serialize the loop instead of parallelizing.
 
-**Screenshots are the exception:** `screenshot()` and `get_temp_s3_url()` already wait out a 429 by its `Retry-After` inside the call's `timeout`. A `RateLimitError` from them means the wait did not fit; raise `timeout` or space the calls out, and do not add a retry loop. See [screenshots.md](screenshots.md).
+**Screenshots are the exception:** `screenshot()` and `get_temp_s3_url()` already wait out a 429 by its `Retry-After` inside the call's `timeout`. A `RateLimitError` from them means the delay was missing or the combined wait left too little time to render; raise `timeout` or space the calls out, and do not add a retry loop. See [screenshots.md](screenshots.md).
 
 **What NOT to do:** do not wrap calls in an unbounded `while: retry` — you will extend the throttling window — and do not raise write retry counts globally via a custom `http_client` just to push through a 429.
 

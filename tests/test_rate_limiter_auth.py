@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import time
 
 import httpx
@@ -160,36 +162,68 @@ def test_digest_challenge_counts_the_rpc_sent_before_admission_fails() -> None:
     assert error.value.attempts == 1
 
 
-def test_auth_rebuilt_rpc_uses_quota_but_token_exchange_does_not() -> None:
-    calls: list[tuple[str, float]] = []
-
-    class Auth(httpx.Auth):
+def test_limiter_rejects_untracked_custom_httpx_auth_before_sending() -> None:
+    class SignedAuth(httpx.Auth):
         def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-            yield httpx.Request("POST", "https://auth.test/token", extensions=request.extensions)
-            url = request.url.copy_add_param("signature", "signed-query")
+            url = request.url.copy_with(path="/tenant" + request.url.path).copy_add_param("signature", "signed-query")
             yield httpx.Request(request.method, url, headers=request.headers, content=request.content)
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        calls.append((request.url.path, time.time()))
-        if request.url.path == "/token":
-            return httpx.Response(200, headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "90"})
-        if request.url.path == "/rpc/modifyPermissions":
-            raise httpx.ReadTimeout("interrupted")
-        return httpx.Response(200, json={})
+    with pytest.raises(dl.DataLensConfigurationError, match="auth"):
+        dl.DataLensHTTPClient(
+            installation="enterprise",
+            sdk_version="test",
+            base_url="https://datalens.test",
+            auth=SignedAuth(),
+            transport=httpx.MockTransport(lambda request: pytest.fail("unexpected request")),
+            rate_limiter=dl.RateLimiter(max_rps=1),
+        )
 
-    with dl.DataLensHTTPClient(
-        installation="enterprise",
-        sdk_version="test",
-        base_url="https://datalens.test",
-        auth=Auth(),
-        transport=httpx.MockTransport(handle),
-        rate_limiter=dl.RateLimiter(max_rps=1),
-    ) as client:
-        assert client.post_json_with_metadata("/rpc/getDashboard", {}).attempts == 1
-        with pytest.raises(dl.DataLensTransportError) as error:
-            client.post_json("/rpc/modifyPermissions", {})
-    assert error.value.attempts == 1
-    assert calls == [("/token", 0), ("/rpc/getDashboard", 0), ("/token", 1), ("/rpc/modifyPermissions", 1)]
+
+def test_contenders_prepare_auth_and_request_hooks_once_per_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    limiter = dl.RateLimiter(max_rps=8)
+    preparing = Event()
+    waiting = Event()
+    auth_times: list[float] = []
+    hook_times: list[float] = []
+    wait = limiter._condition.wait
+
+    def observe_wait(timeout: float | None = None) -> bool:
+        waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(limiter._condition, "wait", observe_wait)
+
+    class Auth(dl.NoAuthProvider):
+        def get_headers(self) -> dict[str, str]:
+            auth_times.append(time.time())
+            if len(auth_times) == 1:
+                preparing.set()
+                assert waiting.wait(timeout=5)
+            return {}
+
+    def on_request(request: httpx.Request | httpx.Response) -> None:
+        hook_times.append(time.time())
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"editable": True, "permissions": {}, "pendingPermissions": {}})
+
+    with (
+        dl.DataLensClientYC(
+            auth=Auth(),
+            transport=httpx.MockTransport(handle),
+            rate_limiter=limiter,
+            event_hooks={"request": [on_request]},
+        ) as client,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        get = client.permissions.entry_acl.get
+        first = pool.submit(get, entry_id="first")
+        assert preparing.wait(timeout=5)
+        second = pool.submit(get, entry_id="second")
+        assert first.result(timeout=5).editable
+        assert second.result(timeout=5).editable
+
+    assert auth_times == hook_times == [0, 0.125]
 
 
 def test_digest_challenge_continues_without_restarting_the_first_send() -> None:

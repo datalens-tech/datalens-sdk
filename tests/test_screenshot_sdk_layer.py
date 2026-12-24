@@ -497,7 +497,6 @@ def test_screenshot_retry_after_counts_time_since_headers(
         now += delay
 
     monkeypatch.setattr(time, "perf_counter", lambda: now)
-    monkeypatch.setattr(time, "monotonic", lambda: now)
     monkeypatch.setattr(time, "time", lambda: now)
     monkeypatch.setattr(time, "sleep", sleep)
     with dl.DataLensClientYC(
@@ -564,7 +563,7 @@ def test_screenshot_raises_rate_limit_error_when_the_wait_overruns_the_timeout(m
     monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
     monkeypatch.setattr(
         "datalens_sdk.api.screenshot.time",
-        SimpleNamespace(monotonic=clock.__next__, perf_counter=time.perf_counter, sleep=sleeps.append),
+        SimpleNamespace(perf_counter=clock.__next__, sleep=sleeps.append),
     )
     recorder = RecordedTransport(
         screenshot_routes(

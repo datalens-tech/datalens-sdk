@@ -5,10 +5,10 @@
 ### Added
 
 - Pass `rate_limiter=RateLimiter(max_rps=...)` to pace all RPC attempts
-  across threads. Shared waits honor 429 cooldowns and reported remaining
-  quotas within each request budget. The client waits before authentication,
-  rechecks the slot before dispatch and counts overlapping sends conservatively.
-  Rate limiting is opt-in.
+  across threads. Shared waits honor 429 cooldowns and explicit quota
+  exhaustion with a reset time. Positive remaining counts are advisory.
+  The client checks the remaining budget before authentication and dispatch.
+  Use an SDK auth provider, HTTPX Basic or Digest auth, or no auth with the limiter.
 
 ### Changed
 
@@ -20,6 +20,7 @@
   To retain the old local delays use `max_attempts=3`, `backoff_factor=0.1`,
   `max_backoff=1` and `jitter="none"`. Set `respect_retry_after=False` to
   ignore server delays or customize `retryable_status_codes` if needed.
+  Dataset responses with component errors take precedence over status retries.
   Ordinary writes keep their single attempt. Screenshots count the 429 wait
   from receipt of the headers and never repeat a started render.
 

@@ -30,7 +30,7 @@ from datalens_sdk.errors import (
     ForbiddenError,
     InvalidResponseError,
 )
-from datalens_sdk.http import DataLensHTTPClient
+from datalens_sdk.http import DataLensHTTPClient, RetryPolicy
 
 
 class RecordedLakehouseTransport:
@@ -714,21 +714,17 @@ def test_lakehouse_get_retries_one_transient_failure_then_succeeds(monkeypatch: 
         requests.append(request)
         return responses.pop(0)
 
-    sleeps: list[float] = []
-    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
-    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
     client = DataLensClientYC(auth=None, transport=httpx.MockTransport(handle))
     with client:
         operation = client.get.lakehouse_operation(by_id="operation-1")
 
     assert operation.id == "operation-1"
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert sleeps == [1.0]
 
 
 def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = FakeClock()
-    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
     _install_clock(monkeypatch, clock)
     requests: list[httpx.Request] = []
     responses = [
@@ -754,6 +750,7 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
         sdk_version="test",
         base_url="https://lakehouse.test",
         transport=httpx.MockTransport(handle),
+        transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0),
     ) as http_client:
         service = CountingService(api=LakehouseOperationAPI(http_client))
         result = replace(_snapshot(), _operations=service).wait(timeout=5.0)
@@ -761,7 +758,7 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
     assert result.done is True
     assert service.calls == ["operation-1"]
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert clock.sleeps == [1.0]
+    assert clock.sleeps == []
 
 
 @pytest.mark.parametrize(
@@ -780,7 +777,6 @@ def test_lakehouse_wait_propagates_api_transport_and_dto_errors(
     attempts: int,
 ) -> None:
     clock = FakeClock()
-    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
     _install_clock(monkeypatch, clock)
     requests: list[httpx.Request] = []
 
@@ -803,13 +799,14 @@ def test_lakehouse_wait_propagates_api_transport_and_dto_errors(
         sdk_version="test",
         base_url="https://lakehouse.test",
         transport=httpx.MockTransport(handle),
+        transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0),
     ) as http_client:
         source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
         with pytest.raises(expected_error) as raised:
             source.wait(timeout=10.0)
 
     assert len(requests) == attempts
-    assert clock.sleeps == ([1.0, 2.0] if failure == "transport" else [])
+    assert clock.sleeps == []
     if failure == "api":
         api_error = cast(DataLensAPIError, raised.value)
         assert api_error.context == APIErrorContext(

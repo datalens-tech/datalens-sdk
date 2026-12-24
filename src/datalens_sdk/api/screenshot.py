@@ -19,24 +19,25 @@ from datalens_sdk.errors import (
 )
 from datalens_sdk.http import (
     DEFAULT_RETRY_POLICY,
-    MIN_SCREENSHOT_ATTEMPT_TIMEOUT,
+    DataLensHTTPClient,
     HTTPClientProtocol,
     RetryPolicy,
     _AdmissionTimeout,
+    _ScheduledPolicy,
     _screenshot_error_context,
-    _ScreenshotPolicy,
 )
+from datalens_sdk.rate_limiter import _Admission
 
 LOGGER = logging.getLogger(__name__)
 SCREENSHOT_OPERATIONS = {"chart": "getChartScreenshot", "dashboard": "getDashScreenshot"}
 MIN_RATE_LIMIT_WAIT = 1.0
+MIN_ATTEMPT_TIMEOUT = 1.0
 
 
-def screenshot_retry_policy(timeout: float, *, after_rejection: bool = False) -> RetryPolicy:
+def screenshot_retry_policy(timeout: float) -> RetryPolicy:
     """Wait up to ``timeout`` seconds for one render; the transport never repeats it."""
     connect_timeout = DEFAULT_RETRY_POLICY.connect_timeout
-    return _ScreenshotPolicy(
-        after_rejection=after_rejection,
+    return RetryPolicy(
         total_timeout=timeout + connect_timeout,
         request_timeout=timeout,
         connect_timeout=connect_timeout,
@@ -47,6 +48,23 @@ def screenshot_retry_policy(timeout: float, *, after_rejection: bool = False) ->
 class ScreenshotAPI:
     def __init__(self, client: HTTPClientProtocol) -> None:
         self._client = client
+
+    def _render_policy(self, timeout: float, window: _Admission) -> RetryPolicy | None:
+        if isinstance(self._client, DataLensHTTPClient) and self._client._rate_limiter is not None:
+            # One admission decision combines the render window and all shared waits.
+            return _ScheduledPolicy(admission=window, request_timeout=timeout, total_timeout=timeout)
+        # Injected clients and clients without a limiter rely on local scheduling.
+        if window.not_before:
+            now = time.perf_counter()
+            if not window.allows(max(now, window.not_before)):
+                return None
+            if window.not_before > now:
+                time.sleep(window.not_before - now)
+            now = time.perf_counter()
+            if not window.allows(now):
+                return None
+            timeout = window.deadline - now
+        return screenshot_retry_policy(timeout)
 
     def get_chart_screenshot(self, payload: dict[str, object], *, retry_policy: RetryPolicy) -> dict[str, object]:
         return self._post("/rpc/getChartScreenshot", payload, retry_policy=retry_policy)
@@ -108,43 +126,39 @@ class ScreenshotService(ScreenshotOperations):
 
         A rate-limited request never started a render, so sending it again is safe.
         Any other failure is raised at once. When the wait leaves less than
-        ``MIN_SCREENSHOT_ATTEMPT_TIMEOUT`` for the next attempt, the rate-limit error is raised.
+        ``MIN_ATTEMPT_TIMEOUT`` for the next attempt, the rate-limit error is raised.
         """
-        deadline = time.monotonic() + request.timeout
-        remaining = request.timeout
+        window = _Admission(time.perf_counter() + request.timeout)
         last_rejection: RateLimitError | None = None
         while True:
-            retry_policy = screenshot_retry_policy(remaining, after_rejection=last_rejection is not None)
+            retry_policy = self._api._render_policy(request.timeout, window)
+            if retry_policy is None:
+                assert last_rejection is not None
+                raise last_rejection
             try:
                 if request.entity_kind == "chart":
                     return self._api.get_chart_screenshot(payload, retry_policy=retry_policy)
                 return self._api.get_dash_screenshot(payload, retry_policy=retry_policy)
             except _AdmissionTimeout as exc:
-                # A shared cooldown can outlast this render's own Retry-After.
-                if exc.attempts == 0 and last_rejection is not None:
+                if last_rejection is not None and exc.attempts == 0:
                     raise last_rejection from exc
                 raise
             except RateLimitError as error:
-                last_rejection = error
                 retry_after = error.context.retry_after
                 if retry_after is None:
                     raise
-                wait = max(retry_after, MIN_RATE_LIMIT_WAIT)
+                last_rejection = error
                 received_at = error.context.retry_after_received_at
-                if received_at is not None:
-                    # Response hooks and body reads count toward the wait, including its minimum.
-                    wait = max(0.0, received_at + wait - time.perf_counter())
-                if deadline - time.monotonic() - wait < MIN_SCREENSHOT_ATTEMPT_TIMEOUT:
-                    raise
-                if wait > 0:
-                    LOGGER.warning(
-                        "Screenshot rate limit reached, waiting before the next attempt: operation=%s request_id=%s "
-                        "wait=%.0fs",
-                        operation,
-                        error.context.request_id,
-                        wait,
-                    )
-                    time.sleep(wait)
-                remaining = deadline - time.monotonic()
-                if remaining < MIN_SCREENSHOT_ATTEMPT_TIMEOUT:
-                    raise
+                if received_at is None:
+                    received_at = time.perf_counter()
+                window = _Admission(
+                    deadline=window.deadline,
+                    not_before=received_at + max(retry_after, MIN_RATE_LIMIT_WAIT),
+                    reserve=MIN_ATTEMPT_TIMEOUT,
+                )
+                LOGGER.debug(
+                    "Screenshot rejected before rendering: operation=%s request_id=%s retry_after=%s",
+                    operation,
+                    error.context.request_id,
+                    retry_after,
+                )

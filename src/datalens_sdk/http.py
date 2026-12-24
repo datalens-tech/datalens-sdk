@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
@@ -16,6 +17,7 @@ from typing import Literal, Protocol, cast, runtime_checkable
 import httpx
 
 from datalens_sdk.api_version import API_VERSION
+from datalens_sdk.auth import _AuthProviderHTTPXAuth
 from datalens_sdk.error_transformers import (
     DATALENS_ERROR_TRANSFORMER,
     ErrorTransformerProtocol,
@@ -23,6 +25,7 @@ from datalens_sdk.error_transformers import (
 from datalens_sdk.errors import (
     APIErrorContext,
     DataLensAPIError,
+    DataLensConfigurationError,
     DataLensTransportError,
     translate_invalid_response_error,
 )
@@ -45,7 +48,6 @@ _DEFAULT_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset(
         521,
     }
 )
-MIN_SCREENSHOT_ATTEMPT_TIMEOUT = 1.0
 _SCREENSHOT_OPERATIONS = frozenset({"getChartScreenshot", "getDashScreenshot"})
 
 
@@ -187,11 +189,11 @@ class RetryPolicy:
         return error_code in self.retryable_status_codes
 
 
-@dataclass(frozen=True, slots=True)
-class _ScreenshotPolicy(RetryPolicy):
-    """The service may have waited out a 429 before entering the shared limiter."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _ScheduledPolicy(RetryPolicy):
+    """The operation specifies when a single attempt can start."""
 
-    after_rejection: bool = False
+    admission: _Admission
 
 
 DEFAULT_RETRY_POLICY = RetryPolicy()
@@ -270,11 +272,11 @@ class _AdmissionTimeout(DataLensTransportError):
 class _AttemptTiming:
     """Keep the server hint even if reading the response body fails."""
 
+    url: str
+    timeout: httpx.Timeout
     admission: _Admission
     sends: int = 0
-    sequence: int = 0
     received_at: float = 0.0
-    original_url: httpx.URL | None = None
     retry_after: float | None = None
     retry_at: float | None = None
 
@@ -294,46 +296,9 @@ class _AttemptTiming:
         return policy.backoff_before_attempt(attempt)
 
 
-class _RPCAuth(httpx.Auth):
-    """Keep RPC timing on requests rebuilt by custom synchronous auth flows."""
-
-    def __init__(self, auth: httpx.Auth) -> None:
-        self._auth = auth
-
-    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        timing: _AttemptTiming = request.extensions["datalens.timing"]
-        timing.original_url = request.url
-        timeout = request.extensions["timeout"]
-        flow = self._auth.sync_auth_flow(request)
-        try:
-            outgoing = next(flow)
-            while True:
-                # Signing can rebuild the RPC with additional query parameters.
-                if outgoing is request or (
-                    outgoing.method == request.method
-                    and outgoing.url.copy_with(query=None, fragment=None)
-                    == request.url.copy_with(query=None, fragment=None)
-                ):
-                    outgoing.extensions["datalens.timing"] = timing
-                    outgoing.extensions.setdefault("timeout", timeout)
-                else:
-                    # Token exchanges may copy the original request's extensions.
-                    outgoing.extensions.pop("datalens.timing", None)
-                response = yield outgoing
-                try:
-                    outgoing = flow.send(response)
-                except StopIteration:
-                    break
-        finally:
-            flow.close()
-
-
-def _response_url(response: httpx.Response) -> str:
-    """Keep query parameters added by authentication out of SDK diagnostics."""
-    timing = response.request.extensions.get("datalens.timing")
-    if isinstance(timing, _AttemptTiming) and timing.original_url is not None:
-        return str(timing.original_url)
-    return str(response.request.url)
+# Hooks can run for new requests yielded by HTTPX auth, including nested SDK calls.
+# Scope state to the synchronous post, independently of request identity or URL.
+_CURRENT_ATTEMPT: ContextVar[_AttemptTiming] = ContextVar("datalens_http_attempt")
 
 
 class DataLensHTTPClient:
@@ -353,13 +318,20 @@ class DataLensHTTPClient:
         transient_retry_policy: RetryPolicy | None = None,
         rate_limiter: RateLimiter | None = None,
     ) -> None:
-        self._installation = installation
+        # Arbitrary HTTPX auth flows may yield auxiliary requests indistinguishable
+        # from a rebuilt RPC. Only these exact flows yield RPCs exclusively.
+        rpc_auth_types = (_AuthProviderHTTPXAuth, httpx.Auth, httpx.BasicAuth, httpx.DigestAuth)
+        if rate_limiter is not None and auth is not None and type(auth) not in rpc_auth_types:
+            raise DataLensConfigurationError(
+                "rate_limiter requires SDK header auth, HTTPX BasicAuth or DigestAuth, or no auth"
+            )
         self._rate_limiter = rate_limiter
+        self._installation = installation
         self._transient_retry_policy = transient_retry_policy or TRANSIENT_RETRY_POLICY
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
-            auth=_RPCAuth(auth) if isinstance(auth, httpx.Auth) else auth,
+            auth=auth,
             headers={
                 "User-Agent": f"datalens-sdk/{sdk_version} ({installation})",
                 "x-dl-api-version": api_version,
@@ -367,11 +339,60 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
-        if rate_limiter is not None:
-            # Pace after authentication and caller hooks, immediately before dispatch.
+        self._client.event_hooks["request"].insert(0, self._prepare_request)
+        if self._rate_limiter is not None:
             self._client.event_hooks["request"].append(self._admit_request)
         # HTTPX runs response hooks after headers and before buffering the body.
         self._client.event_hooks["response"].insert(0, self._observe_response)
+
+    @staticmethod
+    def _prepare_request(request: httpx.Request) -> None:
+        timing = _CURRENT_ATTEMPT.get()
+        # A previous response may have been an intermediate auth challenge.
+        timing.retry_at = None
+        if "timeout" not in request.extensions:
+            request.extensions["timeout"] = timing.timeout.as_dict()
+
+    def _admit_request(self, request: httpx.Request) -> None:
+        limiter = self._rate_limiter
+        assert limiter is not None
+        timing = _CURRENT_ATTEMPT.get()
+        # A challenge has already sent the RPC. Continue its auth flow in place.
+        if timing.sends and not limiter._prepare(timing.admission):
+            raise _SlotUnavailable
+        remaining = limiter._try_acquire(timing.admission)
+        if remaining is None:
+            raise _SlotUnavailable
+        for phase, limit in request.extensions["timeout"].items():
+            request.extensions["timeout"][phase] = min(limit, remaining) if limit is not None else remaining
+        timing.sends += 1
+
+    def _observe_response(self, response: httpx.Response) -> None:
+        timing = _CURRENT_ATTEMPT.get()
+        timing.observe(response)
+        if self._rate_limiter is not None:
+            self._rate_limiter._observe(
+                status_code=response.status_code,
+                headers=response.headers,
+                received_at=timing.received_at,
+                retry_after=timing.retry_after,
+            )
+
+    def _post_attempt(self, path: str, body: Mapping[str, object], timing: _AttemptTiming) -> httpx.Response | None:
+        limiter = self._rate_limiter
+        while limiter is None or limiter._prepare(timing.admission):
+            token = _CURRENT_ATTEMPT.set(timing)
+            try:
+                return self._client.post(path, json=dict(body), timeout=timing.timeout)
+            except _SlotUnavailable:
+                # A new cooldown can require fresh credentials for an unsent request.
+                if timing.sends:
+                    break
+            finally:
+                _CURRENT_ATTEMPT.reset(token)
+                if limiter is not None:
+                    limiter._release()
+        return None
 
     def close(self) -> None:
         self._client.close()
@@ -394,146 +415,12 @@ class DataLensHTTPClient:
     def _operation(path: str) -> str:
         return path.removeprefix("/rpc/")
 
-    def _admit_request(self, request: httpx.Request) -> None:
-        assert self._rate_limiter is not None
-        timing = request.extensions.get("datalens.timing")
-        if not isinstance(timing, _AttemptTiming):
-            return
-        while (slot := self._rate_limiter._try_acquire(timing.admission)) is None:
-            # Restart an unsent request with fresh credentials. Once HTTPX has sent
-            # a challenge request, we must continue the same auth flow or stop.
-            if not timing.sends or not self._rate_limiter._wait(timing.admission):
-                raise _SlotUnavailable
-        timing.sequence, remaining = slot
-        timing.sends += 1
-        for phase, limit in request.extensions["timeout"].items():
-            request.extensions["timeout"][phase] = min(limit, remaining) if limit is not None else remaining
-
-    def _observe_response(self, response: httpx.Response) -> None:
-        # HTTPX also runs hooks for independent requests yielded by an auth flow.
-        timing = response.request.extensions.get("datalens.timing")
-        if not isinstance(timing, _AttemptTiming):
-            return
-        timing.observe(response)
-        if self._rate_limiter is not None:
-            self._rate_limiter._observe(
-                sequence=timing.sequence,
-                status_code=response.status_code,
-                headers=response.headers,
-                received_at=timing.received_at,
-                retry_at=timing.retry_at,
-            )
-
-    def _post_attempt(
-        self, path: str, body: Mapping[str, object], *, timeout: httpx.Timeout, timing: _AttemptTiming
-    ) -> httpx.Response | None:
-        limiter = self._rate_limiter
-        # Resolve both waits before authentication. Another caller can claim the
-        # slot during auth, so the final hook must still check it under the lock.
-        while limiter is None or limiter._wait(timing.admission):
-            try:
-                return self._client.post(path, json=dict(body), timeout=timeout, extensions={"datalens.timing": timing})
-            except _SlotUnavailable:
-                if timing.sends:
-                    break
-            finally:
-                # The response hook normally releases tracking, but a failed
-                # transport can exit without receiving any response headers.
-                if limiter is not None and timing.sequence:
-                    limiter._finish(timing.sequence)
-        return None
-
-    def _send_with_retries(
-        self, path: str, body: Mapping[str, object], *, policy: RetryPolicy, operation: str, url: str
-    ) -> tuple[httpx.Response, int]:
-        budget = policy.total_timeout
-        reserve = 0.0
-        if self._rate_limiter is not None and operation in _SCREENSHOT_OPERATIONS:
-            # Keep the connection allowance out of the render queue budget.
-            budget = min(budget, policy.request_timeout)
-            reserve = MIN_SCREENSHOT_ATTEMPT_TIMEOUT
-        deadline = time.perf_counter() + budget
-        attempts = 0
-        timing: _AttemptTiming | None = None
-        last: httpx.Response | httpx.TransportError | None = None
-
-        # Bound authentication failures even when they never reach the RPC transport.
-        for iteration in range(1, policy.max_attempts + 1):
-            now = time.perf_counter()
-            delay = timing.retry_delay(policy, iteration, now) if timing is not None else 0.0
-            if iteration > 1 and delay >= deadline - now:
-                break
-            waited = isinstance(policy, _ScreenshotPolicy) and policy.after_rejection
-            timing = _AttemptTiming(_Admission(deadline, now + delay, reserve, waited=waited))
-            remaining = budget
-            if self._rate_limiter is None and attempts:
-                if delay > 0:
-                    time.sleep(delay)
-                remaining = deadline - time.perf_counter()
-                if remaining <= 0:
-                    break
-            timeout = httpx.Timeout(
-                min(policy.request_timeout, remaining), connect=min(policy.connect_timeout, remaining)
-            )
-            started = time.perf_counter()
-            LOGGER.debug(
-                "Sending DataLens request: installation=%s operation=%s method=POST url=%s attempt=%s",
-                self._installation,
-                operation,
-                url,
-                attempts + 1,
-            )
-            try:
-                result: httpx.Response | httpx.TransportError | None = self._post_attempt(
-                    path, body, timeout=timeout, timing=timing
-                )
-            except httpx.TransportError as exc:
-                result = exc
-
-            if result is None:
-                if timing.sends:
-                    # An interrupted authentication challenge already sent this RPC.
-                    attempts += timing.sends
-                    last = None
-                break
-            attempts += timing.sends if self._rate_limiter is not None else 1
-            if last is not None:
-                self._log_retry(last, operation=operation, url=url, attempt=iteration)
-            last = result
-            if isinstance(result, httpx.TransportError):
-                if not policy.can_retry_transport_error(result):
-                    break
-                continue
-
-            LOGGER.debug(
-                "Received DataLens response: installation=%s operation=%s method=POST url=%s attempt=%s "
-                "status=%s request_id=%s duration=%.3f",
-                self._installation,
-                operation,
-                _response_url(result),
-                attempts,
-                result.status_code,
-                result.headers.get("x-request-id"),
-                time.perf_counter() - started,
-            )
-            if not policy.can_retry_error(result.status_code):
-                break
-            # HTTPX buffers non-streaming responses. Keep the error body if admission fails.
-            result.close()
-
-        if isinstance(last, httpx.Response):
-            return last, attempts
-        reason = "Rate limiter wait exceeds the request budget" if last is None else str(last) or type(last).__name__
-        LOGGER.error(
-            "DataLens transport failed: installation=%s operation=%s method=POST url=%s attempts=%s message=%s",
-            self._installation,
-            operation,
-            url,
-            attempts,
-            reason,
+    @staticmethod
+    def _timeout_for_remaining_budget(*, policy: RetryPolicy, remaining: float) -> httpx.Timeout:
+        return httpx.Timeout(
+            min(policy.request_timeout, remaining),
+            connect=min(policy.connect_timeout, remaining),
         )
-        error_type = _AdmissionTimeout if last is None else DataLensTransportError
-        raise error_type(method="POST", url=url, attempts=attempts, reason=reason) from last
 
     def _log_retry(
         self, previous: httpx.Response | httpx.TransportError, *, operation: str, url: str, attempt: int
@@ -580,23 +467,20 @@ class DataLensHTTPClient:
         )
 
     @staticmethod
-    def _response_error(context: APIErrorContext, response: httpx.Response, *, attempts: int) -> DataLensAPIError:
-        context.request_url = _response_url(response)
+    def _response_error(
+        context: APIErrorContext, response: httpx.Response, timing: _AttemptTiming, *, attempts: int
+    ) -> DataLensAPIError:
+        context.request_url = timing.url
         context.request_id = response.headers.get("x-request-id")
         context.request_method = response.request.method
         context.attempts = attempts
-        timing = response.request.extensions.get("datalens.timing")
-        if isinstance(timing, _AttemptTiming):
-            context.retry_after = timing.retry_after
-            if timing.retry_after is not None:
-                context.retry_after_received_at = timing.received_at
-        else:
-            context.retry_after = retry_after_seconds(response.headers.get("retry-after"))
+        context.retry_after = timing.retry_after
+        if timing.retry_after is not None:
+            context.retry_after_received_at = timing.received_at
         return DataLensAPIError(context)
 
     @classmethod
-    def _api_error(cls, exc: httpx.HTTPStatusError, *, attempts: int) -> DataLensAPIError:
-        response = exc.response
+    def _api_error(cls, response: httpx.Response, timing: _AttemptTiming, *, attempts: int) -> DataLensAPIError:
         payload: dict[str, object] = {}
         try:
             raw: object = response.json()
@@ -615,6 +499,7 @@ class DataLensHTTPClient:
                 details=details,
             ),
             response,
+            timing,
             attempts=attempts,
         )
 
@@ -657,6 +542,35 @@ class DataLensHTTPClient:
             return _legacy_json_response(self, path, body, retry_policy=retry_policy, prefer_object=prefer_object)
         return self._post_json_response(path, body, retry_policy=retry_policy)
 
+    def _accepted_response(
+        self,
+        response: httpx.Response,
+        accept: ResponseAcceptancePredicate | None,
+        timing: _AttemptTiming,
+        operation: str,
+        attempt: int,
+    ) -> JSONResponse | None:
+        # Some operations return a usable result with an HTTP error status.
+        if accept is None or response.status_code < 400:
+            return None
+        try:
+            payload: object = response.json() if response.content else None
+        except ValueError:
+            return None
+        if not accept(response.status_code, payload):
+            return None
+        LOGGER.warning(
+            "Accepting DataLens error response as API payload: installation=%s operation=%s method=POST url=%s "
+            "status=%s request_id=%s attempt=%s",
+            self._installation,
+            operation,
+            timing.url,
+            response.status_code,
+            response.headers.get("x-request-id"),
+            attempt,
+        )
+        return self._json_response(response, payload, timing, attempts=attempt)
+
     def _post_json_response(
         self,
         path: str,
@@ -670,52 +584,113 @@ class DataLensHTTPClient:
         if retry_policy is TRANSIENT_RETRY_POLICY:
             retry_policy = self._transient_retry_policy
         operation = self._operation(path)
-        response, attempt = self._send_with_retries(
-            path, body, policy=retry_policy, operation=operation, url=self._url(path)
-        )
-        request_id = response.headers.get("x-request-id")
-        if response.status_code >= 400 and accept_response is not None:
-            candidate_payload: object | None = None
-            candidate_is_decoded = not response.content
-            if response.content:
-                try:
-                    candidate_payload = response.json()
-                except ValueError:
-                    candidate_is_decoded = False
-                else:
-                    candidate_is_decoded = True
-            if candidate_is_decoded and accept_response(response.status_code, candidate_payload):
-                LOGGER.warning(
-                    "Accepting DataLens error response as API payload: installation=%s operation=%s "
-                    "method=POST url=%s status=%s request_id=%s attempt=%s",
-                    self._installation,
-                    operation,
-                    _response_url(response),
-                    response.status_code,
-                    request_id,
-                    attempt,
-                )
-                response.close()
-                return self._json_response(response, candidate_payload, attempts=attempt)
+        url = self._url(path)
+        deadline = time.perf_counter() + retry_policy.total_timeout
+        last: httpx.Response | httpx.TransportError | None = None
+        previous: _AttemptTiming | None = None
+        attempt = 0
 
-        try:
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            api_error = self._api_error(exc, attempts=attempt)
+        for iteration in range(1, retry_policy.max_attempts + 1):
+            now = time.perf_counter()
+            delay = previous.retry_delay(retry_policy, iteration, now) if previous is not None else 0.0
+            admission = (
+                retry_policy.admission
+                if isinstance(retry_policy, _ScheduledPolicy)
+                else _Admission(deadline, now + delay)
+            )
+            remaining = retry_policy.total_timeout
+            if self._rate_limiter is None and previous is not None:
+                if not admission.allows(now + delay):
+                    break
+                if delay > 0:
+                    time.sleep(delay)
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    break
+            timeout = self._timeout_for_remaining_budget(policy=retry_policy, remaining=remaining)
+            timing = _AttemptTiming(url, timeout, admission)
+            LOGGER.debug(
+                "Sending DataLens request: installation=%s operation=%s method=POST url=%s attempt=%s",
+                self._installation,
+                operation,
+                url,
+                attempt + 1,
+            )
+            try:
+                result: httpx.Response | httpx.TransportError | None = self._post_attempt(path, body, timing)
+            except httpx.TransportError as exc:
+                result = exc
+
+            if result is None:
+                if timing.sends:
+                    attempt += timing.sends
+                    last = None
+                break
+            attempt += timing.sends if self._rate_limiter is not None else 1
+            if last is not None:
+                self._log_retry(last, operation=operation, url=url, attempt=iteration)
+            last, previous = result, timing
+            if isinstance(result, httpx.TransportError):
+                if not retry_policy.can_retry_transport_error(result):
+                    break
+                continue
+
+            LOGGER.debug(
+                "Received DataLens response: installation=%s operation=%s method=POST url=%s attempt=%s "
+                "status=%s request_id=%s duration=%.3f",
+                self._installation,
+                operation,
+                url,
+                attempt,
+                result.status_code,
+                result.headers.get("x-request-id"),
+                time.perf_counter() - now,
+            )
+            accepted = self._accepted_response(result, accept_response, timing, operation, attempt)
+            if accepted is not None:
+                return accepted
+            if not retry_policy.can_retry_error(result.status_code):
+                break
+
+        if isinstance(last, httpx.Response):
+            assert previous is not None
+            return self._decode_response(last, previous, operation, attempt)
+        reason = "Rate limiter wait exceeds the request budget" if last is None else str(last) or type(last).__name__
+        LOGGER.error(
+            "DataLens transport failed: installation=%s operation=%s method=POST url=%s attempts=%s message=%s",
+            self._installation,
+            operation,
+            url,
+            attempt,
+            reason,
+        )
+        error_type = _AdmissionTimeout if last is None else DataLensTransportError
+        raise error_type(method="POST", url=url, attempts=attempt, reason=reason) from last
+
+    def _decode_response(
+        self, response: httpx.Response, timing: _AttemptTiming, operation: str, attempt: int
+    ) -> JSONResponse:
+        request_id = response.headers.get("x-request-id")
+        if not response.is_success:
+            # The default HTTPX exception message includes the signed wire URL.
+            status_error = httpx.HTTPStatusError(
+                f"HTTP {response.status_code} for {timing.url}", request=response.request, response=response
+            )
+            api_error = self._api_error(response, timing, attempts=attempt)
             self._log_api_error(api_error, operation=operation)
             response.close()
-            raise self._transform_api_error(api_error) from exc
+            raise self._transform_api_error(api_error) from status_error
 
         if not response.content:
             response.close()
-            return self._json_response(response, None, attempts=attempt)
+            return self._json_response(response, None, timing, attempts=attempt)
         try:
             payload: object = response.json()
         except ValueError as exc:
             invalid_error = translate_invalid_response_error(
                 operation=operation,
                 reason="response is not valid JSON",
-                request_url=_response_url(response),
+                request_url=timing.url,
                 request_id=request_id,
                 attempts=attempt,
                 response_status_code=response.status_code,
@@ -726,31 +701,27 @@ class DataLensHTTPClient:
         if response.status_code == HTTPStatus.OK and operation in _SCREENSHOT_OPERATIONS:
             context = _screenshot_error_context(payload)
             if context is not None:
-                timing = response.request.extensions.get("datalens.timing")
-                if (
-                    self._rate_limiter is not None
-                    and context.status_code == HTTPStatus.TOO_MANY_REQUESTS
-                    and isinstance(timing, _AttemptTiming)
-                ):
+                if self._rate_limiter is not None and context.status_code == HTTPStatus.TOO_MANY_REQUESTS:
                     self._rate_limiter._observe(
-                        sequence=timing.sequence,
                         status_code=context.status_code,
                         headers=response.headers,
                         received_at=timing.received_at,
-                        retry_at=timing.received_at + (timing.retry_after or 0.0),
+                        retry_after=timing.retry_after,
                     )
-                api_error = self._response_error(context, response, attempts=attempt)
+                api_error = self._response_error(context, response, timing, attempts=attempt)
                 self._log_api_error(api_error, operation=operation)
                 response.close()
                 raise self._transform_api_error(api_error)
         response.close()
-        return self._json_response(response, payload, attempts=attempt)
+        return self._json_response(response, payload, timing, attempts=attempt)
 
     @staticmethod
-    def _json_response(response: httpx.Response, payload: object, *, attempts: int) -> JSONResponse:
+    def _json_response(
+        response: httpx.Response, payload: object, timing: _AttemptTiming, *, attempts: int
+    ) -> JSONResponse:
         return JSONResponse(
             payload=payload,
-            request_url=_response_url(response),
+            request_url=timing.url,
             request_id=response.headers.get("x-request-id"),
             attempts=attempts,
             response_status_code=response.status_code,
