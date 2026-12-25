@@ -1,8 +1,8 @@
 # Lakehouse operations (Yandex Cloud)
 
 Use this reference for asynchronous operations returned by Yandex Cloud Trino
-and Spark cluster mutations, REST catalog attach/detach calls, and Spark
-application submissions or cancellations. They return a `LakehouseOperation` snapshot and
+and Spark cluster mutations, REST catalog attach/detach calls, Spark
+application submissions or cancellations, and [Lakehouse Job creation](lakehouse-jobs.md). They return a `LakehouseOperation` snapshot and
 do not wait for completion. Enterprise and YaTeam do not expose
 `client.get.lakehouse_operation`; the missing action raises ordinary
 `AttributeError`. Stop at the public SDK boundary: do not substitute raw HTTP,
@@ -47,7 +47,12 @@ seconds total, 2 seconds between polls). Pass `timeout=None` for no deadline.
 It returns the same object without a request when the current snapshot already has
 `done=True`. There is no automatic polling, backoff, callback, async variant,
 or implicit retry of the mutation that produced the operation. Individual
-read-only refresh requests use the SDK's transient retry policy.
+read-only refresh requests use the SDK's transient retry policy. On HTTP 429,
+a valid `Retry-After` can extend the backoff. When the next retry would reach
+or exceed the remaining wait budget, the SDK propagates the rate limit error.
+The polling deadline limits when a poll or retry can start. It does not shorten
+the HTTP timeouts. If a request returns a terminal operation after the polling
+deadline, `wait()` still returns that operation.
 
 ## Terminal errors and timeouts
 

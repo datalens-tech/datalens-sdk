@@ -326,6 +326,24 @@ def test_lakehouse_get_and_refresh_preserve_raw_timestamp_nanos(nanos: int | flo
         assert type(snapshot.modified_at.nanos) is type(nanos)
 
 
+def test_lakehouse_null_nanos_preserve_raw_timestamps() -> None:
+    response: dict[str, object] = {
+        "id": "operation-1",
+        "done": False,
+        "metadata": {},
+        "createdAt": {"seconds": "123", "nanos": None},
+        "modifiedAt": {"seconds": "456", "nanos": None},
+    }
+    recorder = RecordedLakehouseTransport(response, {**response, "done": True})
+    with DataLensClientYC(auth=None, transport=httpx.MockTransport(recorder.handle)) as client:
+        operation = client.get.lakehouse_operation(by_id="operation-1")
+        for snapshot in (operation, operation.refresh()):
+            assert snapshot.created_at == LakehouseTimestamp(seconds="123")
+            assert snapshot.modified_at == LakehouseTimestamp(seconds="456")
+            assert snapshot.raw["createdAt"] == response["createdAt"]
+            assert snapshot.raw["modifiedAt"] == response["modifiedAt"]
+
+
 def test_lakehouse_get_and_refresh_preserve_raw_nanos_when_injected_dto_rounds() -> None:
     class RoundedLakehouseOperationReadDTO:
         @staticmethod
@@ -420,7 +438,12 @@ class FakeOperations:
         self.delay = delay
         self.last_returned: LakehouseOperation | None = None
 
-    def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation:
+    def get_lakehouse_operation(
+        self,
+        operation_id: str,
+        *,
+        retry_deadline: float | None = None,
+    ) -> LakehouseOperation:
         self.calls.append(operation_id)
         if self.clock is not None:
             self.call_times.append(self.clock.now)
@@ -579,6 +602,72 @@ def test_lakehouse_wait_returns_terminal_refresh_that_finishes_after_deadline(mo
     assert operations.calls == ["operation-1"]
     assert clock.now == 3.0
     assert clock.sleeps == []
+
+
+@pytest.mark.parametrize(("timeout", "retry"), [(2.1, False), (2.2, True)])
+def test_lakehouse_wait_preserves_http_timeouts_near_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    timeout: float,
+    retry: bool,
+) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", clock.monotonic)
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(200, json={"id": "operation-1", "done": False, "metadata": {}})
+        if retry and len(requests) == 2:
+            return httpx.Response(503, json={"message": "try again"})
+        read_timeout = request.extensions["timeout"]["read"]
+        clock.now += min(0.2, read_timeout)
+        if read_timeout < 0.2:
+            raise httpx.ReadTimeout("slow response", request=request)
+        return httpx.Response(200, json={"id": "operation-1", "done": True, "metadata": {}})
+
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://lakehouse.test",
+        transport=httpx.MockTransport(handle),
+    ) as http_client:
+        source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
+        result = source.wait(timeout=timeout, poll_interval=2.0)
+
+    assert result.done
+    assert clock.now == pytest.approx(timeout + 0.1)
+    assert clock.sleeps == ([2.0, 0.1] if retry else [2.0])
+    for request in requests:
+        assert request.extensions["timeout"]["read"] == 30.0
+        assert request.extensions["timeout"]["connect"] == 30.0
+
+
+def test_lakehouse_wait_skips_retry_if_backoff_ends_after_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+
+    def oversleep(delay: float) -> None:
+        clock.sleep(delay)
+        clock.now += 0.2
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("unavailable", request=request)
+
+    monkeypatch.setattr(time, "sleep", oversleep)
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://lakehouse.test",
+        transport=httpx.MockTransport(handle),
+    ) as http_client:
+        source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
+        with pytest.raises(DataLensTransportError) as error:
+            source.wait(timeout=0.2)
+
+    assert clock.sleeps == [0.1]
+    assert error.value.attempts == 1
 
 
 def test_lakehouse_wait_without_timeout_continues_until_done(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -743,9 +832,14 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
             super().__init__(api=api)
             self.calls: list[str] = []
 
-        def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation:
+        def get_lakehouse_operation(
+            self,
+            operation_id: str,
+            *,
+            retry_deadline: float | None = None,
+        ) -> LakehouseOperation:
             self.calls.append(operation_id)
-            return super().get_lakehouse_operation(operation_id)
+            return super().get_lakehouse_operation(operation_id, retry_deadline=retry_deadline)
 
     with DataLensHTTPClient(
         installation="yacloud",
@@ -864,6 +958,25 @@ def test_lakehouse_read_normalizes_null_metadata_and_preserves_raw_response() ->
     assert operation == LakehouseOperation(id="operation-1", done=False, metadata={}, raw=response)
 
 
+def test_lakehouse_read_accepts_null_optional_operation_fields() -> None:
+    response: dict[str, object] = {
+        "id": "operation-1",
+        "done": False,
+        "metadata": {"source": None},
+        "createdAt": None,
+        "modifiedAt": None,
+        "createdBy": None,
+        "description": None,
+        "error": None,
+        "response": None,
+    }
+    recorder = RecordedLakehouseTransport(response)
+    with DataLensClientYC(auth=None, transport=httpx.MockTransport(recorder.handle)) as client:
+        operation = client.get.lakehouse_operation(by_id="operation-1")
+
+    assert operation == LakehouseOperation(id="operation-1", done=False, metadata={"source": None}, raw=response)
+
+
 def test_lakehouse_get_ignores_unknown_python_timestamp_name() -> None:
     response: dict[str, object] = {
         "id": "operation-1",
@@ -910,8 +1023,9 @@ def test_lakehouse_refresh_ignores_unknown_python_creator_name() -> None:
         {"id": "operation-1", "done": False, "metadata": {}, "createdAt": {"nanos": 0}},
         {"id": "operation-1", "done": False, "metadata": {}, "error": {"message": "failed"}},
         {"id": "operation-1", "done": False, "metadata": {}, "error": {"code": 0}},
+        {"id": "operation-1", "done": True, "metadata": {}, "error": {"code": 13, "message": "bad", "details": {}}},
     ],
-    ids=["id", "done", "metadata", "timestamp-seconds", "error-code", "error-message"],
+    ids=["id", "done", "metadata", "timestamp-seconds", "error-code", "error-message", "error-details"],
 )
 def test_lakehouse_missing_required_or_malformed_nested_field_names_operation(
     invalid_response: dict[str, object],

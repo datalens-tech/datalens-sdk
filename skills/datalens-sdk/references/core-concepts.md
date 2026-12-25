@@ -272,7 +272,7 @@ duplicates, publish extra revisions, or reapply non-idempotent actions.
 
 The transport picks a `RetryPolicy` per operation:
 
-- **Writes** (create/update/delete/validate) use the default policy with `max_attempts=1` — one shot, no retry.
+- **Writes** (create/update/delete/validate) normally use one attempt. [Lakehouse Job creation](lakehouse-jobs.md) retries transient failures with a stable idempotency key.
 - **Reads** (all getters, listings) use an internal 3-attempt policy with exponential backoff, retrying 429/5xx and transport errors automatically.
 - **Screenshots** (`screenshot()`, `get_temp_s3_url()`) are a read with their own policy: one attempt within the call's `timeout`, because a started render is never repeated. Only a 429, which is rejected before rendering, is waited out by its `Retry-After`. See [screenshots.md](screenshots.md).
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from email.utils import parsedate_to_datetime
 from http import HTTPStatus
 import logging
 import math
@@ -76,14 +77,22 @@ def _screenshot_error_context(payload: object) -> APIErrorContext | None:
     )
 
 
-def retry_after_seconds(value: str | None) -> float | None:
-    """Parse a Retry-After header given as a number of seconds; other forms are ignored."""
+def retry_after_seconds(value: str | None, *, allow_date: bool = False) -> float | None:
+    """Parse a delay in seconds, optionally accepting an HTTP date."""
     if value is None:
         return None
     try:
         seconds = float(value)
     except ValueError:
-        return None
+        if not allow_date:
+            return None
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                return None
+            seconds = when.timestamp() - time.time()
+        except (ValueError, OverflowError, OSError):
+            return None
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
@@ -99,6 +108,9 @@ class RetryPolicy:
     at the start of each attempt and governs retry admission, including
     backoff. An attempt in progress can finish after the budget expires.
     HTTPX applies read and write limits per chunk.
+
+    An optional `retry_deadline` on the `time.monotonic()` clock limits
+    when a retry can start without shortening HTTP timeouts.
     """
 
     total_timeout: float = 100.0
@@ -109,6 +121,8 @@ class RetryPolicy:
     max_backoff: float = 1.0
     retryable_status_codes: frozenset[int] = field(default_factory=lambda: _DEFAULT_RETRYABLE_STATUS_CODES)
     retry_transport_errors: bool = True
+    respect_retry_after: bool = False
+    retry_deadline: float | None = None
 
     def __post_init__(self) -> None:
         if self.total_timeout <= 0:
@@ -130,6 +144,9 @@ class RetryPolicy:
         if attempt <= 1:
             return 0.0
         return min(self.backoff_factor * (2.0 ** (attempt - 2)), self.max_backoff)
+
+    def can_start_retry_after(self, delay: float) -> bool:
+        return self.retry_deadline is None or time.monotonic() + delay < self.retry_deadline
 
     def can_retry_error(self, error_code: int) -> bool:
         return error_code in self.retryable_status_codes
@@ -199,6 +216,15 @@ def _legacy_json_response(
     return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
+@dataclass(frozen=True, slots=True)
+class HTTPConnection:
+    """Borrowed HTTP resources for clients that need streaming access."""
+
+    client: httpx.Client
+    transport: httpx.BaseTransport | None
+    error_transformer: ErrorTransformerProtocol
+
+
 class DataLensHTTPClient:
     """Thin synchronous transport shared by the DataLens API namespaces."""
 
@@ -226,6 +252,7 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
+        self.connection = HTTPConnection(self._client, transport, error_transformer)
 
     def close(self) -> None:
         self._client.close()
@@ -261,15 +288,18 @@ class DataLensHTTPClient:
         policy: RetryPolicy,
         attempt: int,
         deadline: float,
+        response: httpx.Response | None = None,
     ) -> httpx.Timeout | None:
         delay = policy.backoff_before_attempt(attempt)
+        if policy.respect_retry_after and response is not None and response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+            delay = max(delay, retry_after_seconds(response.headers.get("retry-after"), allow_date=True) or 0.0)
         remaining = deadline - time.perf_counter()
-        if delay >= remaining:
+        if delay >= remaining or not policy.can_start_retry_after(delay):
             return None
         if delay > 0:
             time.sleep(delay)
         remaining = deadline - time.perf_counter()
-        if remaining <= 0:
+        if remaining <= 0 or not policy.can_start_retry_after(0.0):
             return None
         return self._timeout_for_remaining_budget(policy=policy, remaining=remaining)
 
@@ -448,6 +478,7 @@ class DataLensHTTPClient:
                     policy=retry_policy,
                     attempt=attempt + 1,
                     deadline=deadline,
+                    response=response,
                 )
             if next_timeout is not None:
                 LOGGER.warning(

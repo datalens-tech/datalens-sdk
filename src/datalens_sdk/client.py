@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from importlib import import_module, resources
 from importlib.metadata import PackageNotFoundError, version
 import json
+from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, ClassVar, Generic, Literal, Protocol, TypedDict, TypeVar, cast
 import warnings
@@ -23,6 +24,7 @@ from datalens_sdk.api.dataset import DatasetAPI, DatasetService
 from datalens_sdk.api.entries import EntriesAPI, EntriesDtoModule, EntriesService
 from datalens_sdk.api.folder import FolderAPI, FolderService
 from datalens_sdk.api.html_page import HtmlPageAPI, HtmlPageService
+from datalens_sdk.api.lakehouse_job import LakehouseJobAPI, LakehouseJobService
 from datalens_sdk.api.lakehouse_operation import LakehouseOperationAPI, LakehouseOperationService
 from datalens_sdk.api.license import LicenseAPI, LicenseService
 from datalens_sdk.api.navigation import NavigationService
@@ -95,6 +97,7 @@ from datalens_sdk.domain.html_page import (
     HtmlPage,
     HtmlPageCreate,
 )
+from datalens_sdk.domain.lakehouse_job import LakehouseJobCreate
 from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
 from datalens_sdk.domain.license import (
     License,
@@ -124,6 +127,7 @@ from datalens_sdk.domain.ports import (
     DatasetOperations,
     FolderOperations,
     HtmlPageOperations,
+    LakehouseJobOperations,
     LakehouseOperationOperations,
     LicenseOperations,
     NavigationOperations,
@@ -470,6 +474,7 @@ class YCCreateNamespace(CreateNamespace[ConnectionFactoryT_co, SourceFactoryT_co
     def __init__(
         self,
         *,
+        lakehouse_job_operations: LakehouseJobOperations,
         rest_catalog_operations: RestCatalogOperations,
         sql_query_operations: SqlQueryOperations,
         trino_cluster_operations: TrinoClusterOperations,
@@ -508,6 +513,7 @@ class YCCreateNamespace(CreateNamespace[ConnectionFactoryT_co, SourceFactoryT_co
             editor_chart_factory=editor_chart_factory,
             ql_chart_factory=ql_chart_factory,
         )
+        self._lakehouse_job_operations = lakehouse_job_operations
         self._rest_catalog_operations = rest_catalog_operations
         self._sql_query_operations = sql_query_operations
         self._trino_cluster_operations = trino_cluster_operations
@@ -515,6 +521,23 @@ class YCCreateNamespace(CreateNamespace[ConnectionFactoryT_co, SourceFactoryT_co
         self._spark_application_operations = spark_application_operations
         self._cloud_environment_operations = cloud_environment_operations
         self._cloud_environment_storage_operations = cloud_environment_storage_operations
+
+    def lakehouse_job(
+        self,
+        *,
+        config: str | Path,
+        name: str,
+        location: EntryLocation,
+        cloud_environment_id: str,
+    ) -> LakehouseJobCreate:
+        return LakehouseJobCreate(
+            installation=self._installation,
+            config=config,
+            name=name,
+            location=location,
+            cloud_environment_id=cloud_environment_id,
+            operations=self._lakehouse_job_operations,
+        )
 
     def bucket_upload_url(
         self, cloud_environment_id: str, path: str, size: str, content_md5: str
@@ -1591,6 +1614,11 @@ class DataLensClientYC(DataLensClientBase):
         )
         return (
             YCCreateNamespace(
+                lakehouse_job_operations=LakehouseJobService(
+                    api=LakehouseJobAPI(self._http),
+                    lakehouse_operations=lakehouse_operation_service,
+                    dto_module=cast(LakehouseOperationDtoModule, dto_module),
+                ),
                 rest_catalog_operations=rest_catalog_service,
                 sql_query_operations=sql_query_service,
                 trino_cluster_operations=trino_cluster_service,
