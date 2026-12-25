@@ -226,11 +226,13 @@ class LakehouseJobHTTPClient:
         status = error.context.status_code
         return status == 429 or 500 <= status < 600
 
-    @staticmethod
-    def _retry_after(error: DataLensTransportError | DataLensAPIError) -> float:
-        if isinstance(error, DataLensAPIError) and error.context.status_code == 429:
-            return error.context.retry_after or 0.0
-        return 0.0
+    def _retry_after(self, error: DataLensTransportError | DataLensAPIError) -> float:
+        if not isinstance(error, DataLensAPIError) or error.context.status_code != 429:
+            return 0.0
+        # A quota reset can outlast Retry-After. Check both before sleeping so
+        # an impossible retry preserves the rejection and its request ID.
+        limiter = self.connection.rate_limiter
+        return max(error.context.retry_after or 0.0, limiter._remaining_delay() if limiter is not None else 0.0)
 
     def _failure(self, error: DataLensTransportError | DataLensAPIError) -> Exception:
         if isinstance(error, (InvalidResponseError, DataLensTransportError)):

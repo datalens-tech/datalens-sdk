@@ -185,8 +185,11 @@ render resubmission is disabled for them.
 A shared limiter applies to the first render and every resubmission. If the
 first attempt cannot start in time, `DataLensTransportError.attempts` is zero.
 A quota reset alone never authorizes another render. With a limiter and
-response hooks, the SDK reads a hinted HTTP 200 render response before
-calling the hooks so a nested RPC observes a 429 inside the body.
+response hooks, `screenshot()` and `get_temp_s3_url()` inspect a hinted
+HTTP 200 response before calling the hooks so a nested SDK call observes a
+429 inside the body. Low-level `post_json()` with the default policy inspects
+the body after the hooks. A nested request can therefore start before the
+shared pause takes effect.
 
 A heavy dashboard may need a larger `timeout`. A `DataLensTransportError`
 after dispatch or a `ServerError` can leave a render running. Check the original

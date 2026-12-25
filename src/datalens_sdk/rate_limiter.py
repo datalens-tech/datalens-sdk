@@ -33,6 +33,11 @@ class RateLimiter:
         self._next_start = 0.0
         self._preparing: int | None = None
 
+    def _remaining_delay(self) -> float:
+        """Snapshot the shared wait for retry planning. Dispatch checks the slot again."""
+        with self._condition:
+            return max(0.0, self._next_start - time.perf_counter())
+
     def _prepare(self, admission: _Admission) -> bool:
         """Reserve preparation for one thread. Never hold the lock across user code."""
         owner = get_ident()

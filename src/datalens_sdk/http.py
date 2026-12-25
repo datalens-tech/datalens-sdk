@@ -302,6 +302,7 @@ class HTTPConnection:
     transport: httpx.BaseTransport | None
     error_transformer: ErrorTransformerProtocol
     send_stream: Callable[[httpx.Client, httpx.Request, float], httpx.Response]
+    rate_limiter: RateLimiter | None = None
 
 
 class _SlotUnavailable(Exception):
@@ -390,7 +391,7 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
-        self.connection = HTTPConnection(self._client, transport, error_transformer, self._send_stream)
+        self.connection = HTTPConnection(self._client, transport, error_transformer, self._send_stream, rate_limiter)
         self._client.event_hooks["request"].insert(0, self._prepare_request)
         self._client.event_hooks["request"].append(self._admit_request)
         # HTTPX runs response hooks after headers and before buffering the body.

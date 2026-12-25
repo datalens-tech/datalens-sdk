@@ -1160,6 +1160,23 @@ def test_lakehouse_timeout_error_exposes_operation_id_timeout_and_latest_snapsho
     assert clock.sleeps == []
 
 
+def test_shared_pause_blocking_first_poll_keeps_latest_snapshot() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"id": "op", "done": False, "metadata": {}},
+            headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "60"},
+        )
+
+    with DataLensClientYC(
+        auth=None, transport=httpx.MockTransport(handle), rate_limiter=RateLimiter(max_rps=1)
+    ) as client:
+        source = client.get.lakehouse_operation(by_id="op")
+        with pytest.raises(DataLensOperationTimeoutError) as error:
+            source.wait(timeout=5)
+    assert error.value.last_operation is source
+
+
 @pytest.mark.parametrize("reset", [4, 5, 60])
 def test_shared_pause_respects_poll_deadline_without_shortening_http_timeout(
     monkeypatch: pytest.MonkeyPatch, reset: int
