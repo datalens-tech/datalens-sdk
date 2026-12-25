@@ -8,6 +8,19 @@
   from YAML with local files and Python modules. `build()` returns a
   `LakehouseOperation`. Use `LakehouseJobCreated.from_operation(operation.wait())`
   to obtain the Job and operation IDs.
+- Pass `rate_limiter=RateLimiter(max_rps=...)` to pace SDK operations
+  across threads, including Lakehouse Job RPCs. Token exchanges and signed
+  storage uploads bypass the limiter. Shared waits honor 429 cooldowns and
+  explicit quota exhaustion. Positive remaining counts are advisory.
+  If a shared pause prevents a Job creation retry, the SDK preserves
+  the 429 and request ID even if the pause grows during backoff.
+  The screenshot methods detect 429 inside HTTP 200 before response
+  hooks run.
+  The client checks the remaining budget before authentication and dispatch.
+  Use an SDK auth provider, HTTPX Basic auth, or no auth with the limiter.
+  Digest and custom HTTPX auth flows require disabling the limiter.
+  During authentication and request hooks, nested calls on the same thread
+  must use an independent limiter. Response hooks may reuse the same limiter.
 
 ### Changed
 

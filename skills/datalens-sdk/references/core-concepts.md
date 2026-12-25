@@ -286,6 +286,30 @@ Register hooks through `event_hooks=` at construction and use SDK methods for ne
 
 Low-level wrappers should forward `retry_policy` unchanged. The native client recognizes the API layer's `TRANSIENT_RETRY_POLICY` by identity. A copy, even with equal values, counts as an explicit policy and keeps its own settings.
 
+### Request rate
+
+Yandex Cloud and Enterprise clients accept an optional `rate_limiter=RateLimiter(max_rps=...)`. Choose a positive rate within the installation's quota and allow for other callers. [Yandex Cloud](https://yandex.cloud/en/docs/datalens/concepts/limits) allows 60 requests per minute per user and 200 per instance. One request per second uses the entire user allowance.
+
+```python
+from datalens_sdk import DataLensClientYC, RateLimiter, RetryPolicy
+
+with DataLensClientYC(
+    transient_retry_policy=RetryPolicy(max_attempts=3),
+    rate_limiter=RateLimiter(max_rps=1),
+) as client:
+    permissions = client.permissions.entry_acl.get(entry_id=entry_id)
+```
+
+One limiter spaces SDK operations across threads in the same process, including writes, pagination, retries and Lakehouse Job RPCs. The limiter creates no threads of its own. Separate token exchanges and signed storage uploads are outside the limiter.
+
+A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. A response with `RateLimit-Remaining: 0` and a valid reset time also pauses sends. The limiter does not predict when a positive remaining quota will run out. An ordinary write can still receive a 429 and will not be replayed automatically.
+
+Shared pauses overlap retry delays and consume the RPC budget, even with retries or `respect_retry_after` disabled. The client waits before authentication and checks again immediately before dispatch. If an earlier response extends the pause during preparation, the SDK refreshes the provider's full header set after waiting without replaying request hooks. Keep the URL and provider headers unchanged in hooks. A conflicting edit prevents refresh and raises `DataLensConfigurationError`. Keep hooks short because a slow hook can outlive a token.
+
+Only one thread at a time prepares a request per limiter. Auth providers and request hooks cannot make a nested call on the same thread through that limiter. The SDK raises `DataLensConfigurationError` before the nested send. Use an independent limiter or move the call to a response hook, which runs after dispatch. Avoid waiting for another thread that needs the same limiter during preparation.
+
+The limiter supports SDK header providers, including custom ones. Low-level `DataLensHTTPClient` also supports no auth and HTTPX Basic auth. Digest and custom HTTPX auth flows may send multiple requests per attempt and require disabling the limiter.
+
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 
 Dashboard update settings distinguish three intents: `UNSET` (default — leave the setting untouched), `None`/a value (write it), and, inside `settings.globalParams` merges, the `REMOVE_PARAM` sentinel (delete this key):

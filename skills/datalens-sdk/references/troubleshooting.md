@@ -74,7 +74,7 @@ exception, classify that exception below.
 - `yc CLI was not found. Install it from https://yandex.cloud/docs/cli/quickstart.` — the default YC auth shells out to `yc`; the CLI is absent.
 - `YC organization ID is not configured...` / `yc iam create-token ... failed` — the `yc` profile is incomplete.
 - `Object is not bound to client operations. Use a client namespace.` — you constructed a domain object by hand instead of getting it through `client.get.*`/`client.create.*`.
-- `http_client cannot be combined with auth, base_url, transport, event_hooks, or transient_retry_policy` — pick one wiring style.
+- `http_client cannot be combined with auth, base_url, transport, event_hooks, transient_retry_policy, or rate_limiter` — pick one wiring style.
 
 **Handling:** this is an environment or code problem. Re-run `scripts/preflight.sh` and follow [setup.md](setup.md); for the unbound-object case, fetch the entity through the client instead of instantiating it.
 
@@ -155,6 +155,8 @@ The entity is locked, typically because a person has it open for editing in the 
 
 429 reports rate limiting. Eligible reads get up to three attempts by default, respecting `Retry-After` within the RPC budget. Check `e.context.attempts`, `e.context.request_id` and `e.context.retry_after` (seconds). Permission changes and ordinary writes get a single attempt.
 
+With a [shared rate limiter](core-concepts.md#request-rate), every 429 can delay other calls, including writes. Digest or a custom low-level `httpx.Auth` flow with a limiter raises `DataLensConfigurationError` before dispatch. Use a header provider instead.
+
 **Handling:** wait meaningfully (seconds, not milliseconds), reduce concurrency and `page_size`-driven fan-out, then retry a failed read once. For writes, a retry requires a known rejection without application; do not replay a permission mutation whose outcome is unknown. If you are batch-creating entities, serialize the loop instead of parallelizing.
 
 **Screenshots.** Check `e.context.request_url` and `e.context.request_id` before acting. A nested call in a hook or error transformer can fail with 429 even after a render started. The SDK handles confirmed render rejections with a valid delay inside the screenshot timeout. Avoid wrapping it in a retry loop. See [screenshots.md](screenshots.md).
@@ -172,6 +174,10 @@ Raised client-side at build/execute time (and sometimes at the offending builder
 ## 8. `DataLensTransportError` — the request may or may not have arrived
 
 DNS failure, connection refused, TLS problems, timeouts. There is **no `e.context` and no `request_id`** — use `e.method`, `e.url`, `e.attempts`, `e.reason`. Eligible reads get up to three attempts by default for timeouts, network errors and remote protocol errors. A screenshot that times out after dispatch may still be running on the server.
+
+For JSON RPCs with a [shared rate limiter](core-concepts.md#request-rate), `DataLensTransportError.attempts` counts how many times the SDK sent the RPC that raised the exception. If `attempts=0`, the SDK never sent that RPC. Check `e.reason` for a wait exceeding the budget or a transport failure during authorization. A separate token request may have been sent.
+
+Lakehouse Job submission uses its own attempt counter, including preparation. A Job hook, custom `accept_response` predicate or error transformer can propagate an exception from a nested RPC. Even if both calls use the same URL, `attempts=0` for the nested RPC does not mean the outer write is safe to repeat.
 
 **Handling:** verify `e.url` is the endpoint you expect (typos in `DATALENS_BASE_URL` show up here) and check VPN/proxy/network before retrying a read. A failed **write** may have been applied: use authorized reads to inspect current state before deciding the next action. Do not resubmit an uncertain permission mutation. A later create conflict does not establish which attempt or actor created the existing entry; verify it using section 4. For a **screenshot** that timed out, raise `timeout` instead of re-running the same call. See [screenshots.md](screenshots.md).
 

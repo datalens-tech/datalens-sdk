@@ -26,10 +26,12 @@ from datalens_sdk.error_transformers import (
 from datalens_sdk.errors import (
     APIErrorContext,
     DataLensAPIError,
+    DataLensConfigurationError,
     DataLensTransportError,
     _PollDeadlineExceeded,
     translate_invalid_response_error,
 )
+from datalens_sdk.rate_limiter import RateLimiter
 
 LOGGER = logging.getLogger(__name__)
 
@@ -300,10 +302,11 @@ class HTTPConnection:
     transport: httpx.BaseTransport | None
     error_transformer: ErrorTransformerProtocol
     send_stream: Callable[[httpx.Client, httpx.Request, float], httpx.Response]
+    rate_limiter: RateLimiter | None = None
 
 
-class _SlotUnavailable(Exception):
-    """The final request hook could not dispatch within the budget."""
+class _SlotUnavailable(TimeoutError):
+    """The request could not get a dispatch slot within its budget."""
 
 
 @dataclass(slots=True)
@@ -314,6 +317,8 @@ class _AttemptTiming:
     timeout: httpx.Timeout
     admission: _Admission
     render: bool = False
+    provider_headers: httpx.Headers | None = field(default=None, repr=False)
+    render_payload: object = field(default=None, repr=False)
     dispatched_at: float | None = None
     received_at: float = 0.0
     received_status: int | None = None
@@ -359,16 +364,26 @@ class DataLensHTTPClient:
         event_hooks: HTTPEventHooks | None = None,
         error_transformer: ErrorTransformerProtocol = DATALENS_ERROR_TRANSFORMER,
         transient_retry_policy: RetryPolicy | None = None,
+        rate_limiter: RateLimiter | None = None,
     ) -> None:
         # A custom HTTPX auth flow can return a token exchange as the final
         # response. Only known single-request flows can confirm a render rejection.
         self._single_request_auth = auth is None or type(auth) in (_AuthProviderHTTPXAuth, httpx.Auth, httpx.BasicAuth)
+        if rate_limiter is not None and not self._single_request_auth:
+            raise DataLensConfigurationError("rate_limiter requires SDK header auth, HTTPX BasicAuth, or no auth")
+        # For a paced request keep the provider's complete header set so a
+        # refresh can replace it before dispatch without replaying user hooks.
+        self._provider = (
+            auth.provider if rate_limiter is not None and isinstance(auth, _AuthProviderHTTPXAuth) else None
+        )
+        self._rate_limiter = rate_limiter
         self._installation = installation
         self._transient_retry_policy = transient_retry_policy or TRANSIENT_RETRY_POLICY
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
-            auth=auth,
+            # Explicit no-op auth prevents HTTPX from inferring Basic auth from URL credentials.
+            auth=auth if self._provider is None else httpx.Auth(),
             headers={
                 "User-Agent": f"datalens-sdk/{sdk_version} ({installation})",
                 "x-dl-api-version": api_version,
@@ -376,18 +391,33 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
-        self.connection = HTTPConnection(self._client, transport, error_transformer, self._send_stream)
+        self.connection = HTTPConnection(self._client, transport, error_transformer, self._send_stream, rate_limiter)
         self._client.event_hooks["request"].insert(0, self._prepare_request)
         self._client.event_hooks["request"].append(self._admit_request)
         # HTTPX runs response hooks after headers and before buffering the body.
         self._client.event_hooks["response"].insert(0, self._observe_response)
 
-    @staticmethod
-    def _prepare_request(request: httpx.Request) -> None:
+    def _apply_provider_headers(self, request: httpx.Request, timing: _AttemptTiming) -> None:
+        if self._provider is None:
+            return
+        previous = timing.provider_headers
+        if previous is not None and request.url != httpx.URL(timing.url):
+            raise DataLensConfigurationError("Cannot refresh SDK credentials on a rewritten request URL")
+        current = httpx.Headers(self._provider.get_headers())
+        if previous is not None:
+            if any(request.headers.get(key) != previous.get(key) for key in set(previous) | set(current)):
+                raise DataLensConfigurationError("Cannot refresh SDK credentials after a hook changed provider headers")
+            for key in previous:
+                del request.headers[key]
+        request.headers.update(current)
+        timing.provider_headers = current
+
+    def _prepare_request(self, request: httpx.Request) -> None:
         timing = _CURRENT_ATTEMPT.get()
+        self._apply_provider_headers(request, timing)
         # A previous response may have been an intermediate auth challenge.
         timing.retry_at = None
-        DataLensHTTPClient._cap_timeout(request, timing.timeout)
+        self._cap_timeout(request, timing.timeout)
 
     @staticmethod
     def _cap_timeout(request: httpx.Request, timeout: httpx.Timeout) -> None:
@@ -399,19 +429,54 @@ class DataLensHTTPClient:
                 limits[phase] = cap
         request.extensions["timeout"] = limits
 
-    @staticmethod
-    def _admit_request(request: httpx.Request) -> None:
+    def _admit_request(self, request: httpx.Request) -> None:
         timing = _CURRENT_ATTEMPT.get()
-        now = time.perf_counter()
-        if (timing.render or timing.admission.start_by is not None) and not timing.admission.allows(now):
-            raise _SlotUnavailable
-        if timing.render:
-            DataLensHTTPClient._cap_timeout(request, httpx.Timeout(timing.admission.deadline - now))
-        timing.dispatched_at = now
+        limiter = self._rate_limiter
+        if limiter is not None:
+            remaining = limiter._acquire(timing.admission, lambda: self._apply_provider_headers(request, timing))
+            if remaining is None:
+                raise _SlotUnavailable
+            self._cap_timeout(request, httpx.Timeout(remaining))
+        else:
+            now = time.perf_counter()
+            if (timing.render or timing.admission.start_by is not None) and not timing.admission.allows(now):
+                raise _SlotUnavailable
+            if timing.render:
+                self._cap_timeout(request, httpx.Timeout(timing.admission.deadline - now))
+        timing.dispatched_at = time.perf_counter()
 
-    @staticmethod
-    def _observe_response(response: httpx.Response) -> None:
-        _CURRENT_ATTEMPT.get().observe(response)
+    def _observe_response(self, response: httpx.Response) -> None:
+        timing = _CURRENT_ATTEMPT.get()
+        timing.observe(response)
+        if self._rate_limiter is None:
+            return
+        self._observe_quota(response, timing, response.status_code)
+        # A user response hook can send another RPC or raise before post() returns.
+        # Inspect only hinted render envelopes. Leave streaming Job bodies untouched.
+        if (
+            timing.render
+            and response.status_code == HTTPStatus.OK
+            and len(self._client.event_hooks["response"]) > 1
+            and (timing.retry_after is not None or "RateLimit-Reset" in response.headers)
+        ):
+            response.read()
+            try:
+                timing.render_payload = response.json()
+            except ValueError:
+                # The normal decoder reports malformed JSON with the RPC metadata.
+                return
+            context = _screenshot_error_context(timing.render_payload)
+            if context is not None and context.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+                self._observe_quota(response, timing, context.status_code)
+
+    def _observe_quota(self, response: httpx.Response, timing: _AttemptTiming, status: int) -> None:
+        if self._rate_limiter is not None:
+            self._rate_limiter._observe(
+                status_code=status,
+                headers=response.headers,
+                received_at=timing.received_at,
+                retry_after=timing.retry_after,
+            )
 
     def _send_stream(self, session: httpx.Client, request: httpx.Request, deadline: float) -> httpx.Response:
         # Run in the streaming worker so nested RPCs never inherit their parent's timing.
@@ -422,6 +487,8 @@ class DataLensHTTPClient:
         timing = _AttemptTiming(str(request.url), httpx.Timeout(remaining), admission)
         response = self._send_attempt(timing, lambda: session.send(request, stream=True))
         if response is None:
+            if timing.dispatched_at is None and time.monotonic() < deadline:
+                raise _SlotUnavailable
             raise TimeoutError
         return response
 
@@ -441,6 +508,9 @@ class DataLensHTTPClient:
         return self._send_attempt(timing, post)
 
     def _send_attempt(self, timing: _AttemptTiming, send: Callable[[], httpx.Response]) -> httpx.Response | None:
+        limiter = self._rate_limiter
+        if limiter is not None and not limiter._prepare(timing.admission):
+            return None
         token = _CURRENT_ATTEMPT.set(timing)
         try:
             return send()
@@ -448,6 +518,8 @@ class DataLensHTTPClient:
             return None
         finally:
             _CURRENT_ATTEMPT.reset(token)
+            if limiter is not None:
+                limiter._release()
 
     def close(self) -> None:
         self._client.close()
@@ -663,7 +735,7 @@ class DataLensHTTPClient:
                 start_by = now + (start_by - time.monotonic())
             admission = _Admission(deadline, now + delay, reserve, start_by)
             remaining = retry_policy.total_timeout
-            if iteration > 1:
+            if self._rate_limiter is None and iteration > 1:
                 if not admission.allows(admission.not_before):
                     break
                 if delay > 0:
@@ -679,6 +751,16 @@ class DataLensHTTPClient:
                 result: httpx.Response | httpx.TransportError | None = self._post_attempt(
                     path, body, timing, last, iteration
                 )
+            except DataLensTransportError as exc:
+                if self._rate_limiter is None:
+                    raise
+                # A nested SDK call has its own admission and send count.
+                raise DataLensTransportError(
+                    method="POST",
+                    url=url,
+                    attempts=attempts + int(timing.dispatched_at is not None),
+                    reason="An HTTPX callback failed during a nested SDK request",
+                ) from exc
             except httpx.TransportError as exc:
                 result = exc
 
@@ -691,7 +773,7 @@ class DataLensHTTPClient:
                     # Only wait() has the latest snapshot. A refused retry keeps its original failure.
                     raise _PollDeadlineExceeded
                 break
-            attempts += 1
+            attempts += int(timing.dispatched_at is not None) if self._rate_limiter is not None else 1
             last, previous, envelope = result, timing, None
             if isinstance(result, httpx.TransportError):
                 if iteration >= retry_policy.max_attempts or not retry_policy.can_retry_transport_error(result):
@@ -762,8 +844,10 @@ class DataLensHTTPClient:
         self, response: httpx.Response, timing: _AttemptTiming, operation: str, attempt: int
     ) -> JSONResponse | DataLensAPIError:
         """Decode a buffered success, including screenshot failures inside HTTP 200."""
+        payload = timing.render_payload
         try:
-            payload: object = response.json() if response.content else None
+            if payload is None and response.content:
+                payload = response.json()
         except ValueError as exc:
             invalid_error = translate_invalid_response_error(
                 operation=operation,
@@ -778,6 +862,8 @@ class DataLensHTTPClient:
         if response.status_code == HTTPStatus.OK and operation in _SCREENSHOT_OPERATIONS:
             context = _screenshot_error_context(payload)
             if context is not None:
+                if timing.render_payload is None and context.status_code == HTTPStatus.TOO_MANY_REQUESTS:
+                    self._observe_quota(response, timing, context.status_code)
                 return self._response_error(context, response, timing, attempts=attempt)
         return self._json_response(response, payload, timing, attempts=attempt)
 

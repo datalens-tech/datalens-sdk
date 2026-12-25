@@ -36,6 +36,7 @@ from datalens_sdk.http import (
     HTTPClientProtocol,
     HTTPConnection,
     ResponseAcceptancePredicate,
+    _SlotUnavailable,
     retry_after_seconds,
 )
 
@@ -93,32 +94,41 @@ class LakehouseJobHTTPClient:
     def _call_with_retry(self, request: _JobRequest) -> dict[str, object]:
         delay = request.rpc.initial_retry_delay
         attempt = 1
-        while True:
-            try:
-                return self._attempt(request, attempt)
-            except (DataLensTransportError, DataLensAPIError) as exc:
-                if delay is None or not self._retryable(exc):
-                    raise self._failure(exc) from None
-                retry_after = self._retry_after(exc)
-                budget = remaining(request.deadline)
-                if retry_after >= budget:
-                    raise self._failure(exc) from None
+        result = self._attempt(request, attempt)
+        while not isinstance(result, dict):
+            if delay is None or not self._retryable(result):
+                raise self._failure(result) from None
+            retry_after = self._retry_after(result)
+            budget = remaining(request.deadline)
+            if retry_after >= budget:
+                raise self._failure(result) from None
             time.sleep(min(max(delay, retry_after), budget))
             delay = min(2 * delay, 10.0)
             attempt += 1
+            try:
+                result = self._attempt(request, attempt)
+            except _SlotUnavailable:
+                # Another client can extend the pause after we planned the retry.
+                if isinstance(result, DataLensAPIError) and result.context.status_code == 429:
+                    raise self._failure(result) from None
+                raise
+        return result
 
     def _attempt(
         self,
         request: _JobRequest,
         attempt: int,
-    ) -> dict[str, object]:
+    ) -> dict[str, object] | DataLensTransportError | DataLensAPIError:
+        # Only the Job's own transport or response can authorize a retry.
+        # Let SDK errors from nested calls in HTTPX hooks propagate unchanged.
         try:
             response = self._send(request)
         except (httpx.TransportError, httpx.DecodingError) as exc:
-            raise DataLensTransportError(
-                method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__
-            ) from None
-        raw = self._decode(request, response, attempt)
+            return DataLensTransportError(method="POST", url=request.path, attempts=attempt, reason=type(exc).__name__)
+        try:
+            raw = self._decode(request, response, attempt)
+        except DataLensAPIError as error:
+            return error
         # A complete operation received in time takes precedence over a timeout
         # during decoding. Waiting starts only when the caller requests it.
         if request.rpc is JobRPC.PARSE or not response.is_success:
@@ -223,11 +233,13 @@ class LakehouseJobHTTPClient:
         status = error.context.status_code
         return status == 429 or 500 <= status < 600
 
-    @staticmethod
-    def _retry_after(error: DataLensTransportError | DataLensAPIError) -> float:
-        if isinstance(error, DataLensAPIError) and error.context.status_code == 429:
-            return error.context.retry_after or 0.0
-        return 0.0
+    def _retry_after(self, error: DataLensTransportError | DataLensAPIError) -> float:
+        if not isinstance(error, DataLensAPIError) or error.context.status_code != 429:
+            return 0.0
+        # A quota reset can outlast Retry-After. Check both before sleeping so
+        # an impossible retry preserves the rejection and its request ID.
+        limiter = self.connection.rate_limiter
+        return max(error.context.retry_after or 0.0, limiter._remaining_delay() if limiter is not None else 0.0)
 
     def _failure(self, error: DataLensTransportError | DataLensAPIError) -> Exception:
         if isinstance(error, (InvalidResponseError, DataLensTransportError)):

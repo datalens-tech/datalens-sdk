@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 import json
 from pathlib import Path
 import time
@@ -484,6 +484,74 @@ def rate_limited(retry_after: str | None, *, wrapped: bool = False) -> httpx.Res
     if wrapped:
         return httpx.Response(200, headers=headers, json={"status": 429, "code": "ERR.RATE_LIMIT", "message": message})
     return httpx.Response(429, headers=headers, json={"message": message})
+
+
+@pytest.mark.parametrize("client_kind", ["native", "composition", "subclass"])
+@pytest.mark.parametrize("scenario", ["initial_pause", "retry_pause", "allowed_retry"])
+def test_screenshot_admission_keeps_the_deadline_through_delegation(
+    monkeypatch: pytest.MonkeyPatch, client_kind: str, scenario: str
+) -> None:
+    now = 0.0
+    sends: list[float] = []
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    class Forwarder:
+        def __init__(self, client: DataLensHTTPClient) -> None:
+            self.post_json = client.post_json
+            self.post_json_object = client.post_json_object
+
+    class Subclass(DataLensHTTPClient):
+        def post_json_object(
+            self,
+            path: str,
+            body: Mapping[str, object],
+            *,
+            retry_policy: RetryPolicy = dl.DEFAULT_RETRY_POLICY,
+            accept_response: dl.ResponseAcceptancePredicate | None = None,
+        ) -> dict[str, object]:
+            return super().post_json_object(path, body, retry_policy=retry_policy, accept_response=accept_response)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/rpc/other":
+            return httpx.Response(200, headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "10"}, json={})
+        sends.append(now)
+        if len(sends) == 1:
+            reset = "1" if scenario == "allowed_retry" else "10"
+            return httpx.Response(429, headers={"Retry-After": "1", "RateLimit-Reset": reset, "x-request-id": "render"})
+        return httpx.Response(200, json={"data": PNG_BASE64})
+
+    monkeypatch.setattr(time, "perf_counter", lambda: now)
+    monkeypatch.setattr(time, "sleep", advance)
+    client_cls = Subclass if client_kind == "subclass" else DataLensHTTPClient
+    with client_cls(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://test",
+        rate_limiter=dl.RateLimiter(max_rps=8),
+        transport=httpx.MockTransport(handle),
+    ) as native:
+        client: HTTPClientProtocol = Forwarder(native) if client_kind == "composition" else native
+        service = ScreenshotService(api=ScreenshotAPI(client))
+        request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", timeout=2)
+        if scenario == "initial_pause":
+            native.post_json("/rpc/other", {})
+            with pytest.raises(dl.DataLensTransportError) as skipped:
+                service.get_screenshot(request)
+            assert skipped.value.attempts == 0
+            assert sends == []
+            assert now == 0
+        elif scenario == "retry_pause":
+            with pytest.raises(dl.RateLimitError) as rejected:
+                service.get_screenshot(request)
+            assert rejected.value.context.request_id == "render"
+            assert sends == [0]
+            assert now == 0
+        else:
+            assert service.get_screenshot(request).image == PNG_BYTES
+            assert sends == [0, 1]
 
 
 @pytest.mark.parametrize("retry_after", ["1", "Thu, 01 Jan 1970 00:00:01 GMT"])

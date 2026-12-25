@@ -85,6 +85,12 @@ uses the SDK HTTP session directly and bypasses `post_json` and
   responses. The initial delay is one second and doubles up to ten seconds.
   On HTTP 429 a longer valid `Retry-After` takes precedence. If the delay
   requested by the server exhausts the budget, the SDK returns the 429 error.
+  With a shared limiter this includes a longer `RateLimit-Reset`. For example,
+  if five seconds remain and the reset takes 60 seconds, the SDK preserves
+  the rejection and request ID even when `Retry-After` is only one second.
+  This also applies if another client extends the pause during backoff
+  and the limiter refuses the retry before dispatch. Once the retry is
+  sent, its outcome takes precedence over the earlier rejection.
 - Each `build()` call starts a new submission with a fresh key. After
   `DataLensJobTimeoutError`, check whether the Job exists before resubmitting.
   A malformed response can carry an ID in `InvalidResponseError.operation_id`.

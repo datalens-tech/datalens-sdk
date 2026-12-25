@@ -13,7 +13,7 @@ from typing import cast
 import httpx
 import pytest
 
-from datalens_sdk import DataLensClientEnterprise, DataLensClientYC
+from datalens_sdk import DataLensClientEnterprise, DataLensClientYC, RateLimiter
 from datalens_sdk import client as client_module
 from datalens_sdk._generated import dto as generated_dto
 from datalens_sdk.api.lakehouse_operation import LakehouseOperationAPI, LakehouseOperationService
@@ -1158,3 +1158,57 @@ def test_lakehouse_timeout_error_exposes_operation_id_timeout_and_latest_snapsho
     assert "2.0" in str(raised.value)
     assert operations.calls == ["operation-1"]
     assert clock.sleeps == []
+
+
+def test_shared_pause_blocking_first_poll_keeps_latest_snapshot() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"id": "op", "done": False, "metadata": {}},
+            headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "60"},
+        )
+
+    with DataLensClientYC(
+        auth=None, transport=httpx.MockTransport(handle), rate_limiter=RateLimiter(max_rps=1)
+    ) as client:
+        source = client.get.lakehouse_operation(by_id="op")
+        with pytest.raises(DataLensOperationTimeoutError) as error:
+            source.wait(timeout=5)
+    assert error.value.last_operation is source
+
+
+@pytest.mark.parametrize("reset", [4, 5, 60])
+def test_shared_pause_respects_poll_deadline_without_shortening_http_timeout(
+    monkeypatch: pytest.MonkeyPatch, reset: int
+) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", lambda: clock.now + 1000)
+    sends: list[float] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(clock.now)
+        assert request.extensions["timeout"]["read"] == 30
+        if len(sends) == 1:
+            return httpx.Response(429, headers={"Retry-After": "1", "RateLimit-Reset": str(reset)})
+        clock.now += 2
+        return httpx.Response(200, json={"id": "operation-1", "done": True, "metadata": {}})
+
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://lakehouse.test",
+        transport=httpx.MockTransport(handle),
+        rate_limiter=RateLimiter(max_rps=1),
+    ) as client:
+        source = replace(_snapshot(), _operations=_lakehouse_service(client))
+        if reset < 5:
+            assert source.wait(timeout=5).done
+            assert sends == [0, 4]
+            assert clock.now == 6
+        else:
+            with pytest.raises(DataLensAPIError) as error:
+                source.wait(timeout=5)
+            assert error.value.context.status_code == 429
+            assert sends == [0]
+            assert clock.sleeps == []

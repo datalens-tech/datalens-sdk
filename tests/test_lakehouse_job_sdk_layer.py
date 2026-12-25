@@ -34,6 +34,8 @@ from datalens_sdk import (
     LakehouseJobCreationError,
     LakehouseOperation,
     LakehouseOperationError,
+    RateLimiter,
+    RateLimitError,
     StaticYCIAMAuthProvider,
 )
 from datalens_sdk._lakehouse_job import _files, _http_limits, _paths
@@ -1749,3 +1751,175 @@ def test_upload_obeys_https_proxy_without_logging_url(
         assert _create_job(client, config).job_id == "job"
     storage.assert_called_once_with(proxy=None if bypass else proxy)
     assert "secret-value" not in caplog.text
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_workers_share_rpc_pacing_and_credentials_but_skip_signed_put(config: Path) -> None:
+    probe = _SessionProbe(config)
+    sends: list[tuple[str, float]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append((request.url.path, time.monotonic()))
+        if request.method == "POST":
+            assert request.headers["x-dl-org-id"] == "org"
+            assert request.headers["authorization"] == "Bearer cloud-token"
+        else:
+            assert "x-dl-org-id" not in request.headers
+        if request.url.path == _CREATE and len(sends) == 2:
+            return httpx.Response(429, headers={"Retry-After": "2", "RateLimit-Reset": "6"})
+        response = probe.handler(request)
+        if request.url.path == _CREATE and response.is_success:
+            response.headers.update({"RateLimit-Remaining": "0", "RateLimit-Reset": "4"})
+        return response
+
+    with DataLensClientYC(
+        auth=_AUTH,
+        base_url="https://storage.example",
+        transport=httpx.MockTransport(handle),
+        event_hooks={"request": [probe.hook]},
+        rate_limiter=RateLimiter(max_rps=1),
+    ) as client:
+        assert _create_job(client, config).job_id == "job"
+
+    assert probe.observed == [_PARSE, _CREATE, _CREATE, _CREATE, _GET]
+    assert sends == [(_PARSE, 0), (_CREATE, 1), (_CREATE, 7), ("/file", 7), (_CREATE, 8), (_GET, 12)]
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_preserves_create_rejection_when_quota_reset_exceeds_budget(config: Path) -> None:
+    sends: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        return httpx.Response(429, headers={"Retry-After": "1", "RateLimit-Reset": "60", "x-request-id": "create-1"})
+
+    with (
+        DataLensClientYC(
+            auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=RateLimiter(max_rps=1)
+        ) as client,
+        pytest.raises(RateLimitError) as error,
+    ):
+        _builder(client, config).build(timeout=5)
+
+    assert sends == [_PARSE, _CREATE]
+    assert time.monotonic() == 1
+    assert error.value.context.request_id == "create-1"
+    assert error.value.context.retry_after == 1
+    assert error.value.context.attempts == 1
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_keeps_429_when_another_client_extends_pause_during_backoff(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limiter = RateLimiter(max_rps=1)
+    sends: list[str] = []
+    advance = time.sleep
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        if request.url.path == _GET:
+            return httpx.Response(200, json=_DONE, headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "60"})
+        return httpx.Response(429, headers={"Retry-After": "1", "x-request-id": "create-1"})
+
+    def wait(seconds: float) -> None:
+        advance(seconds)
+        if sends == [_PARSE, _CREATE]:
+            other.get.lakehouse_operation(by_id="op")
+
+    monkeypatch.setattr(time, "sleep", wait)
+    with (
+        DataLensClientYC(auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=limiter) as client,
+        DataLensClientYC(auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=limiter) as other,
+        pytest.raises(RateLimitError) as error,
+    ):
+        _builder(client, config).build(timeout=5)
+
+    assert sends == [_PARSE, _CREATE, _GET]
+    assert time.monotonic() == 2
+    assert error.value.context.request_id == "create-1"
+    assert error.value.context.retry_after == 1
+    assert error.value.context.attempts == 1
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_timeout_after_retry_dispatch_does_not_restore_previous_429(config: Path) -> None:
+    sends: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        if len(sends) == 2:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        raise TimeoutError
+
+    with (
+        DataLensClientYC(
+            auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=RateLimiter(max_rps=1)
+        ) as client,
+        pytest.raises(DataLensJobTimeoutError),
+    ):
+        _builder(client, config).build(timeout=5)
+
+    assert sends == [_PARSE, _CREATE, _CREATE]
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_skips_parse_when_shared_pause_exceeds_submission_budget(config: Path) -> None:
+    sends: list[tuple[str, float]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append((request.url.path, time.monotonic()))
+        return httpx.Response(200, json=_DONE, headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "10"})
+
+    with DataLensClientYC(
+        auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=RateLimiter(max_rps=1)
+    ) as client:
+        assert client.get.lakehouse_operation(by_id="op").done
+        with pytest.raises(DataLensJobTimeoutError):
+            _builder(client, config).build(timeout=5)
+        assert time.monotonic() == 0
+        assert client.get.lakehouse_operation(by_id="op").done
+
+    assert sends == [(_GET, 0), (_GET, 10)]
+
+
+@pytest.mark.usefixtures("clock")
+def test_nested_limiter_failure_does_not_repeat_a_successful_create(config: Path) -> None:
+    limiter = RateLimiter(max_rps=1)
+    sends: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.url.path)
+        return httpx.Response(200, json={} if request.url.path == _PARSE else _DONE)
+
+    def follow_up(event: httpx.Request | httpx.Response) -> None:
+        if isinstance(event, httpx.Response) and event.request.url.path == _CREATE:
+            nested.post_json(_GET, {"operationId": "op"}, retry_policy=RetryPolicy(total_timeout=0.25))
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            rate_limiter=limiter,
+            transport=httpx.MockTransport(handle),
+        ) as nested,
+        DataLensClientYC(
+            auth=_AUTH,
+            rate_limiter=limiter,
+            transport=httpx.MockTransport(handle),
+            event_hooks={"response": [follow_up]},
+        ) as client,
+        pytest.raises(DataLensTransportError) as error,
+    ):
+        _builder(client, config).build(timeout=5)
+
+    assert sends == [_PARSE, _CREATE]
+    assert error.value.url.endswith(_GET)
+    assert error.value.attempts == 0

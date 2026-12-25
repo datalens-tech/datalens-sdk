@@ -440,12 +440,12 @@ def _parse_iam_token(payload: object, *, token_field: str, expiry_field: str, so
 
 class _AuthProviderHTTPXAuth(httpx.Auth):
     def __init__(self, provider: AuthProviderProtocol) -> None:
-        self._provider = provider
+        self.provider = provider
 
     def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        request.headers.update(self._provider.get_headers())
+        request.headers.update(self.provider.get_headers())
         yield request
 
     async def async_auth_flow(self, request: httpx.Request) -> AsyncGenerator[httpx.Request, httpx.Response]:
-        request.headers.update(await self._provider.get_headers_async())
+        request.headers.update(await self.provider.get_headers_async())
         yield request
