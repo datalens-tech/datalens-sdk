@@ -76,6 +76,7 @@ if TYPE_CHECKING:
         SparkResourcePreset,
         SparkResourcePresetListOptions,
     )
+    from datalens_sdk.domain.specs.lakehouse_job import LakehouseJobCreateSpec
     from datalens_sdk.domain.specs.raw_resource import (
         RawCreateSpec,
         RawReplaceSpec,
@@ -95,8 +96,23 @@ if TYPE_CHECKING:
 
 
 @runtime_checkable
+class LakehouseJobOperations(Protocol):
+    def create_lakehouse_job(
+        self,
+        spec: LakehouseJobCreateSpec,
+        *,
+        deadline: float,
+    ) -> LakehouseOperation: ...
+
+
+@runtime_checkable
 class LakehouseOperationOperations(Protocol):
-    def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation: ...
+    def get_lakehouse_operation(
+        self,
+        operation_id: str,
+        *,
+        retry_deadline: float | None = None,
+    ) -> LakehouseOperation: ...
 
 
 @runtime_checkable

@@ -336,6 +336,16 @@ tell which of them use the parameters. `url()` uses `ui_base_url`, which is
 `DataLensClientEnterprise`. See the
 [dashboard state reference](skills/datalens-sdk/references/dashboard-state.md).
 
+## Lakehouse Jobs
+
+On Yandex Cloud, use `client.create.lakehouse_job(...).build()` to submit a YAML
+configuration to a collection and cloud environment. The SDK packages local
+Python modules and uploads missing files. Save the returned operation ID and
+call `operation.wait()` when you need the result. Creating a Job does not run it.
+
+See [Lakehouse Jobs](skills/datalens-sdk/references/lakehouse-jobs.md) for a
+Python example, file limits, timeouts, and recovery after an interrupted wait.
+
 ## Examples
 
 Runnable Yandex Cloud examples are available in [`examples/`](examples/):

@@ -15,7 +15,7 @@ description: >-
   managed Spark cluster, Spark resource preset, кластер Spark,
   ресурсный пресет Spark, Spark application, Spark applications, PySpark
   application, Spark Connect application, Spark application logs,
-  SparkApplications,
+  SparkApplications, Lakehouse Job, Lakehouse Jobs, создание джобы из YAML,
   wizard chart, QL chart, editor chart, BI automation, автоматизация DataLens,
   "create a dashboard", "построй дашборд", "создай чарт", "export dataset",
   or "clone dashboard"; entity IDs: dataset_id, chart_id, dashboard_id,
@@ -354,7 +354,8 @@ index replaces the public Editor subtree for that installation.
 | Creating, getting, listing, updating, or deleting a Yandex Cloud environment | [references/cloud-environments.md](references/cloud-environments.md) |
 | Creating bucket upload/download URLs, reading object metadata, or listing bucket keys (Yandex Cloud only) | [references/cloud-environment-storage.md](references/cloud-environment-storage.md) |
 | Creating, getting, listing, starting, stopping, deleting, or changing catalog membership on a managed Trino cluster; Trino resource presets (Yandex Cloud only) | [references/trino-clusters.md](references/trino-clusters.md) |
-| Refreshing, waiting for, or interpreting a Trino/Spark/REST catalog operation (Yandex Cloud only) | [references/lakehouse-operations.md](references/lakehouse-operations.md) |
+| Creating a Lakehouse Job from YAML with files or Python modules (Yandex Cloud only) | [references/lakehouse-jobs.md](references/lakehouse-jobs.md) |
+| Refreshing, waiting for, or interpreting a Job/Trino/Spark/REST catalog operation (Yandex Cloud only) | [references/lakehouse-operations.md](references/lakehouse-operations.md) |
 | Creating, getting, listing, starting, stopping, refreshing, or deleting a managed Spark cluster; Spark resource presets (Yandex Cloud only) | [references/spark-clusters.md](references/spark-clusters.md) |
 | Submitting, getting, listing, or canceling a managed DataLens Spark application; reading Spark application log fragments (Yandex Cloud only) | [references/spark-applications.md](references/spark-applications.md) |
 | Export, import, clone, copy across workbooks                               | [references/serialization.md](references/serialization.md)               |
@@ -521,7 +522,8 @@ Use the non-executing allowlisted reader from [references/setup.md](references/s
 | `references/trino-clusters.md`                  | Yandex Cloud managed Trino clusters, resource presets, lifecycle, and catalog membership                           |
 | `references/spark-clusters.md`                  | Yandex Cloud managed Spark clusters, resource presets, driver/executor pools, and lifecycle                        |
 | `references/spark-applications.md`               | Yandex Cloud Spark application reads, logs, submission, and cancellation                                           |
-| `references/lakehouse-operations.md`            | Yandex Cloud Trino, Spark, and REST-catalog operation snapshots, explicit refresh/wait, errors, and timeouts     |
+| `references/lakehouse-jobs.md`                  | Yandex Cloud Job submission from YAML, local files, Python modules, and typed results |
+| `references/lakehouse-operations.md`            | Yandex Cloud Job, Trino, Spark, and REST catalog operations, explicit refresh/wait, errors, and timeouts |
 | `references/serialization.md`                   | export/import/clone via `to_file` and `client.raw`                                                 |
 | `references/troubleshooting.md`                 | any API error; before retrying anything                                                            |
 | `references/design-guide.md`                    | choosing visual encodings or polishing look and feel                                               |

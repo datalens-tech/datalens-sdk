@@ -50,7 +50,7 @@ class RateLimiter:
                     if self._preparing is None:
                         self._preparing = owner
                         return True
-                    if not self._condition.wait(admission.deadline - now):
+                    if not self._condition.wait(admission.latest_start - now):
                         return False
                     continue
             time.sleep(start - now)

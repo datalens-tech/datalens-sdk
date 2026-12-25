@@ -483,3 +483,60 @@ def test_subsecond_first_render_after_spacing(clock: Clock) -> None:
     ) as client:
         dashboard = client.get.dashboard(by_id="dash-1")
         assert dashboard.screenshot(timeout=0.5).image == b"a"
+
+
+@pytest.mark.parametrize("hook_raises", [False, True])
+@pytest.mark.parametrize("outcome", ["http_429", "wrapped_429", "success", "malformed"])
+def test_screenshot_cooldown_precedes_response_hooks(clock: Clock, outcome: str, hook_raises: bool) -> None:
+    limiter = dl.RateLimiter(max_rps=1)
+    sends: list[tuple[str, float]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append((request.url.path, clock.now))
+        if request.url.path == "/rpc/other":
+            return httpx.Response(200, json={})
+        headers = {"Retry-After": "25", "RateLimit-Reset": "60"}
+        if outcome == "malformed":
+            return httpx.Response(200, headers=headers, content=b"{")
+        if outcome == "success":
+            return httpx.Response(200, headers=headers, json={"data": "YQ=="})
+        return httpx.Response(
+            429 if outcome == "http_429" else 200,
+            headers=headers,
+            json={"status": 429, "code": "ERR.RATE_LIMIT", "message": "slow down"},
+        )
+
+    def on_response(response: httpx.Request | httpx.Response) -> None:
+        clock.sleep(0.5)
+        if hook_raises:
+            raise RuntimeError("hook failed")
+        other.post_json("/rpc/other", {})
+
+    def client(*, with_hook: bool) -> dl.DataLensHTTPClient:
+        return dl.DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://test",
+            rate_limiter=limiter,
+            transport=httpx.MockTransport(handle),
+            event_hooks={"response": [on_response]} if with_hook else None,
+        )
+
+    with client(with_hook=False) as other, client(with_hook=True) as outer:
+        service = ScreenshotService(api=ScreenshotAPI(outer))
+        request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", timeout=20)
+        if hook_raises:
+            with pytest.raises(RuntimeError, match="hook failed"):
+                service.get_screenshot(request)
+            other.post_json("/rpc/other", {})
+        elif outcome == "malformed":
+            with pytest.raises(dl.InvalidResponseError):
+                service.get_screenshot(request)
+        elif outcome == "success":
+            assert service.get_screenshot(request).image == b"a"
+        else:
+            with pytest.raises(dl.RateLimitError):
+                service.get_screenshot(request)
+
+    expected_start = 60 if outcome in ("http_429", "wrapped_429") else 1
+    assert sends == [("/rpc/getChartScreenshot", 0), ("/rpc/other", expected_start)]

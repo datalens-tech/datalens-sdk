@@ -175,9 +175,9 @@ Raised client-side at build/execute time (and sometimes at the offending builder
 
 DNS failure, connection refused, TLS problems, timeouts. There is **no `e.context` and no `request_id`** — use `e.method`, `e.url`, `e.attempts`, `e.reason`. Eligible reads get up to three attempts by default for timeouts, network errors and remote protocol errors. A screenshot that times out after dispatch may still be running on the server.
 
-With a [shared rate limiter](core-concepts.md#request-rate), `DataLensTransportError.attempts` counts how many times the SDK sent the RPC that raised the exception. If `attempts=0`, the SDK never sent that RPC. Check `e.reason` for a wait exceeding the budget or a transport failure during authorization. A separate token request may have been sent.
+For JSON RPCs with a [shared rate limiter](core-concepts.md#request-rate), `DataLensTransportError.attempts` counts how many times the SDK sent the RPC that raised the exception. If `attempts=0`, the SDK never sent that RPC. Check `e.reason` for a wait exceeding the budget or a transport failure during authorization. A separate token request may have been sent.
 
-A custom `accept_response` predicate or error transformer can propagate an exception from a nested RPC. Even if both calls use the same URL, `attempts=0` for the nested RPC does not mean the outer write is safe to repeat.
+Lakehouse Job submission uses its own attempt counter, including preparation. A Job hook, custom `accept_response` predicate or error transformer can propagate an exception from a nested RPC. Even if both calls use the same URL, `attempts=0` for the nested RPC does not mean the outer write is safe to repeat.
 
 **Handling:** verify `e.url` is the endpoint you expect (typos in `DATALENS_BASE_URL` show up here) and check VPN/proxy/network before retrying a read. A failed **write** may have been applied: use authorized reads to inspect current state before deciding the next action. Do not resubmit an uncertain permission mutation. A later create conflict does not establish which attempt or actor created the existing entry; verify it using section 4. For a **screenshot** that timed out, raise `timeout` instead of re-running the same call. See [screenshots.md](screenshots.md).
 

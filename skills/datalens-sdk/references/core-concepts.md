@@ -268,13 +268,13 @@ other verifier bug does not roll the server write back. Re-fetch the object and
 rerun only the corrected read-only checks. Re-executing the mutation can create
 duplicates, publish extra revisions, or reapply non-idempotent actions.
 
-### Retries: writes are never retried by default
+### Retry policies by operation
 
 The API layer selects a policy for each RPC.
 
-- Writes such as dashboard mutations and permission changes get one attempt. A failed follow-up read never causes the transport to replay the write.
+- Writes such as dashboard mutations and permission changes get one attempt. A failed follow-up read never causes the transport to replay the write. [Lakehouse Job creation](lakehouse-jobs.md) uses its own retry schedule and a stable idempotency key.
 - Reads and explicitly retryable operations such as `validateDataset` and content-deduplicated `createEntryState` get up to three attempts by default. The SDK retries 408, 429, 500, 502, 503, 504 and 521, timeouts, network errors and remote protocol errors.
-- On 429 and 503 the client measures a valid `Retry-After` (seconds or HTTP date) from receipt of the response headers. Reading the body and running response hooks count toward the wait. Without a valid hint the client picks a random delay of 0–1 seconds, then 0–2 seconds.
+- On 429 and 503 the client measures a valid `Retry-After` (seconds or HTTP date) from receipt of the response headers. Reading the body and running response hooks count toward the wait. The default backoff uses a random delay of 0–1 seconds, then 0–2 seconds. [Lakehouse operation reads](lakehouse-operations.md) use the same backoff within the polling deadline.
 - The default `total_timeout` of 100 seconds covers attempts and waits for one RPC. To increase it while keeping three attempts, use `RetryPolicy(max_attempts=3, total_timeout=180)`. A request already in progress can finish after the budget expires.
 - Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
@@ -296,7 +296,9 @@ with DataLensClientYC(
     permissions = client.permissions.entry_acl.get(entry_id=entry_id)
 ```
 
-One limiter spaces all attempts across threads in the same process, including writes, pagination and retries. The SDK creates no worker threads. A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. A response with `RateLimit-Remaining: 0` and a valid reset time also pauses sends. The limiter does not predict when a positive remaining quota will run out. A write can still receive a 429 and will not be replayed automatically.
+One limiter spaces SDK operations across threads in the same process, including writes, pagination, retries and Lakehouse Job RPCs. The limiter creates no threads of its own. Separate token exchanges and signed storage uploads are outside the limiter.
+
+A 429 pauses future attempts for the longer of `Retry-After` and `RateLimit-Reset` in seconds. A response with `RateLimit-Remaining: 0` and a valid reset time also pauses sends. The limiter does not predict when a positive remaining quota will run out. An ordinary write can still receive a 429 and will not be replayed automatically.
 
 Shared pauses overlap retry delays and consume the RPC budget, even with retries or `respect_retry_after` disabled. The client waits before authentication and checks again immediately before dispatch. If an earlier response extends the pause during preparation, the SDK refreshes the provider's full header set after waiting without replaying request hooks. Keep the URL and provider headers unchanged in hooks. A conflicting edit prevents refresh and raises `DataLensConfigurationError`. Keep hooks short because a slow hook can outlive a token.
 

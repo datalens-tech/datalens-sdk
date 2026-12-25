@@ -6,15 +6,21 @@ from datalens_sdk.converter.lakehouse_operation import LakehouseOperationConvert
 from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
 from datalens_sdk.domain.ports import LakehouseOperationOperations
 from datalens_sdk.errors import translate_dto_validation_error, translate_invalid_response_error
-from datalens_sdk.http import TRANSIENT_RETRY_POLICY, HTTPClientProtocol
+from datalens_sdk.http import HTTPClientProtocol, _PollPolicy
 
 
 class LakehouseOperationAPI:
     def __init__(self, client: HTTPClientProtocol) -> None:
         self._client = client
 
-    def get(self, payload: dict[str, object]) -> dict[str, object]:
-        return self._client.post_json_object("/rpc/getLakehouseOperation", payload, retry_policy=TRANSIENT_RETRY_POLICY)
+    def get(
+        self,
+        payload: dict[str, object],
+        *,
+        retry_deadline: float | None = None,
+    ) -> dict[str, object]:
+        policy = _PollPolicy(retry_deadline=retry_deadline)
+        return self._client.post_json_object("/rpc/getLakehouseOperation", payload, retry_policy=policy)
 
 
 class LakehouseOperationService(LakehouseOperationOperations):
@@ -22,12 +28,17 @@ class LakehouseOperationService(LakehouseOperationOperations):
         self._api = api
         self._dto_module = dto_module
 
-    def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation:
+    def get_lakehouse_operation(
+        self,
+        operation_id: str,
+        *,
+        retry_deadline: float | None = None,
+    ) -> LakehouseOperation:
         try:
             dto = LakehouseOperationConverter.from_domain_get(operation_id, dto_module=self._dto_module)
         except ValidationError as exc:
             raise translate_dto_validation_error(operation="getLakehouseOperation", reason=str(exc)) from exc
-        response = self._api.get(dto.to_payload())
+        response = self._api.get(dto.to_payload(), retry_deadline=retry_deadline)
         try:
             operation = LakehouseOperationConverter.to_operation(
                 response,
