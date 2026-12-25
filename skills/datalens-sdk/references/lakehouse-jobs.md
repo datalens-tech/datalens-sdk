@@ -1,12 +1,14 @@
-# Create a Lakehouse Job from YAML (Yandex Cloud)
+# Lakehouse Jobs (Yandex Cloud)
 
-Use [setup](setup.md) to configure `DataLensClientYC`. Choose a collection
-and a cloud environment in the same organization. The endpoint must support
+Use [setup](setup.md) to configure `DataLensClientYC`.
+
+## Submit and wait
+
+Choose a collection and a cloud environment in the same organization.
+The endpoint must support
 `parseLakehouseJobConfig`, `createLakehouseJob`, and `getLakehouseOperation`.
 An `ENDPOINT_NOT_FOUND` error during parsing means no creation request was
 sent. Check the endpoint and API availability before trying again.
-
-## Submit and wait
 
 The example creates a Job without running it. It assumes permission to create
 the resource, wait, and print the IDs. For agent use, follow the
@@ -74,9 +76,9 @@ to signed HTTPS URLs, then repeats the same creation request with its original
 idempotency key. The upload does not forward SDK credentials or follow
 redirects. The default upload transport respects `HTTPS_PROXY` and `NO_PROXY`.
 
-For custom transport behavior use `DataLensClientYC(transport=...)`. Submission
-uses the SDK HTTP session directly and bypasses `post_json` and
-`post_json_object` overrides. JSON-only clients cannot submit Jobs.
+For custom transport behavior use `DataLensClientYC(transport=...)`. Job
+submission and reads use the SDK HTTP session directly and bypass `post_json`
+and `post_json_object` overrides. JSON-only clients cannot submit or read Jobs.
 
 ## Timeouts and recovery
 
@@ -97,3 +99,53 @@ uses the SDK HTTP session directly and bypasses `post_json` and
   while the client is open. To resume in another session, call
   `client.get.lakehouse_operation(by_id=saved_operation_id).wait()`.
   See [Lakehouse operations](lakehouse-operations.md) for polling and errors.
+
+## Get and list Lakehouse Jobs
+
+Pass the public Job ID (`result.job_id` after creation) to retrieve the
+original YAML and file metadata. The endpoint must support
+`getLakehouseJob` for individual Jobs and `listLakehouseJobs` for lists.
+
+```python
+from datalens_sdk import DataLensClientYC
+
+with DataLensClientYC() as client:
+    job = client.get.lakehouse_job(by_id="<job-id>")
+    for file in job.files:
+        print(file.path, file.alias, file.size_bytes, file.compression_type)
+
+    for item in client.list.lakehouse_jobs(collection="<collection-id>"):
+        print(item.id, item.name)
+```
+
+`job.yaml_config` contains the original YAML and may include secrets.
+`file.size_bytes` is an integer. `job.raw` preserves the full response, including
+original `sizeBytes` strings. Use `job.refresh()` to fetch the Job again.
+
+The pager accepts a collection ID or `EntryLocation.collection(...)` and
+fetches 10 Jobs per page by default. Set `page_size` to an integer from 1 to 100.
+Iteration follows continuation tokens even when a page has no Jobs.
+
+Each Get, refresh or page request makes one attempt with a 30-second timeout.
+Pass `timeout` in seconds to change it. Time spent processing a page does
+not count toward the next request. Expiration raises `DataLensJobTimeoutError`.
+A malformed response raises `InvalidResponseError`, including an empty HTTP
+body or a top-level JSON `null`.
+
+To read just one page, call `next(pager.pages())`. Resume with the same
+collection and page size if `page.next_page_token` is nonempty.
+
+```python
+from datalens_sdk import DataLensClientYC
+
+with DataLensClientYC() as client:
+    pager = client.list.lakehouse_jobs(collection="<collection-id>", page_size=20)
+    page = next(pager.pages())
+    print([job.id for job in page.items])
+    if page.next_page_token:
+        remaining = client.list.lakehouse_jobs(
+            collection="<collection-id>", page_size=20, page_token=page.next_page_token
+        )
+        for job in remaining:
+            print(job.id)
+```

@@ -1,1 +1,1 @@
-"""Private file preparation and HTTP transport for Lakehouse Job submission."""
+"""Private file preparation and HTTP transport for Lakehouse Job submission and reads."""

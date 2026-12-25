@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+import time
+
 from pydantic import ValidationError
 
 from datalens_sdk._lakehouse_job._deadline import remaining
@@ -12,11 +15,17 @@ from datalens_sdk.converter.lakehouse_job import (
     create_payload,
     file_declarations,
     file_uploads,
+    get_payload,
+    list_payload,
     parse_payload,
+    to_job,
+    to_job_page,
     upload_detail,
 )
 from datalens_sdk.converter.lakehouse_operation import LakehouseOperationConverter, LakehouseOperationDtoModule
-from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
+from datalens_sdk.domain.lakehouse_job import LakehouseJob, LakehouseJobListOptions, validate_read_id
+from datalens_sdk.domain.lakehouse_operation import LakehouseOperation, _finite_number
+from datalens_sdk.domain.navigation import Page, Pager
 from datalens_sdk.domain.ports import LakehouseJobOperations
 from datalens_sdk.domain.specs.lakehouse_job import LakehouseJobCreateSpec
 from datalens_sdk.errors import (
@@ -32,6 +41,32 @@ from datalens_sdk.http import HTTPClientProtocol
 class LakehouseJobAPI:
     def __init__(self, client: HTTPClientProtocol) -> None:
         self._client = LakehouseJobHTTPClient(client)
+
+    def get(
+        self,
+        job_id: str,
+        timeout: float,
+    ) -> dict[str, object]:
+        return self._read(JobRPC.GET, get_payload(job_id), timeout)
+
+    def _read(
+        self,
+        rpc: JobRPC,
+        payload: dict[str, object],
+        timeout: float,
+    ) -> dict[str, object]:
+        with job_credential_scope():
+            try:
+                return self._client.call_rpc(rpc, payload, time.monotonic() + timeout)
+            except TimeoutError:
+                raise DataLensJobTimeoutError(f"{rpc.action} timed out") from None
+
+    def list_page(
+        self,
+        options: LakehouseJobListOptions,
+        page_token: str | None,
+    ) -> dict[str, object]:
+        return self._read(JobRPC.LIST, list_payload(options, page_token), options.timeout)
 
     def parse(
         self,
@@ -78,6 +113,35 @@ class LakehouseJobService(LakehouseJobOperations):
         self._api = api
         self._operations = lakehouse_operations
         self._dto_module = dto_module
+
+    def get_lakehouse_job(
+        self,
+        job_id: str,
+        *,
+        timeout: float,
+    ) -> LakehouseJob:
+        validate_read_id(job_id, "by_id")
+        seconds = _finite_number(timeout, name="timeout", allow_zero=False)
+        return to_job(self._api.get(job_id, seconds), self, rpc_action=JobRPC.GET.action)
+
+    def list_lakehouse_jobs(self, options: LakehouseJobListOptions) -> Pager[LakehouseJob]:
+        def load() -> Iterator[Page[LakehouseJob]]:
+            token = options.page_token
+            seen: set[str] = set()
+            while True:
+                if token:
+                    if token in seen:
+                        raise translate_invalid_response_error(
+                            operation=JobRPC.LIST.action, reason="pagination returned a repeated nextPageToken"
+                        )
+                    seen.add(token)
+                page = to_job_page(self._api.list_page(options, token), self, rpc_action=JobRPC.LIST.action)
+                yield page
+                token = page.next_page_token
+                if not token:
+                    return
+
+        return Pager(load)
 
     def create_lakehouse_job(
         self,

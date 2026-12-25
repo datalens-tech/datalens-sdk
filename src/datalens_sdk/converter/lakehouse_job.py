@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import TypeVar
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
+from datalens_sdk.domain.lakehouse_job import (
+    MAX_JOB_READ_ID_LENGTH,
+    LakehouseJob,
+    LakehouseJobFile,
+    LakehouseJobListOptions,
+)
+from datalens_sdk.domain.lakehouse_operation import LakehouseTimestamp
+from datalens_sdk.domain.navigation import Page
+from datalens_sdk.domain.ports import LakehouseJobOperations
 from datalens_sdk.domain.specs.lakehouse_job import (
     JobFileDeclarations,
     JobFileMetadata,
@@ -47,6 +57,17 @@ class FileUpload(BaseModel):
 
 
 _UPLOADS = TypeAdapter(list[FileUpload])
+
+
+def get_payload(job_id: str) -> dict[str, object]:
+    return {"jobId": job_id}
+
+
+def list_payload(options: LakehouseJobListOptions, page_token: str | None) -> dict[str, object]:
+    payload: dict[str, object] = {"collectionId": options.collection_id, "pageSize": str(options.page_size)}
+    if page_token:
+        payload["pageToken"] = page_token
+    return payload
 
 
 def parse_payload(config: str) -> dict[str, object]:
@@ -113,3 +134,104 @@ def file_uploads(detail: Mapping[str, object]) -> list[FileUpload]:
     except ValidationError:
         pass
     raise translate_invalid_response_error(operation="createLakehouseJob", reason="invalid file upload instructions")
+
+
+class _FileDescriptor(BaseModel):
+    path: str = Field(min_length=1)
+    alias: str = ""
+
+
+class _JobFile(BaseModel):
+    descriptor: _FileDescriptor = Field(alias="fileDescriptor")
+    sha256: str = Field(min_length=1)
+    size_bytes: int = Field(alias="sizeBytes", default=0)
+    compression_type: str = Field(alias="compressionType", default="FILE_COMPRESSION_TYPE_UNSPECIFIED")
+
+    @field_validator("size_bytes", mode="before")
+    @classmethod
+    def parse_size(cls, value: object) -> int:
+        if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+            raise ValueError("sizeBytes must be an unsigned decimal string")
+        return int(value)
+
+    def to_file(self) -> LakehouseJobFile:
+        return LakehouseJobFile(
+            path=self.descriptor.path,
+            alias=self.descriptor.alias,
+            sha256=self.sha256,
+            size_bytes=self.size_bytes,
+            compression_type=self.compression_type,
+        )
+
+
+class _Timestamp(BaseModel):
+    seconds: str
+    nanos: int | None = None
+
+
+class _Job(BaseModel):
+    id: str = Field(pattern=r"\S", max_length=MAX_JOB_READ_ID_LENGTH)
+    name: str
+    description: str = ""
+    collection_id: str = Field(alias="collectionId")
+    cloud_environment_id: str = Field(alias="cloudEnvironmentId")
+    created_by_id: str = Field(alias="createdById")
+    created_at: _Timestamp = Field(alias="createdAt")
+    yaml_config: str = Field(alias="yamlConfig", repr=False)
+    files: list[_JobFile] = Field(default_factory=list)
+
+
+class _JobPage(BaseModel):
+    jobs: list[dict[str, object]] | None = None
+    next_page_token: str | None = Field(alias="nextPageToken", default=None)
+
+
+_Response = TypeVar("_Response", bound=BaseModel)
+
+
+def _validate_response(
+    model: type[_Response],
+    raw: dict[str, object],
+    *,
+    operation: str,
+    reason: str,
+) -> _Response:
+    try:
+        return model.model_validate(raw, strict=True)
+    except ValidationError:
+        raise translate_invalid_response_error(operation=operation, reason=reason) from None
+
+
+def to_job(
+    raw: dict[str, object],
+    operations: LakehouseJobOperations,
+    *,
+    rpc_action: str,
+) -> LakehouseJob:
+    job = _validate_response(_Job, raw, operation=rpc_action, reason="invalid Job")
+    return LakehouseJob(
+        id=job.id,
+        name=job.name,
+        description=job.description,
+        collection_id=job.collection_id,
+        cloud_environment_id=job.cloud_environment_id,
+        created_by_id=job.created_by_id,
+        created_at=LakehouseTimestamp(seconds=job.created_at.seconds, nanos=job.created_at.nanos),
+        yaml_config=job.yaml_config,
+        files=tuple(item.to_file() for item in job.files),
+        raw=raw,
+        _operations=operations,
+    )
+
+
+def to_job_page(
+    raw: dict[str, object],
+    operations: LakehouseJobOperations,
+    *,
+    rpc_action: str,
+) -> Page[LakehouseJob]:
+    page = _validate_response(_JobPage, raw, operation=rpc_action, reason="invalid Job page")
+    return Page(
+        items=tuple(to_job(item, operations, rpc_action=rpc_action) for item in page.jobs or ()),
+        next_page_token=page.next_page_token or "",
+    )
