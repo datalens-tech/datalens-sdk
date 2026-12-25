@@ -1811,6 +1811,65 @@ def test_job_preserves_create_rejection_when_quota_reset_exceeds_budget(config: 
 
 
 @pytest.mark.usefixtures("clock")
+def test_job_keeps_429_when_another_client_extends_pause_during_backoff(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limiter = RateLimiter(max_rps=1)
+    sends: list[str] = []
+    advance = time.sleep
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        if request.url.path == _GET:
+            return httpx.Response(200, json=_DONE, headers={"RateLimit-Remaining": "0", "RateLimit-Reset": "60"})
+        return httpx.Response(429, headers={"Retry-After": "1", "x-request-id": "create-1"})
+
+    def wait(seconds: float) -> None:
+        advance(seconds)
+        if sends == [_PARSE, _CREATE]:
+            other.get.lakehouse_operation(by_id="op")
+
+    monkeypatch.setattr(time, "sleep", wait)
+    with (
+        DataLensClientYC(auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=limiter) as client,
+        DataLensClientYC(auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=limiter) as other,
+        pytest.raises(RateLimitError) as error,
+    ):
+        _builder(client, config).build(timeout=5)
+
+    assert sends == [_PARSE, _CREATE, _GET]
+    assert time.monotonic() == 2
+    assert error.value.context.request_id == "create-1"
+    assert error.value.context.retry_after == 1
+    assert error.value.context.attempts == 1
+
+
+@pytest.mark.usefixtures("clock")
+def test_job_timeout_after_retry_dispatch_does_not_restore_previous_429(config: Path) -> None:
+    sends: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.url.path)
+        if request.url.path == _PARSE:
+            return httpx.Response(200, json={})
+        if len(sends) == 2:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        raise TimeoutError
+
+    with (
+        DataLensClientYC(
+            auth=_AUTH, transport=httpx.MockTransport(handle), rate_limiter=RateLimiter(max_rps=1)
+        ) as client,
+        pytest.raises(DataLensJobTimeoutError),
+    ):
+        _builder(client, config).build(timeout=5)
+
+    assert sends == [_PARSE, _CREATE, _CREATE]
+
+
+@pytest.mark.usefixtures("clock")
 def test_job_skips_parse_when_shared_pause_exceeds_submission_budget(config: Path) -> None:
     sends: list[tuple[str, float]] = []
 

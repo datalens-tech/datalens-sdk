@@ -305,8 +305,8 @@ class HTTPConnection:
     rate_limiter: RateLimiter | None = None
 
 
-class _SlotUnavailable(Exception):
-    """The final request hook could not dispatch within the budget."""
+class _SlotUnavailable(TimeoutError):
+    """The request could not get a dispatch slot within its budget."""
 
 
 @dataclass(slots=True)
@@ -487,6 +487,8 @@ class DataLensHTTPClient:
         timing = _AttemptTiming(str(request.url), httpx.Timeout(remaining), admission)
         response = self._send_attempt(timing, lambda: session.send(request, stream=True))
         if response is None:
+            if timing.dispatched_at is None and time.monotonic() < deadline:
+                raise _SlotUnavailable
             raise TimeoutError
         return response
 

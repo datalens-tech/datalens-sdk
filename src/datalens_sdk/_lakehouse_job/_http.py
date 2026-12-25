@@ -36,6 +36,7 @@ from datalens_sdk.http import (
     HTTPClientProtocol,
     HTTPConnection,
     ResponseAcceptancePredicate,
+    _SlotUnavailable,
     retry_after_seconds,
 )
 
@@ -93,10 +94,8 @@ class LakehouseJobHTTPClient:
     def _call_with_retry(self, request: _JobRequest) -> dict[str, object]:
         delay = request.rpc.initial_retry_delay
         attempt = 1
-        while True:
-            result = self._attempt(request, attempt)
-            if isinstance(result, dict):
-                return result
+        result = self._attempt(request, attempt)
+        while not isinstance(result, dict):
             if delay is None or not self._retryable(result):
                 raise self._failure(result) from None
             retry_after = self._retry_after(result)
@@ -106,6 +105,14 @@ class LakehouseJobHTTPClient:
             time.sleep(min(max(delay, retry_after), budget))
             delay = min(2 * delay, 10.0)
             attempt += 1
+            try:
+                result = self._attempt(request, attempt)
+            except _SlotUnavailable:
+                # Another client can extend the pause after we planned the retry.
+                if isinstance(result, DataLensAPIError) and result.context.status_code == 429:
+                    raise self._failure(result) from None
+                raise
+        return result
 
     def _attempt(
         self,

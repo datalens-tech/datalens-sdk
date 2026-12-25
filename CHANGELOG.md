@@ -12,9 +12,10 @@
   across threads, including Lakehouse Job RPCs. Token exchanges and signed
   storage uploads bypass the limiter. Shared waits honor 429 cooldowns and
   explicit quota exhaustion. Positive remaining counts are advisory.
-  If a shared pause already rules out a Job creation retry, the SDK
-  preserves the 429 and request ID. Use the screenshot methods for
-  detection of 429 inside HTTP 200 before response hooks run.
+  If a shared pause prevents a Job creation retry, the SDK preserves
+  the 429 and request ID even if the pause grows during backoff.
+  The screenshot methods detect 429 inside HTTP 200 before response
+  hooks run.
   The client checks the remaining budget before authentication and dispatch.
   Use an SDK auth provider, HTTPX Basic auth, or no auth with the limiter.
   Digest and custom HTTPX auth flows require disabling the limiter.
