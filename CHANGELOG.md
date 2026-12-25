@@ -2,11 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- Add `client.create.lakehouse_job(...)` on Yandex Cloud for creating a Job
+  from YAML with local files and Python modules. `build()` returns a
+  `LakehouseOperation`. Use `LakehouseJobCreated.from_operation(operation.wait())`
+  to obtain the Job and operation IDs.
+
 ### Changed
 
 - Honor `Retry-After` on HTTP 429 and 503 for retryable RPCs. Count the wait
   from receipt of the response headers. Without a hint, the default three
-  attempts now use full jitter over 0–1 and 0–2 seconds.
+  attempts now use full jitter over 0–1 and 0–2 seconds. Lakehouse operation
+  reads keep their default 0.1 and 0.2 second backoff and polling deadline.
+  Job submission keeps its own retry schedule.
   Retry 408 and stop retrying 501 and non-transient transport errors.
   Configure either client with `transient_retry_policy=RetryPolicy(...)`.
   To retain the old local delays use `max_attempts=3`, `backoff_factor=0.1`,
@@ -18,6 +27,16 @@
   Wrappers should forward `retry_policy` unchanged. Standalone exceptions
   from injected clients and responses from multi-request auth flows no longer
   trigger automatic resubmission. Attempt counts include rejected sends.
+
+### Fixed
+
+- Honor HTTP 429 `Retry-After` when retrying Job creation and Lakehouse
+  operation reads. Skip retries that cannot fit in the remaining budget.
+- Accept `null` in optional Lakehouse operation fields when calling
+  `client.get.lakehouse_operation()` or `refresh()`, including `nanos` in
+  creation and modification timestamps. A null `error.details`
+  now yields an empty tuple and preserves the server's error code and message.
+  The original response remains available in `operation.raw`.
 
 ## 3.4.0 - 2026-12-16
 

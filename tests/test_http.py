@@ -240,6 +240,7 @@ def test_invalid_retry_after_is_ignored(header: str | None) -> None:
 def test_retry_after_accepts_http_dates(monkeypatch: pytest.MonkeyPatch, header: str) -> None:
     monkeypatch.setattr("datalens_sdk.http.time.time", lambda: 2.0)
     assert retry_after_seconds(header) == 22.0
+    assert retry_after_seconds(header, allow_date=False) is None
 
 
 @pytest.mark.parametrize(

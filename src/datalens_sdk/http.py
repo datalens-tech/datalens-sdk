@@ -97,7 +97,7 @@ _HTTP_DATE = re.compile(
 )
 
 
-def retry_after_seconds(value: str | None) -> float | None:
+def retry_after_seconds(value: str | None, *, allow_date: bool = True) -> float | None:
     """Return seconds until retry for a delay (including fractional seconds) or HTTP date."""
     if value is None:
         return None
@@ -105,7 +105,7 @@ def retry_after_seconds(value: str | None) -> float | None:
     if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
         seconds = float(value)
         return seconds if math.isfinite(seconds) else None
-    if not _HTTP_DATE.fullmatch(value):
+    if not allow_date or not _HTTP_DATE.fullmatch(value):
         return None
     try:
         when = parsedate_to_datetime(value)
@@ -129,9 +129,13 @@ class RetryPolicy:
     backoff. An attempt in progress can finish after the budget expires.
     HTTPX applies read and write limits per chunk.
 
+    An optional `retry_deadline` on the `time.monotonic()` clock limits
+    when a retry can start without shortening HTTP timeouts.
+
     With `respect_retry_after`, the server's delay on 429 and 503 takes
-    precedence over local backoff, even above `max_backoff`. Otherwise
-    `jitter="full"` samples uniformly from zero to the capped backoff.
+    precedence over local backoff, even above `max_backoff`. Lakehouse
+    operation reads retain their local backoff as a minimum on 429.
+    For local delays, `jitter="full"` samples uniformly from zero to the capped backoff.
     """
 
     total_timeout: float = 100.0
@@ -143,6 +147,7 @@ class RetryPolicy:
     retryable_status_codes: frozenset[int] = field(default_factory=lambda: _DEFAULT_RETRYABLE_STATUS_CODES)
     retry_transport_errors: bool = True
     respect_retry_after: bool = True
+    retry_deadline: float | None = None
     jitter: Literal["none", "full"] = "full"
 
     def __post_init__(self) -> None:
@@ -184,6 +189,9 @@ class RetryPolicy:
             cause = cause.__cause__
         return True
 
+    def can_start_retry_after(self, delay: float) -> bool:
+        return self.retry_deadline is None or time.monotonic() + delay < self.retry_deadline
+
     def can_retry_error(self, error_code: int) -> bool:
         return error_code in self.retryable_status_codes
 
@@ -202,13 +210,28 @@ class _Admission:
     deadline: float
     not_before: float = 0.0
     reserve: float = 0.0
+    start_by: float | None = None
+
+    @property
+    def latest_start(self) -> float:
+        return self.deadline if self.start_by is None else min(self.deadline, self.start_by)
 
     def allows(self, start: float) -> bool:
-        return start < self.deadline and self.deadline - start >= self.reserve
+        return start < self.latest_start and self.deadline - start >= self.reserve
 
 
 DEFAULT_RETRY_POLICY = RetryPolicy()
 TRANSIENT_RETRY_POLICY = RetryPolicy(max_attempts=3)
+
+
+@dataclass(frozen=True, slots=True)
+class _PollPolicy(RetryPolicy):
+    """Keep the Lakehouse poll schedule unless the caller supplies a transient policy."""
+
+    max_attempts: int = TRANSIENT_RETRY_POLICY.max_attempts
+    backoff_factor: float = 0.1
+    max_backoff: float = 1.0
+    jitter: Literal["none", "full"] = "none"
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,6 +294,16 @@ def _legacy_json_response(
     return JSONResponse(payload=post(path, body, retry_policy=retry_policy))
 
 
+@dataclass(frozen=True, slots=True)
+class HTTPConnection:
+    """Borrowed HTTP resources for clients that need streaming access."""
+
+    client: httpx.Client
+    transport: httpx.BaseTransport | None
+    error_transformer: ErrorTransformerProtocol
+    send_stream: Callable[[httpx.Client, httpx.Request, float], httpx.Response]
+
+
 class _SlotUnavailable(Exception):
     """The final request hook could not dispatch within the budget."""
 
@@ -300,9 +333,11 @@ class _AttemptTiming:
         ):
             self.retry_at = self.received_at + self.retry_after
 
-    def retry_delay(self, policy: RetryPolicy, attempt: int, now: float) -> float:
+    def retry_delay(self, policy: RetryPolicy, attempt: int, now: float, *, polling: bool) -> float:
         if policy.respect_retry_after and self.retry_at is not None:
-            return max(0.0, self.retry_at - now)
+            # A 429 can extend Lakehouse's local backoff but never shorten it.
+            minimum = policy.backoff_before_attempt(attempt) if polling and self.received_status == 429 else 0.0
+            return max(minimum, self.retry_at - now)
         return policy.backoff_before_attempt(attempt)
 
 
@@ -331,7 +366,7 @@ class DataLensHTTPClient:
         # response. Only known single-request flows can confirm a render rejection.
         self._single_request_auth = auth is None or type(auth) in (_AuthProviderHTTPXAuth, httpx.Auth, httpx.BasicAuth)
         self._installation = installation
-        self._transient_retry_policy = transient_retry_policy or TRANSIENT_RETRY_POLICY
+        self._transient_retry_policy = transient_retry_policy
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
@@ -343,6 +378,7 @@ class DataLensHTTPClient:
             transport=transport,
             event_hooks=event_hooks,
         )
+        self.connection = HTTPConnection(self._client, transport, error_transformer, self._send_stream)
         self._client.event_hooks["request"].insert(0, self._prepare_request)
         self._client.event_hooks["request"].append(self._admit_request)
         # HTTPX runs response hooks after headers and before buffering the body.
@@ -353,9 +389,13 @@ class DataLensHTTPClient:
         timing = _CURRENT_ATTEMPT.get()
         # A previous response may have been an intermediate auth challenge.
         timing.retry_at = None
+        DataLensHTTPClient._cap_timeout(request, timing.timeout)
+
+    @staticmethod
+    def _cap_timeout(request: httpx.Request, timeout: httpx.Timeout) -> None:
         # A rebuilt request can carry a different client's timeout defaults.
         limits = dict(request.extensions.get("timeout", {}))
-        for phase, cap in timing.timeout.as_dict().items():
+        for phase, cap in timeout.as_dict().items():
             limit = limits.get(phase)
             if cap is not None and (limit is None or limit > cap):
                 limits[phase] = cap
@@ -365,13 +405,27 @@ class DataLensHTTPClient:
     def _admit_request(request: httpx.Request) -> None:
         timing = _CURRENT_ATTEMPT.get()
         now = time.perf_counter()
-        if timing.render and not timing.admission.allows(now):
+        if (timing.render or timing.admission.start_by is not None) and not timing.admission.allows(now):
             raise _SlotUnavailable
+        if timing.render:
+            DataLensHTTPClient._cap_timeout(request, httpx.Timeout(timing.admission.deadline - now))
         timing.dispatched_at = now
 
     @staticmethod
     def _observe_response(response: httpx.Response) -> None:
         _CURRENT_ATTEMPT.get().observe(response)
+
+    def _send_stream(self, session: httpx.Client, request: httpx.Request, deadline: float) -> httpx.Response:
+        # Run in the streaming worker so nested RPCs never inherit their parent's timing.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        admission = _Admission(time.perf_counter() + remaining)
+        timing = _AttemptTiming(str(request.url), httpx.Timeout(remaining), admission)
+        response = self._send_attempt(timing, lambda: session.send(request, stream=True))
+        if response is None:
+            raise TimeoutError
+        return response
 
     def _post_attempt(
         self,
@@ -381,11 +435,17 @@ class DataLensHTTPClient:
         previous: httpx.Response | httpx.TransportError | None,
         iteration: int,
     ) -> httpx.Response | None:
-        token = _CURRENT_ATTEMPT.set(timing)
-        try:
+        def post() -> httpx.Response:
             if previous is not None:
                 self._log_retry(previous, operation=self._operation(path), url=timing.url, attempt=iteration)
             return self._client.post(path, json=dict(body), timeout=timing.timeout)
+
+        return self._send_attempt(timing, post)
+
+    def _send_attempt(self, timing: _AttemptTiming, send: Callable[[], httpx.Response]) -> httpx.Response | None:
+        token = _CURRENT_ATTEMPT.set(timing)
+        try:
+            return send()
         except _SlotUnavailable:
             return None
         finally:
@@ -576,8 +636,9 @@ class DataLensHTTPClient:
     ) -> JSONResponse:
         # Only RPCs explicitly marked by the API layer opt into the client override.
         # An equal, separately supplied policy still belongs to the caller.
-        if retry_policy is TRANSIENT_RETRY_POLICY:
-            retry_policy = self._transient_retry_policy
+        poll = retry_policy if isinstance(retry_policy, _PollPolicy) else None
+        if retry_policy is TRANSIENT_RETRY_POLICY or poll is not None:
+            retry_policy = self._transient_retry_policy or retry_policy
         operation = self._operation(path)
         url = self._url(path)
         render = (
@@ -591,9 +652,18 @@ class DataLensHTTPClient:
 
         for iteration in count(1):
             now = time.perf_counter()
-            delay = previous.retry_delay(retry_policy, iteration, now) if previous is not None else 0.0
+            delay = 0.0
+            start_by = poll.retry_deadline if poll else None
+            if previous is not None:
+                delay = previous.retry_delay(retry_policy, iteration, now, polling=poll is not None)
+                cutoff = retry_policy.retry_deadline
+                if cutoff is not None and (start_by is None or cutoff < start_by):
+                    start_by = cutoff
             reserve = render.reserve if render and previous else 0.0
-            admission = _Admission(deadline, now + delay, reserve)
+            # Convert the monotonic start cutoff to the RPC clock without capping HTTP phases.
+            if start_by is not None:
+                start_by = now + (start_by - time.monotonic())
+            admission = _Admission(deadline, now + delay, reserve, start_by)
             remaining = retry_policy.total_timeout
             if iteration > 1:
                 if not admission.allows(admission.not_before):

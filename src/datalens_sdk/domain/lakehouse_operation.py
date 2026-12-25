@@ -91,7 +91,7 @@ class LakehouseOperation:
                     timeout=validated_timeout,
                     last_operation=current,
                 )
-            current = current.refresh()
+            current = self._operations.get_lakehouse_operation(self.id, retry_deadline=deadline)
             if current.done:
                 return current
             if deadline is None:

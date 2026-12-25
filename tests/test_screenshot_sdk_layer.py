@@ -267,7 +267,8 @@ def test_screenshot_save_writes_the_decoded_png(tmp_path: Path) -> None:
     assert saved.read_bytes() == PNG_BYTES
 
 
-def test_temp_s3_url_repeats_the_request_with_s3_upload_instead_of_base64() -> None:
+def test_temp_s3_url_repeats_the_request_with_s3_upload_instead_of_base64(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
     recorder = RecordedTransport(
         screenshot_routes(
             "/rpc/getDashScreenshot",
@@ -296,7 +297,8 @@ def test_temp_s3_url_repeats_the_request_with_s3_upload_instead_of_base64() -> N
     assert timeouts == [45, 45]
 
 
-def test_screenshot_timeout_is_applied_and_a_failed_render_is_not_retried() -> None:
+def test_screenshot_timeout_is_applied_and_a_failed_render_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
     recorder = RecordedTransport(
         screenshot_routes(
             "/rpc/getChartScreenshot",
@@ -312,7 +314,8 @@ def test_screenshot_timeout_is_applied_and_a_failed_render_is_not_retried() -> N
     assert request.extensions["timeout"]["read"] == 7
 
 
-def test_default_screenshot_timeout_is_longer_than_the_default_request_timeout() -> None:
+def test_default_screenshot_timeout_is_longer_than_the_default_request_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "perf_counter", lambda: 0.0)
     recorder = RecordedTransport(
         screenshot_routes("/rpc/getChartScreenshot", httpx.Response(200, json={"data": PNG_BASE64}))
     )
@@ -322,6 +325,45 @@ def test_default_screenshot_timeout_is_longer_than_the_default_request_timeout()
 
     (request,) = recorder.calls("/rpc/getChartScreenshot")
     assert request.extensions["timeout"]["read"] == 120
+
+
+@pytest.mark.parametrize("delay", [4.0, 5.0])
+def test_first_render_uses_remaining_budget_after_forwarding(monkeypatch: pytest.MonkeyPatch, delay: float) -> None:
+    now = 0.0
+    monkeypatch.setattr(time, "perf_counter", lambda: now)
+    path = "/rpc/getChartScreenshot"
+    recorder = RecordedTransport({path: httpx.Response(200, json={"data": PNG_BASE64})})
+
+    def cap_connect(event: httpx.Request | httpx.Response) -> None:
+        nonlocal now
+        assert isinstance(event, httpx.Request)
+        now += 1
+        event.extensions["timeout"]["connect"] = 0.25
+
+    def forward(path: str, body: dict[str, object], *, retry_policy: RetryPolicy) -> dict[str, object]:
+        nonlocal now
+        now += delay - 1
+        return native.post_json_object(path, body, retry_policy=retry_policy)
+
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://test",
+        transport=httpx.MockTransport(recorder.handler),
+        event_hooks={"request": [cap_connect]},
+    ) as native:
+        wrapper = cast(HTTPClientProtocol, SimpleNamespace(post_json_object=forward))
+        service = ScreenshotService(api=ScreenshotAPI(wrapper))
+        request = ScreenshotRequest.create(entity_kind="chart", entity_id="chart-1", timeout=5)
+        if delay == 5:
+            with pytest.raises(dl.DataLensTransportError) as error:
+                service.get_screenshot(request)
+            assert error.value.attempts == 0
+            assert recorder.requests == []
+        else:
+            assert service.get_screenshot(request).image == PNG_BYTES
+            (sent,) = recorder.calls(path)
+            assert sent.extensions["timeout"] == {"connect": 0.25, "read": 1.0, "write": 1.0, "pool": 1.0}
 
 
 @pytest.mark.parametrize("route", ["/rpc/getChartScreenshot", "/rpc/getDashScreenshot"])
