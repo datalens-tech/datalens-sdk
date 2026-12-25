@@ -18,6 +18,7 @@ import httpx
 
 from datalens_sdk._lakehouse_job._deadline import remaining
 from datalens_sdk.errors import translate_invalid_response_error
+from datalens_sdk.http import HTTPConnection
 
 _T = TypeVar("_T")
 _job_credentials: ContextVar[set[str] | None] = ContextVar("job_credentials", default=None)
@@ -36,20 +37,20 @@ def job_credential_scope() -> Iterator[None]:
 
 
 def send_with_deadline(
-    client: httpx.Client,
+    connection: HTTPConnection,
     request: httpx.Request,
     deadline: float,
 ) -> httpx.Response:
     # Borrow the session's pool, cookies and auth. Only the hook lists are
     # private to this send, so the final deadline check always runs last.
-    session = copy(client)
-    hooks = client.event_hooks
+    session = copy(connection.client)
+    hooks = connection.client.event_hooks
     session.event_hooks = {
         "request": [*hooks["request"], partial(_before_send, deadline)],
         "response": hooks["response"],
     }
     try:
-        return session.send(request, stream=True)
+        return connection.send_stream(session, request, deadline)
     finally:
         # A custom transport may set Authorization after the request hooks.
         _remember_credential(request)

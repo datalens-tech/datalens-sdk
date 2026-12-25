@@ -43,16 +43,26 @@ terminal_snapshot = new_snapshot.wait(timeout=600.0, poll_interval=2.0)
 
 `by_id` is a required keyword-only non-empty string. With time remaining,
 `wait()` refreshes immediately, then polls at a fixed interval (defaults: 600
-seconds total, 2 seconds between polls). Pass `timeout=None` for no deadline.
+seconds for polling, 2 seconds between polls). Pass `timeout=None` for no deadline.
 It returns the same object without a request when the current snapshot already has
 `done=True`. There is no automatic polling, backoff, callback, async variant,
 or implicit retry of the mutation that produced the operation. Individual
-read-only refresh requests use the SDK's transient retry policy. On HTTP 429,
-a valid `Retry-After` can extend the backoff. When the next retry would reach
-or exceed the remaining wait budget, the SDK propagates the rate limit error.
+reads through get, refresh and wait use the [shared transient retry policy](core-concepts.md#retry-policies-by-operation).
+On HTTP 429 a valid `Retry-After` can extend the local backoff. On HTTP 503
+the server delay takes precedence. Override the read policy with
+`transient_retry_policy` on the client. Job submission keeps its own retry
+schedule.
+
+When a retry would start at or beyond the polling deadline, the SDK propagates
+the last error. For example, `wait(timeout=5)` skips a retry requested in
+60 seconds.
+
 The polling deadline limits when a poll or retry can start. It does not shorten
 the HTTP timeouts. If a request returns a terminal operation after the polling
-deadline, `wait()` still returns that operation.
+deadline, `wait()` still returns that operation. If the operation is still
+pending, `wait()` raises `DataLensOperationTimeoutError`. This also applies
+when the deadline prevents a new poll from starting during authentication or
+request hooks. The exception retains the latest snapshot in `last_operation`.
 
 ## Terminal errors and timeouts
 

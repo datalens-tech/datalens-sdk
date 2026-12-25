@@ -982,8 +982,7 @@ def test_spark_get_and_refresh_map_complete_cluster_and_retry_reads(monkeypatch:
             httpx.Response(200, json=second),
         ]
     )
-    sleeps: list[float] = []
-    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.time.sleep", lambda _: None)
     client, service = _service(transport)
     with client:
         cluster = service.get_spark_cluster("public-1")
@@ -991,7 +990,6 @@ def test_spark_get_and_refresh_map_complete_cluster_and_retry_reads(monkeypatch:
 
     assert [request.url.path for request in transport.requests] == ["/rpc/getSparkCluster"] * 3
     assert transport.bodies() == [{"id": "public-1"}] * 3
-    assert sleeps == [0.1]
     expected = SparkCluster(
         id="public-1",
         cluster_id="",

@@ -268,15 +268,23 @@ other verifier bug does not roll the server write back. Re-fetch the object and
 rerun only the corrected read-only checks. Re-executing the mutation can create
 duplicates, publish extra revisions, or reapply non-idempotent actions.
 
-### Retries: writes are never retried by default
+### Retry policies by operation
 
-The transport picks a `RetryPolicy` per operation:
+The API layer selects a policy for each RPC.
 
-- **Writes** (create/update/delete/validate) normally use one attempt. [Lakehouse Job creation](lakehouse-jobs.md) retries transient failures with a stable idempotency key.
-- **Reads** (all getters, listings) use an internal 3-attempt policy with exponential backoff, retrying 429/5xx and transport errors automatically.
-- **Screenshots** (`screenshot()`, `get_temp_s3_url()`) are a read with their own policy: one attempt within the call's `timeout`, because a started render is never repeated. Only a 429, which is rejected before rendering, is waited out by its `Retry-After`. See [screenshots.md](screenshots.md).
+- Writes such as dashboard mutations and permission changes get one attempt. A failed follow-up read never causes the transport to replay the write. [Lakehouse Job creation](lakehouse-jobs.md) uses its own retry schedule and a stable idempotency key.
+- Reads and explicitly retryable operations such as `validateDataset` and content-deduplicated `createEntryState` get up to three attempts by default. The SDK retries 408, 429, 500, 502, 503, 504 and 521, timeouts, network errors and remote protocol errors.
+- On 429 and 503 the client measures a valid `Retry-After` (seconds or HTTP date) from receipt of the response headers. Reading the body and running response hooks count toward the wait. The default backoff uses a random delay of 0–1 seconds, then 0–2 seconds. [Lakehouse operation reads](lakehouse-operations.md) use the same backoff within the polling deadline.
+- The default `total_timeout` of 100 seconds covers attempts and waits for one RPC. To increase it while keeping three attempts, use `RetryPolicy(max_attempts=3, total_timeout=180)`. A request already in progress can finish after the budget expires.
+- Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
-The retry policy is not a constructor knob. To change write retries you must inject a custom transport via `http_client=` (an object implementing `post_json`/`post_json_object` that overrides `retry_policy` before delegating). `http_client=` is mutually exclusive with `auth=`, `base_url=`, `transport=`, and `event_hooks=` — combining them raises `DataLensConfigurationError`. Think twice: creates are not idempotent, so blind write retries can produce 409s.
+On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. The supplied policy replaces all defaults for these calls. `RetryPolicy()` makes one attempt. Use `RetryPolicy(max_attempts=3, jitter="none")` for three attempts with deterministic local delays. An operation can accept an error status as a result before retries are considered. For example, `getDataset` and `validateDataset` return a dataset with `component_errors` even if your policy retries HTTP 400. An injected `http_client=` owns its policy and cannot be combined with these transport options.
+
+Set `retry_deadline` on the `time.monotonic()` clock to limit when retries can start. The transport reads that field directly and no longer calls overrides of `can_start_retry_after()`. Use an injected `http_client=` if you need a dynamic veto.
+
+Register hooks through `event_hooks=` at construction and use SDK methods for nested calls. Sending requests or changing hook lists directly on `connection.client` can interfere with the current request's deadline and retry decision.
+
+Low-level wrappers should forward `retry_policy` unchanged. The native client recognizes the API layer's `TRANSIENT_RETRY_POLICY` by identity. A copy, even with equal values, counts as an explicit policy and keeps its own settings.
 
 ### `UNSET` and `REMOVE_PARAM` — tri-state update channels
 

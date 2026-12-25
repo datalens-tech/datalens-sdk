@@ -736,14 +736,16 @@ def test_oversized_upload_challenge_keeps_http_error(
 
 
 @pytest.mark.usefixtures("clock")
-@pytest.mark.parametrize(("rpc", "backoff"), [(_CREATE, 1.0), (_GET, 0.1)])
-@pytest.mark.parametrize("header", ["30", "Thu, 01 Jan 1970 00:00:30 GMT", "0", "invalid", "-1", "inf"])
+@pytest.mark.parametrize(("rpc", "backoff"), [(_CREATE, 1.0), (_GET, 0.5)])
+@pytest.mark.parametrize("header", ["30", "Thu, 01 Jan 1970 00:00:30 GMT", "0", "0.05", "invalid", "-1", "inf"])
 def test_rate_limit_respects_retry_after(
     config: Path,
     rpc: str,
     backoff: float,
     header: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high / 2)
     attempts = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -1539,10 +1541,12 @@ def test_deadline_is_checked_after_request_hooks(config: Path, late_hook: bool) 
         hooks = shared.connection.client.event_hooks["request"]
         if late_hook:
             hooks.append(pause)
+        original_hooks = hooks.copy()
         with pytest.raises(DataLensJobTimeoutError):
             _builder(client, config).build(timeout=1)
         assert sent == [_PARSE]
-        assert hooks == [pause]
+        assert hooks == original_hooks
+        assert hooks.count(pause) == 1
         assert client.get.lakehouse_operation(by_id="op").done
 
 

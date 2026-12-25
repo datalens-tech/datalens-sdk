@@ -11,6 +11,7 @@ from datalens_sdk.errors import (
     DataLensConfigurationError,
     DataLensOperationTimeoutError,
     DataLensValidationError,
+    _PollDeadlineExceeded,
 )
 
 
@@ -83,15 +84,11 @@ class LakehouseOperation:
 
         current = self
         deadline = None if validated_timeout is None else time.monotonic() + validated_timeout
-        while True:
-            if deadline is not None and time.monotonic() >= deadline:
-                assert validated_timeout is not None
-                raise DataLensOperationTimeoutError(
-                    operation_id=self.id,
-                    timeout=validated_timeout,
-                    last_operation=current,
-                )
-            current = self._operations.get_lakehouse_operation(self.id, retry_deadline=deadline)
+        while deadline is None or time.monotonic() < deadline:
+            try:
+                current = self._operations.get_lakehouse_operation(self.id, retry_deadline=deadline)
+            except _PollDeadlineExceeded:
+                break
             if current.done:
                 return current
             if deadline is None:
@@ -99,10 +96,8 @@ class LakehouseOperation:
                 continue
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                assert validated_timeout is not None
-                raise DataLensOperationTimeoutError(
-                    operation_id=self.id,
-                    timeout=validated_timeout,
-                    last_operation=current,
-                )
+                break
             time.sleep(min(interval, remaining))
+
+        assert validated_timeout is not None
+        raise DataLensOperationTimeoutError(operation_id=self.id, timeout=validated_timeout, last_operation=current)

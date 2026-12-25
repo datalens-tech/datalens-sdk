@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from fractions import Fraction
 from importlib import import_module
@@ -30,7 +31,7 @@ from datalens_sdk.errors import (
     ForbiddenError,
     InvalidResponseError,
 )
-from datalens_sdk.http import DataLensHTTPClient
+from datalens_sdk.http import DataLensHTTPClient, RetryPolicy
 
 
 class RecordedLakehouseTransport:
@@ -632,6 +633,7 @@ def test_lakehouse_wait_preserves_http_timeouts_near_deadline(
         sdk_version="test",
         base_url="https://lakehouse.test",
         transport=httpx.MockTransport(handle),
+        transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0.1, jitter="none"),
     ) as http_client:
         source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
         result = source.wait(timeout=timeout, poll_interval=2.0)
@@ -642,6 +644,27 @@ def test_lakehouse_wait_preserves_http_timeouts_near_deadline(
     for request in requests:
         assert request.extensions["timeout"]["read"] == 30.0
         assert request.extensions["timeout"]["connect"] == 30.0
+
+
+def test_lakehouse_wait_keeps_snapshot_when_poll_expires_in_request_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", clock.monotonic)
+    recorder = RecordedLakehouseTransport({"id": "operation-1", "done": False, "metadata": {}})
+
+    def prepare(request: httpx.Request | httpx.Response) -> None:
+        if recorder.requests:
+            clock.sleep(5)
+
+    with DataLensClientYC(
+        auth=None, transport=httpx.MockTransport(recorder.handle), event_hooks={"request": [prepare]}
+    ) as client:
+        source = client.get.lakehouse_operation(by_id="operation-1")
+        with pytest.raises(DataLensOperationTimeoutError) as error:
+            source.wait(timeout=5)
+
+    assert error.value.last_operation is source
+    assert len(recorder.requests) == 1
 
 
 def test_lakehouse_wait_skips_retry_if_backoff_ends_after_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -655,12 +678,14 @@ def test_lakehouse_wait_skips_retry_if_backoff_ends_after_deadline(monkeypatch: 
     def handle(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("unavailable", request=request)
 
+    monkeypatch.setattr(time, "perf_counter", clock.monotonic)
     monkeypatch.setattr(time, "sleep", oversleep)
     with DataLensHTTPClient(
         installation="yacloud",
         sdk_version="test",
         base_url="https://lakehouse.test",
         transport=httpx.MockTransport(handle),
+        transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0.1, jitter="none"),
     ) as http_client:
         source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
         with pytest.raises(DataLensTransportError) as error:
@@ -804,22 +829,78 @@ def test_lakehouse_get_retries_one_transient_failure_then_succeeds(monkeypatch: 
         return responses.pop(0)
 
     sleeps: list[float] = []
-    monkeypatch.setattr("datalens_sdk.http.time.sleep", sleeps.append)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high / 2)
     client = DataLensClientYC(auth=None, transport=httpx.MockTransport(handle))
     with client:
         operation = client.get.lakehouse_operation(by_id="operation-1")
 
     assert operation.id == "operation-1"
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert sleeps == [0.1]
+    assert sleeps == [0.5]
 
 
-def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("method", ["get", "refresh", "wait"])
+def test_lakehouse_reads_honor_disabled_client_retries(method: str) -> None:
+    sends: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sends.append(request.url.path)
+        return httpx.Response(503, headers={"Retry-After": "1"})
+
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://lakehouse.test",
+        transport=httpx.MockTransport(handle),
+        transient_retry_policy=RetryPolicy(max_attempts=1),
+    ) as client:
+        service = _lakehouse_service(client)
+        source = replace(_snapshot(), _operations=service)
+        reads: dict[str, Callable[[], LakehouseOperation]] = {
+            "get": lambda: service.get_lakehouse_operation(source.id),
+            "refresh": source.refresh,
+            "wait": lambda: source.wait(timeout=5),
+        }
+        with pytest.raises(DataLensAPIError) as error:
+            reads[method]()
+
+    assert sends == ["/rpc/getLakehouseOperation"]
+    assert error.value.context.attempts == 1
+
+
+@pytest.mark.parametrize("delay", [5, 60])
+def test_lakehouse_wait_rejects_retry_at_or_after_deadline(monkeypatch: pytest.MonkeyPatch, delay: int) -> None:
     clock = FakeClock()
     _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", lambda: clock.now + 1000)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, headers={"Retry-After": str(delay), "x-request-id": "last"})
+
+    with (
+        DataLensHTTPClient(
+            installation="yacloud",
+            sdk_version="test",
+            base_url="https://lakehouse.test",
+            transport=httpx.MockTransport(handle),
+        ) as client,
+        pytest.raises(DataLensAPIError) as error,
+    ):
+        replace(_snapshot(), _operations=_lakehouse_service(client)).wait(timeout=5)
+
+    assert clock.sleeps == []
+    assert error.value.context.request_id == "last"
+    assert error.value.context.attempts == 1
+
+
+def test_lakehouse_wait_retries_within_polling_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", clock.monotonic)
     requests: list[httpx.Request] = []
     responses = [
-        httpx.Response(503, json={"message": "try again"}),
+        httpx.Response(503, headers={"Retry-After": "4"}),
         httpx.Response(200, json={"id": "operation-1", "done": True, "metadata": {}}),
     ]
 
@@ -853,7 +934,7 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
     assert result.done is True
     assert service.calls == ["operation-1"]
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert clock.sleeps == [0.1]
+    assert clock.sleeps == [4.0]
 
 
 @pytest.mark.parametrize(
@@ -873,6 +954,7 @@ def test_lakehouse_wait_propagates_api_transport_and_dto_errors(
 ) -> None:
     clock = FakeClock()
     _install_clock(monkeypatch, clock)
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
     requests: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -900,7 +982,7 @@ def test_lakehouse_wait_propagates_api_transport_and_dto_errors(
             source.wait(timeout=10.0)
 
     assert len(requests) == attempts
-    assert clock.sleeps == ([0.1, 0.2] if failure == "transport" else [])
+    assert clock.sleeps == ([1.0, 2.0] if failure == "transport" else [])
     if failure == "api":
         api_error = cast(DataLensAPIError, raised.value)
         assert api_error.context == APIErrorContext(

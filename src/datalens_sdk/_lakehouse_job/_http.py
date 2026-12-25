@@ -135,7 +135,7 @@ class LakehouseJobHTTPClient:
             timeout=remaining(request.deadline),
             headers={"Accept-Encoding": "identity"},
         )
-        return limits.receive(lambda: send_with_deadline(client, rpc, request.deadline), request.rpc.action)
+        return limits.receive(lambda: send_with_deadline(self.connection, rpc, request.deadline), request.rpc.action)
 
     def _decode(
         self,

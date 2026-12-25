@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
 from pydantic import ValidationError
 
 from datalens_sdk.converter.lakehouse_operation import LakehouseOperationConverter, LakehouseOperationDtoModule
 from datalens_sdk.domain.lakehouse_operation import LakehouseOperation
 from datalens_sdk.domain.ports import LakehouseOperationOperations
 from datalens_sdk.errors import translate_dto_validation_error, translate_invalid_response_error
-from datalens_sdk.http import TRANSIENT_RETRY_POLICY, HTTPClientProtocol
+from datalens_sdk.http import HTTPClientProtocol, _PollPolicy
 
 
 class LakehouseOperationAPI:
@@ -21,7 +19,7 @@ class LakehouseOperationAPI:
         *,
         retry_deadline: float | None = None,
     ) -> dict[str, object]:
-        policy = replace(TRANSIENT_RETRY_POLICY, retry_deadline=retry_deadline, respect_retry_after=True)
+        policy = _PollPolicy(retry_deadline=retry_deadline)
         return self._client.post_json_object("/rpc/getLakehouseOperation", payload, retry_policy=policy)
 
 
