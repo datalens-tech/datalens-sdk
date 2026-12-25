@@ -226,12 +226,9 @@ TRANSIENT_RETRY_POLICY = RetryPolicy(max_attempts=3)
 
 @dataclass(frozen=True, slots=True)
 class _PollPolicy(RetryPolicy):
-    """Keep the Lakehouse poll schedule unless the caller supplies a transient policy."""
+    """Use transient retries with an independent polling deadline."""
 
     max_attempts: int = TRANSIENT_RETRY_POLICY.max_attempts
-    backoff_factor: float = 0.1
-    max_backoff: float = 1.0
-    jitter: Literal["none", "full"] = "none"
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,7 +363,7 @@ class DataLensHTTPClient:
         # response. Only known single-request flows can confirm a render rejection.
         self._single_request_auth = auth is None or type(auth) in (_AuthProviderHTTPXAuth, httpx.Auth, httpx.BasicAuth)
         self._installation = installation
-        self._transient_retry_policy = transient_retry_policy
+        self._transient_retry_policy = transient_retry_policy or TRANSIENT_RETRY_POLICY
         self._error_transformer = error_transformer
         self._client = httpx.Client(
             base_url=base_url,
@@ -638,7 +635,7 @@ class DataLensHTTPClient:
         # An equal, separately supplied policy still belongs to the caller.
         poll = retry_policy if isinstance(retry_policy, _PollPolicy) else None
         if retry_policy is TRANSIENT_RETRY_POLICY or poll is not None:
-            retry_policy = self._transient_retry_policy or retry_policy
+            retry_policy = self._transient_retry_policy
         operation = self._operation(path)
         url = self._url(path)
         render = (

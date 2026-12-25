@@ -14,8 +14,8 @@
 - Honor `Retry-After` on HTTP 429 and 503 for retryable RPCs. Count the wait
   from receipt of the response headers. Without a hint, the default three
   attempts now use full jitter over 0–1 and 0–2 seconds. Lakehouse operation
-  reads keep their default 0.1 and 0.2 second backoff and polling deadline.
-  Job submission keeps its own retry schedule.
+  reads use the same policy within the polling deadline. Job submission
+  keeps its own retry schedule.
   Retry 408 and stop retrying 501 and non-transient transport errors.
   Configure either client with `transient_retry_policy=RetryPolicy(...)`.
   To retain the old local delays use `max_attempts=3`, `backoff_factor=0.1`,

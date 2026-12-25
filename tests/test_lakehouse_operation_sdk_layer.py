@@ -633,6 +633,7 @@ def test_lakehouse_wait_preserves_http_timeouts_near_deadline(
         sdk_version="test",
         base_url="https://lakehouse.test",
         transport=httpx.MockTransport(handle),
+        transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0.1, jitter="none"),
     ) as http_client:
         source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
         result = source.wait(timeout=timeout, poll_interval=2.0)
@@ -663,6 +664,7 @@ def test_lakehouse_wait_skips_retry_if_backoff_ends_after_deadline(monkeypatch: 
         sdk_version="test",
         base_url="https://lakehouse.test",
         transport=httpx.MockTransport(handle),
+        transient_retry_policy=RetryPolicy(max_attempts=3, backoff_factor=0.1, jitter="none"),
     ) as http_client:
         source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
         with pytest.raises(DataLensTransportError) as error:
@@ -807,13 +809,14 @@ def test_lakehouse_get_retries_one_transient_failure_then_succeeds(monkeypatch: 
 
     sleeps: list[float] = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high / 2)
     client = DataLensClientYC(auth=None, transport=httpx.MockTransport(handle))
     with client:
         operation = client.get.lakehouse_operation(by_id="operation-1")
 
     assert operation.id == "operation-1"
     assert [json.loads(request.content) for request in requests] == [{"operationId": "operation-1"}] * 2
-    assert sleeps == [0.1]
+    assert sleeps == [0.5]
 
 
 @pytest.mark.parametrize("method", ["get", "refresh", "wait"])
@@ -930,6 +933,7 @@ def test_lakehouse_wait_propagates_api_transport_and_dto_errors(
 ) -> None:
     clock = FakeClock()
     _install_clock(monkeypatch, clock)
+    monkeypatch.setattr("datalens_sdk.http.random.uniform", lambda low, high: high)
     requests: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -957,7 +961,7 @@ def test_lakehouse_wait_propagates_api_transport_and_dto_errors(
             source.wait(timeout=10.0)
 
     assert len(requests) == attempts
-    assert clock.sleeps == ([0.1, 0.2] if failure == "transport" else [])
+    assert clock.sleeps == ([1.0, 2.0] if failure == "transport" else [])
     if failure == "api":
         api_error = cast(DataLensAPIError, raised.value)
         assert api_error.context == APIErrorContext(

@@ -47,11 +47,11 @@ seconds for polling, 2 seconds between polls). Pass `timeout=None` for no deadli
 It returns the same object without a request when the current snapshot already has
 `done=True`. There is no automatic polling, backoff, callback, async variant,
 or implicit retry of the mutation that produced the operation. Individual
-reads through get, refresh and wait use up to three attempts with local delays
-of 0.1 and 0.2 seconds. On HTTP 429 a valid `Retry-After` can extend these
-delays. On HTTP 503 the server delay takes precedence. Override the read
-policy with `transient_retry_policy` on the client. Job submission keeps its
-own retry schedule.
+reads through get, refresh and wait use the [shared transient retry policy](core-concepts.md#retry-policies-by-operation).
+On HTTP 429 a valid `Retry-After` can extend the local backoff. On HTTP 503
+the server delay takes precedence. Override the read policy with
+`transient_retry_policy` on the client. Job submission keeps its own retry
+schedule.
 
 When a retry would start at or beyond the polling deadline, the SDK propagates
 the last error. For example, `wait(timeout=5)` skips a retry requested in

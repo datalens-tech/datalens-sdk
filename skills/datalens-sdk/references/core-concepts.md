@@ -274,7 +274,7 @@ The API layer selects a policy for each RPC.
 
 - Writes such as dashboard mutations and permission changes get one attempt. A failed follow-up read never causes the transport to replay the write. [Lakehouse Job creation](lakehouse-jobs.md) uses its own retry schedule and a stable idempotency key.
 - Reads and explicitly retryable operations such as `validateDataset` and content-deduplicated `createEntryState` get up to three attempts by default. The SDK retries 408, 429, 500, 502, 503, 504 and 521, timeouts, network errors and remote protocol errors.
-- On 429 and 503 the client measures a valid `Retry-After` (seconds or HTTP date) from receipt of the response headers. Reading the body and running response hooks count toward the wait. The default backoff uses a random delay of 0–1 seconds, then 0–2 seconds. [Lakehouse operation reads](lakehouse-operations.md) retain their own backoff and polling deadline.
+- On 429 and 503 the client measures a valid `Retry-After` (seconds or HTTP date) from receipt of the response headers. Reading the body and running response hooks count toward the wait. The default backoff uses a random delay of 0–1 seconds, then 0–2 seconds. [Lakehouse operation reads](lakehouse-operations.md) use the same backoff within the polling deadline.
 - The default `total_timeout` of 100 seconds covers attempts and waits for one RPC. To increase it while keeping three attempts, use `RetryPolicy(max_attempts=3, total_timeout=180)`. A request already in progress can finish after the budget expires.
 - Screenshots have their own timeout and only repeat a 429 rejection with a usable delay. See [screenshots.md](screenshots.md).
 
