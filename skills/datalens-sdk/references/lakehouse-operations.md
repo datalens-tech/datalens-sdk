@@ -50,7 +50,9 @@ or implicit retry of the mutation that produced the operation. Individual
 read-only refresh requests use the SDK's transient retry policy. On HTTP 429,
 a valid `Retry-After` can extend the backoff. When the next retry would reach
 or exceed the remaining wait budget, the SDK propagates the rate limit error.
-A request already in progress can finish after the polling deadline.
+The polling deadline limits when a poll or retry can start. It does not shorten
+the HTTP timeouts. If a request returns a terminal operation after the polling
+deadline, `wait()` still returns that operation.
 
 ## Terminal errors and timeouts
 

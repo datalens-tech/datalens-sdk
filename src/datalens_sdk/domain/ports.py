@@ -111,7 +111,7 @@ class LakehouseOperationOperations(Protocol):
         self,
         operation_id: str,
         *,
-        retry_budget: float | None = None,
+        retry_deadline: float | None = None,
     ) -> LakehouseOperation: ...
 
 

@@ -108,6 +108,9 @@ class RetryPolicy:
     at the start of each attempt and governs retry admission, including
     backoff. An attempt in progress can finish after the budget expires.
     HTTPX applies read and write limits per chunk.
+
+    An optional `retry_deadline` on the `time.monotonic()` clock limits
+    when a retry can start without shortening HTTP timeouts.
     """
 
     total_timeout: float = 100.0
@@ -119,6 +122,7 @@ class RetryPolicy:
     retryable_status_codes: frozenset[int] = field(default_factory=lambda: _DEFAULT_RETRYABLE_STATUS_CODES)
     retry_transport_errors: bool = True
     respect_retry_after: bool = False
+    retry_deadline: float | None = None
 
     def __post_init__(self) -> None:
         if self.total_timeout <= 0:
@@ -140,6 +144,9 @@ class RetryPolicy:
         if attempt <= 1:
             return 0.0
         return min(self.backoff_factor * (2.0 ** (attempt - 2)), self.max_backoff)
+
+    def can_start_retry_after(self, delay: float) -> bool:
+        return self.retry_deadline is None or time.monotonic() + delay < self.retry_deadline
 
     def can_retry_error(self, error_code: int) -> bool:
         return error_code in self.retryable_status_codes
@@ -287,12 +294,12 @@ class DataLensHTTPClient:
         if policy.respect_retry_after and response is not None and response.status_code == HTTPStatus.TOO_MANY_REQUESTS:
             delay = max(delay, retry_after_seconds(response.headers.get("retry-after"), allow_date=True) or 0.0)
         remaining = deadline - time.perf_counter()
-        if delay >= remaining:
+        if delay >= remaining or not policy.can_start_retry_after(delay):
             return None
         if delay > 0:
             time.sleep(delay)
         remaining = deadline - time.perf_counter()
-        if remaining <= 0:
+        if remaining <= 0 or not policy.can_start_retry_after(0.0):
             return None
         return self._timeout_for_remaining_budget(policy=policy, remaining=remaining)
 

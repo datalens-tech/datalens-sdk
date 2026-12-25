@@ -442,7 +442,7 @@ class FakeOperations:
         self,
         operation_id: str,
         *,
-        retry_budget: float | None = None,
+        retry_deadline: float | None = None,
     ) -> LakehouseOperation:
         self.calls.append(operation_id)
         if self.clock is not None:
@@ -602,6 +602,72 @@ def test_lakehouse_wait_returns_terminal_refresh_that_finishes_after_deadline(mo
     assert operations.calls == ["operation-1"]
     assert clock.now == 3.0
     assert clock.sleeps == []
+
+
+@pytest.mark.parametrize(("timeout", "retry"), [(2.1, False), (2.2, True)])
+def test_lakehouse_wait_preserves_http_timeouts_near_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    timeout: float,
+    retry: bool,
+) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", clock.monotonic)
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(200, json={"id": "operation-1", "done": False, "metadata": {}})
+        if retry and len(requests) == 2:
+            return httpx.Response(503, json={"message": "try again"})
+        read_timeout = request.extensions["timeout"]["read"]
+        clock.now += min(0.2, read_timeout)
+        if read_timeout < 0.2:
+            raise httpx.ReadTimeout("slow response", request=request)
+        return httpx.Response(200, json={"id": "operation-1", "done": True, "metadata": {}})
+
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://lakehouse.test",
+        transport=httpx.MockTransport(handle),
+    ) as http_client:
+        source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
+        result = source.wait(timeout=timeout, poll_interval=2.0)
+
+    assert result.done
+    assert clock.now == pytest.approx(timeout + 0.1)
+    assert clock.sleeps == ([2.0, 0.1] if retry else [2.0])
+    for request in requests:
+        assert request.extensions["timeout"]["read"] == 30.0
+        assert request.extensions["timeout"]["connect"] == 30.0
+
+
+def test_lakehouse_wait_skips_retry_if_backoff_ends_after_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+
+    def oversleep(delay: float) -> None:
+        clock.sleep(delay)
+        clock.now += 0.2
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("unavailable", request=request)
+
+    monkeypatch.setattr(time, "sleep", oversleep)
+    with DataLensHTTPClient(
+        installation="yacloud",
+        sdk_version="test",
+        base_url="https://lakehouse.test",
+        transport=httpx.MockTransport(handle),
+    ) as http_client:
+        source = replace(_snapshot(), _operations=_lakehouse_service(http_client))
+        with pytest.raises(DataLensTransportError) as error:
+            source.wait(timeout=0.2)
+
+    assert clock.sleeps == [0.1]
+    assert error.value.attempts == 1
 
 
 def test_lakehouse_wait_without_timeout_continues_until_done(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -770,10 +836,10 @@ def test_lakehouse_wait_uses_service_retry_without_outer_replay(monkeypatch: pyt
             self,
             operation_id: str,
             *,
-            retry_budget: float | None = None,
+            retry_deadline: float | None = None,
         ) -> LakehouseOperation:
             self.calls.append(operation_id)
-            return super().get_lakehouse_operation(operation_id, retry_budget=retry_budget)
+            return super().get_lakehouse_operation(operation_id, retry_deadline=retry_deadline)
 
     with DataLensHTTPClient(
         installation="yacloud",
