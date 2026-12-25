@@ -280,6 +280,10 @@ The API layer selects a policy for each RPC.
 
 On Yandex Cloud and Enterprise, pass `transient_retry_policy=RetryPolicy(...)` at client construction to customize eligible calls. The supplied policy replaces all defaults for these calls. `RetryPolicy()` makes one attempt. Use `RetryPolicy(max_attempts=3, jitter="none")` for three attempts with deterministic local delays. An operation can accept an error status as a result before retries are considered. For example, `getDataset` and `validateDataset` return a dataset with `component_errors` even if your policy retries HTTP 400. An injected `http_client=` owns its policy and cannot be combined with these transport options.
 
+Set `retry_deadline` on the `time.monotonic()` clock to limit when retries can start. The transport reads that field directly and no longer calls overrides of `can_start_retry_after()`. Use an injected `http_client=` if you need a dynamic veto.
+
+Register hooks through `event_hooks=` at construction and use SDK methods for nested calls. Sending requests or changing hook lists directly on `connection.client` can interfere with the current request's deadline and retry decision.
+
 Low-level wrappers should forward `retry_policy` unchanged. The native client recognizes the API layer's `TRANSIENT_RETRY_POLICY` by identity. A copy, even with equal values, counts as an explicit policy and keeps its own settings.
 
 ### Request rate

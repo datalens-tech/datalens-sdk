@@ -28,6 +28,7 @@ from datalens_sdk.errors import (
     DataLensAPIError,
     DataLensConfigurationError,
     DataLensTransportError,
+    _PollDeadlineExceeded,
     translate_invalid_response_error,
 )
 from datalens_sdk.rate_limiter import RateLimiter
@@ -765,6 +766,9 @@ class DataLensHTTPClient:
                     # An unpaced auth exchange already sent a request.
                     attempts += 1
                     last = None
+                elif poll is not None and last is None and start_by is not None and start_by <= deadline:
+                    # Only wait() has the latest snapshot. A refused retry keeps its original failure.
+                    raise _PollDeadlineExceeded
                 break
             attempts += int(timing.dispatched_at is not None) if self._rate_limiter is not None else 1
             last, previous, envelope = result, timing, None

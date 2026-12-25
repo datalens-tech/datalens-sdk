@@ -24,12 +24,17 @@
   from receipt of the response headers. Without a hint, the default three
   attempts now use full jitter over 0–1 and 0–2 seconds. Lakehouse operation
   reads use the same policy within the polling deadline. Job submission
-  keeps its own retry schedule.
+  keeps its own retry schedule. If the polling deadline prevents a new refresh,
+  `wait()` raises `DataLensOperationTimeoutError` with the latest snapshot.
   Retry 408 and stop retrying 501 and non-transient transport errors.
   Configure either client with `transient_retry_policy=RetryPolicy(...)`.
   To retain the old local delays use `max_attempts=3`, `backoff_factor=0.1`,
   `max_backoff=1` and `jitter="none"`. Set `respect_retry_after=False` to
   ignore server delays or customize `retryable_status_codes` if needed.
+  The transport now reads `retry_deadline` directly. Migrate overrides of
+  `can_start_retry_after()` to this monotonic cutoff or use `max_attempts=1`
+  to disable retries. Register hooks through `event_hooks=` at construction.
+  Direct use of `connection.client` is outside the supported API.
   Dataset responses with component errors take precedence over status retries.
   Ordinary writes keep their single attempt. Screenshot resubmission requires
   a confirmed 429 from the render endpoint with a valid `Retry-After`.

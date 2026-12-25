@@ -646,6 +646,27 @@ def test_lakehouse_wait_preserves_http_timeouts_near_deadline(
         assert request.extensions["timeout"]["connect"] == 30.0
 
 
+def test_lakehouse_wait_keeps_snapshot_when_poll_expires_in_request_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClock()
+    _install_clock(monkeypatch, clock)
+    monkeypatch.setattr(time, "perf_counter", clock.monotonic)
+    recorder = RecordedLakehouseTransport({"id": "operation-1", "done": False, "metadata": {}})
+
+    def prepare(request: httpx.Request | httpx.Response) -> None:
+        if recorder.requests:
+            clock.sleep(5)
+
+    with DataLensClientYC(
+        auth=None, transport=httpx.MockTransport(recorder.handle), event_hooks={"request": [prepare]}
+    ) as client:
+        source = client.get.lakehouse_operation(by_id="operation-1")
+        with pytest.raises(DataLensOperationTimeoutError) as error:
+            source.wait(timeout=5)
+
+    assert error.value.last_operation is source
+    assert len(recorder.requests) == 1
+
+
 def test_lakehouse_wait_skips_retry_if_backoff_ends_after_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = FakeClock()
     _install_clock(monkeypatch, clock)
