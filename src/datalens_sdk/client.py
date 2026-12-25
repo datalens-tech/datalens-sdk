@@ -1156,23 +1156,30 @@ class NavigationNamespace:
     def get_relations(
         self,
         *,
-        entry_id: str,
+        entry_ids: Sequence[str],
         include_permissions_info: bool | None = None,
         link_direction: LinkDirection | None = None,
         page_size: int = 100,
         scope: EntryScope | None = None,
         max_depth: int | Literal["all"] = 1,
     ) -> Pager[EntryRelation]:
-        """Lazily list relations by ID without loading the entry.
+        """Lazily list related entries for one or more starting IDs.
 
-        Use "from" for dependencies and "to" for dependents. By default only
-        direct neighbors are returned. Set max_depth="all" to follow every
-        link. For multi-hop traversal, scope filters only the results.
+        Pass a sequence even for one ID. Results are combined across inputs
+        without attributing each neighbor to a starting ID. Use "from" for
+        dependencies and "to" for dependents. Direct reads preserve server
+        pages. Multi-hop reads exclude all starting IDs, visit each neighbor
+        once and apply scope only to the output.
         """
-        if not isinstance(entry_id, str) or not entry_id:
-            raise DataLensValidationError("entry_id must be a non-empty string")
+        if (
+            isinstance(entry_ids, (str, bytes))
+            or not isinstance(entry_ids, Sequence)
+            or not entry_ids
+            or any(not isinstance(entry_id, str) or not entry_id for entry_id in entry_ids)
+        ):
+            raise DataLensValidationError("entry_ids must be a non-empty sequence of non-empty strings")
         return self._operations.get_entry_relations(
-            entry_id,
+            tuple(dict.fromkeys(entry_ids)),
             RelationOptions(
                 include_permissions_info=include_permissions_info,
                 link_direction=link_direction,

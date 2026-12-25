@@ -4,8 +4,9 @@
 
 ### Added
 
-- Add `client.navigation.get_relations(entry_id=...)` to find dependencies
-  and dependents by ID without loading the entry first.
+- Add `client.navigation.get_relations(entry_ids=[...])` to find direct
+  or transitive dependencies and dependents of one or more entries in
+  batches without loading their contents.
 - Add `client.create.lakehouse_job(...)` on Yandex Cloud for creating a Job
   from YAML with local files and Python modules. `build()` returns a
   `LakehouseOperation`. Use `LakehouseJobCreated.from_operation(operation.wait())`

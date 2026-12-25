@@ -181,61 +181,83 @@ Scope the search when you can: inside a known workbook use `wb.list_entries(name
 
 ## Entry relations
 
-Use `client.navigation.get_relations(entry_id=entry.id)` when you have an
-`EntrySummary` from a listing or an `EntryRelation` from a previous traversal.
-The SDK can follow links without fetching the entry's contents. A loaded
-`Connection`, `Dataset`, `Dashboard`, or chart bound to a client with an ID
-also exposes `get_relations()` with the same options.
+Use `client.navigation.get_relations(entry_ids=[...])` to follow links from
+one or more known IDs without loading the entries. An `EntrySummary` or
+`EntryRelation` supplies the ID via `.id`. Pass a nonempty sequence of
+nonempty strings, even for one ID. The SDK copies the IDs at call time
+and removes repeats in first-seen order. Skip the call for an empty list.
 
-Containers (`Folder`, `Collection`, `Workbook`) do **not** have it.
-Use `list_entries()` to browse their contents.
+Follow [hard rule 12](../SKILL.md#hard-rules) before calling the method
+or consuming its results. The examples below assume authorized handling.
+The returned `Pager[EntryRelation]` is lazy. Each iteration starts a fresh
+traversal and sends new requests.
 
-Choose `link_direction="from"` to find the entries the starting object
-depends on. Choose `link_direction="to"` to find entries that use it.
-Omitting the direction leaves the choice to the server on every request,
-at any depth.
-
-Follow [hard rule 12](../SKILL.md#hard-rules) when calling `get_relations()`
-and consuming its lazy `Pager[EntryRelation]`. Each example assumes the
-user has authorized handling the results for that task.
+- Use `link_direction="from"` for dependencies of the starting entries.
+- Use `link_direction="to"` for entries that use them, for example when
+  assessing the impact of deleting a shared dataset.
+- Omit the direction to let the server choose on each request.
 
 ```python
-# Find all consumers of a dataset, including dashboards that use it through charts
-consumers = client.navigation.get_relations(
-    entry_id=entry.id,
+# Direct dependencies of one dashboard, starting from its ID
+dependencies = client.navigation.get_relations(
+    entry_ids=[dashboard_id],
+    link_direction="from",
+)
+
+# Dashboards that use either dataset, including through intermediate charts
+dashboards = client.navigation.get_relations(
+    entry_ids=[sales_dataset_id, costs_dataset_id],
     link_direction="to",
+    scope="dash",
     max_depth="all",
     include_permissions_info=False,
 )
-
-# All direct dependencies of a dashboard, across all response pages
-direct_dependencies = dashboard.get_relations(link_direction="from")
-
-# Dashboards that use a connection within three links, including via datasets and charts
-dashboards = connection.get_relations(link_direction="to", scope="dash", max_depth=3)
-
-# Every dependency reachable from a dashboard, at any depth
-all_dependencies = dashboard.get_relations(link_direction="from", max_depth="all")
 ```
 
-The default `max_depth=1` returns direct neighbors in server order. The
-SDK passes `scope` to the server and preserves its page tokens. Iterating
-the pager reads every page of those direct neighbors.
+**A batch returns one combined list of related entries.** Each
+`EntryRelation.id` identifies the related entry. The response provides
+no starting ID or path for it. In the example, a dashboard may use sales,
+costs, or both. To report results separately for each dataset, run a
+lookup with one ID per dataset. To reconstruct individual edges, query each
+source separately at `max_depth=1`. Result order cannot establish those edges.
 
-A larger positive integer includes entries up to that many links away.
-`max_depth="all"` follows links until the traversal is exhausted. Both
-yield unique entry IDs in breadth-first order and exclude the starting
-entry. At these depths `scope` filters the output while traversal can
-pass through entries of any scope. For example, the dashboard lookup
-above can cross both datasets and charts. Traversal pages are nonempty
-and have `next_page_token=None`. Iterate the pager or its `.pages()`
-iterator to completion to receive all results.
+### Depth and filtering
 
-`page_size` sets the result limit per RPC request (default `100`).
-`include_permissions_info` applies to each request. On each `EntryRelation`,
-`scope` is the entry category and `type` is the subtype, which can be empty. When checking
-the impact of deleting a shared entry, use `link_direction="to"` to
-find dependents.
+- **Direct neighbors** (default `max_depth=1`). The server applies `scope`.
+  The pager preserves server order, duplicates and page tokens within each
+  batch. A shared neighbor can appear in more than one batch.
+- **Recursive traversal** (`max_depth=2` or greater, or `"all"`). The SDK
+  starts from all IDs together and follows links breadth first. A depth
+  limit counts links from the nearest starting entry. All starting IDs are
+  excluded, even on cycles. Each other ID is visited at most once across
+  all batches. `scope` filters only the output, so `scope="dash"` can find
+  dashboards through charts. Use `max_depth=2` for up to two links or
+  `"all"` to continue until no unseen entries remain.
+
+### Request count and pagination
+
+The SDK groups up to 100 input IDs per request at each depth. This is
+an SDK batching choice. `page_size` (default 100) limits **results** per
+request. `include_permissions_info` applies to every request.
+
+A direct lookup of two IDs takes one request when the result fits on one
+page. With 101 distinct IDs, the SDK sends two batches, each with its own
+pagination. Recursive reads also request each new level. For example, if
+the two datasets lead to charts, then dashboards with no dependents,
+`max_depth="all"` takes three requests when each level fits in one batch
+and one page. The last request checks the dashboards for further links.
+
+Iterate the pager or `.pages()` to exhaustion. A direct page with
+`next_page_token=None` can still be followed by another batch. Recursive
+pages contain only matching entries, skip empty pages and always have
+`next_page_token=None`.
+
+A loaded `Connection`, `Dataset`, `Dashboard`, or chart bound to a client
+supplies its own ID. Use `dashboard.get_relations(link_direction="from")`
+or `connection.get_relations(link_direction="to", scope="dash", max_depth=3)`
+without `entry_ids`. On each result, `scope` is the category and `type` is
+the subtype, which can be empty. For a `Folder`, `Collection`, or `Workbook`,
+use `list_entries()` to browse its contents.
 
 ## Revision history on an entry
 

@@ -179,7 +179,7 @@ One client, action and utility namespaces:
 | `obj.update...`                    | fluent update on a fetched object | `.execute()` persists |
 | `client.data`                     | read dataset rows or chart tables | typed data result     |
 | `client.shared_entries`           | manage shared-entry bindings      | binding or lazy `Pager` |
-| `client.navigation`                 | list entries or relations by ID   | lazy `Pager`          |
+| `client.navigation`                 | list entries or related objects   | lazy `Pager`          |
 | `client.raw`                        | snapshot import-export            | —                     |
 | `client.permissions` | explicit ACL, roles, identity and effective access | resource namespaces; see permissions reference |
 
@@ -299,6 +299,9 @@ behavior: [references/core-concepts.md](references/core-concepts.md).
   left to right → persist → re-fetch and verify.
 - **Get/List:** use `client.get.*` for a known id and `client.navigation` for
   discovery or pagination.
+- For [entry relations](references/navigation.md#entry-relations), use
+  `client.navigation.get_relations(entry_ids=[...])`. A batch combines
+  results. Query each ID separately when attribution matters.
 - **Links to saved objects:** when sharing SDK results, make each object's
   name or ID a clickable [DataLens UI link](references/navigation.md#object-links).
 - **Chart data:** after result-handling permission, use `client.data.get_chart_data()`
@@ -349,7 +352,7 @@ index replaces the public Editor subtree for that installation.
 | A picture of a saved chart or dashboard; a visual check of a result         | [references/screenshots.md](references/screenshots.md)                   |
 | A dashboard link with `state=`: reading, creating, or editing saved selector values; which widgets they reach | [references/dashboard-state.md](references/dashboard-state.md) |
 | Finding, listing, linking, moving, or renaming entities; revision history; containers | [references/navigation.md](references/navigation.md)                     |
-| Finding what an entry depends on (`"from"`) or what uses it (`"to"`), directly or through multiple links | [Entry relations](references/navigation.md#entry-relations) |
+| Finding dependencies (`"from"`) or dependents (`"to"`) for one or more IDs, directly or recursively | [Entry relations](references/navigation.md#entry-relations) |
 | Shared connections and datasets, source-to-target bindings, or delegated access | [references/shared-entries.md](references/shared-entries.md#access-and-delegation) |
 | Listing DataLens REST catalogs or selecting one for a Trino cluster (Yandex Cloud only) | [references/rest-catalogs.md](references/rest-catalogs.md)                |
 | Creating, getting, listing, updating, or deleting a Yandex Cloud environment | [references/cloud-environments.md](references/cloud-environments.md) |

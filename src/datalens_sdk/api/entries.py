@@ -326,24 +326,24 @@ class EntriesService:
 
     def get_entry_relations(
         self,
-        entry_id: str,
+        entry_ids: tuple[str, ...],
         options: RelationOptions,
     ) -> Pager[EntryRelation]:
         def load() -> Iterator[Page[EntryRelation]]:
             if options.max_depth != 1:
-                return self._recursive_relation_pages(entry_id, options)
-            return self._relation_pages((entry_id,), options)
+                return self._recursive_relation_pages(entry_ids, options)
+            return self._relation_pages(entry_ids, options)
 
         return Pager(load)
 
     def _recursive_relation_pages(
         self,
-        entry_id: str,
+        entry_ids: tuple[str, ...],
         options: RelationOptions,
     ) -> Iterator[Page[EntryRelation]]:
         traversal_options = replace(options, scope=None)
-        frontier = [entry_id]
-        seen_ids = {entry_id}
+        frontier: Sequence[str] = entry_ids
+        seen_ids = set(entry_ids)
         depth = 1
         while frontier:
             next_frontier: list[str] = []

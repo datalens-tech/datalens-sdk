@@ -123,12 +123,12 @@ class DashboardBundleExporter:
 
         dataset_relations = chain(
             self._navigation_operations.get_entry_relations(
-                dashboard.id,
+                (dashboard.id,),
                 RelationOptions(link_direction="from", scope="dataset"),
             ),
             *(
                 self._navigation_operations.get_entry_relations(
-                    chart_ref.id,
+                    (chart_ref.id,),
                     RelationOptions(link_direction="from", scope="dataset"),
                 )
                 for chart_ref, _ in classified_chart_refs
@@ -164,7 +164,7 @@ class DashboardBundleExporter:
 
     def _relations(self, entry_id: str, *, scope: EntryScope) -> tuple[DependencyRef, ...]:
         relations = self._navigation_operations.get_entry_relations(
-            entry_id,
+            (entry_id,),
             RelationOptions(link_direction="from", scope=scope),
         )
         return _coalesce_dependency_refs(relations, scope=scope)

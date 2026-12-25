@@ -632,7 +632,7 @@ class ChartService(ChartOperations):
         return self._entries_service.get_entry_revisions(entry_id, options)
 
     def get_entry_relations(self, entry_id: str, options: RelationOptions) -> Pager[EntryRelation]:
-        return self._navigation_operations.get_entry_relations(entry_id, options)
+        return self._navigation_operations.get_entry_relations((entry_id,), options)
 
     def get_screenshot(self, request: ScreenshotRequest) -> EntityScreenshot:
         return self._screenshot_operations.get_screenshot(request)
