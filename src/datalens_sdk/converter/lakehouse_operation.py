@@ -117,9 +117,7 @@ class LakehouseOperationConverter:
         if not isinstance(operation, str) or not operation:
             raise ValueError("operation context must be a non-empty string")
         generated = _dto_module(dto_module)
-        dto_input = dict(raw)
-        if "metadata" in dto_input and dto_input["metadata"] is None:
-            dto_input["metadata"] = {}
+        dto_input = _operation_dto_input(raw)
         validated = cast(
             LakehouseOperationReadDTOProtocol, generated.LakehouseOperationReadDTO.model_validate(dto_input)
         )
@@ -127,18 +125,20 @@ class LakehouseOperationConverter:
             metadata = dto_input["metadata"]
             if not isinstance(metadata, Mapping):
                 raise TypeError("metadata is not an object")
-            created_at = lakehouse_timestamp_from_dto(_raw_timestamp(raw, "createdAt"), dto=validated.created_at)
-            modified_at = lakehouse_timestamp_from_dto(_raw_timestamp(raw, "modifiedAt"), dto=validated.modified_at)
-            raw_error = raw.get("error")
+            created_at = lakehouse_timestamp_from_dto(_raw_timestamp(dto_input, "createdAt"), dto=validated.created_at)
+            modified_at = lakehouse_timestamp_from_dto(
+                _raw_timestamp(dto_input, "modifiedAt"), dto=validated.modified_at
+            )
+            error_input = dto_input.get("error")
             error = None
-            if raw_error is not None:
-                if not isinstance(raw_error, Mapping):
+            if error_input is not None:
+                if not isinstance(error_input, Mapping):
                     raise TypeError("error is not an object")
-                code = _numeric_from_raw(raw_error["code"], field="error code")
-                details = raw_error.get("details", ())
+                code = _numeric_from_raw(error_input["code"], field="error code")
+                details = error_input.get("details", ())
                 if not isinstance(details, (list, tuple)):
                     raise TypeError("error details is not an array")
-                message = raw_error["message"]
+                message = error_input["message"]
                 if not isinstance(message, str):
                     raise TypeError("error message is not a string")
                 error = LakehouseOperationError(code=code, message=message, details=tuple(details))
@@ -160,3 +160,21 @@ class LakehouseOperationConverter:
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise translate_invalid_response_error(operation=operation, reason=str(exc)) from exc
+
+
+def _operation_dto_input(raw: Mapping[str, object]) -> dict[str, object]:
+    """Treat explicit nulls like absent optional fields without changing operation.raw."""
+    data = dict(raw)
+    for field in ("createdAt", "modifiedAt", "createdBy", "description", "error", "response"):
+        if data.get(field) is None:
+            data.pop(field, None)
+    if "metadata" in data and data["metadata"] is None:
+        data["metadata"] = {}
+    for field in ("createdAt", "modifiedAt"):
+        timestamp = data.get(field)
+        if isinstance(timestamp, Mapping) and "nanos" in timestamp and timestamp["nanos"] is None:
+            data[field] = {key: value for key, value in timestamp.items() if key != "nanos"}
+    error = data.get("error")
+    if isinstance(error, Mapping) and "details" in error and error["details"] is None:
+        data["error"] = {**error, "details": []}
+    return data

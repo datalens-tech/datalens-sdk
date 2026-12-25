@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from pydantic import ValidationError
 
 from datalens_sdk.converter.lakehouse_operation import LakehouseOperationConverter, LakehouseOperationDtoModule
@@ -13,8 +15,14 @@ class LakehouseOperationAPI:
     def __init__(self, client: HTTPClientProtocol) -> None:
         self._client = client
 
-    def get(self, payload: dict[str, object]) -> dict[str, object]:
-        return self._client.post_json_object("/rpc/getLakehouseOperation", payload, retry_policy=TRANSIENT_RETRY_POLICY)
+    def get(
+        self,
+        payload: dict[str, object],
+        *,
+        retry_deadline: float | None = None,
+    ) -> dict[str, object]:
+        policy = replace(TRANSIENT_RETRY_POLICY, retry_deadline=retry_deadline, respect_retry_after=True)
+        return self._client.post_json_object("/rpc/getLakehouseOperation", payload, retry_policy=policy)
 
 
 class LakehouseOperationService(LakehouseOperationOperations):
@@ -22,12 +30,17 @@ class LakehouseOperationService(LakehouseOperationOperations):
         self._api = api
         self._dto_module = dto_module
 
-    def get_lakehouse_operation(self, operation_id: str) -> LakehouseOperation:
+    def get_lakehouse_operation(
+        self,
+        operation_id: str,
+        *,
+        retry_deadline: float | None = None,
+    ) -> LakehouseOperation:
         try:
             dto = LakehouseOperationConverter.from_domain_get(operation_id, dto_module=self._dto_module)
         except ValidationError as exc:
             raise translate_dto_validation_error(operation="getLakehouseOperation", reason=str(exc)) from exc
-        response = self._api.get(dto.to_payload())
+        response = self._api.get(dto.to_payload(), retry_deadline=retry_deadline)
         try:
             operation = LakehouseOperationConverter.to_operation(
                 response,
