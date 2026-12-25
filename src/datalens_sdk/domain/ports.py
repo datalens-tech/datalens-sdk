@@ -252,7 +252,7 @@ class NavigationOperations(Protocol):
 
     def get_entry_relations(
         self,
-        entry_id: str,
+        entry_ids: tuple[str, ...],
         options: RelationOptions,
     ) -> Pager[EntryRelation]: ...
 

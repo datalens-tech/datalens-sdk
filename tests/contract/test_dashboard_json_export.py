@@ -131,9 +131,10 @@ class FakeNavigationOperations:
 
     def get_entry_relations(
         self,
-        entry_id: str,
+        entry_ids: tuple[str, ...],
         options: RelationOptions,
     ) -> Pager[EntryRelation]:
+        (entry_id,) = entry_ids
         self.calls.append((entry_id, options))
         return _pager(*self._pages.get((entry_id, cast(str, options.scope)), ((),)))
 

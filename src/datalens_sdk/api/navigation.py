@@ -181,7 +181,7 @@ class NavigationService(NavigationOperations):
 
     def get_entry_relations(
         self,
-        entry_id: str,
+        entry_ids: tuple[str, ...],
         options: RelationOptions,
     ) -> Pager[EntryRelation]:
-        return self._entries_service.get_entry_relations(entry_id, options)
+        return self._entries_service.get_entry_relations(entry_ids, options)

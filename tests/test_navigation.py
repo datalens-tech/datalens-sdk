@@ -408,6 +408,98 @@ def test_collection_and_workbook_list_entries_return_canonical_summaries() -> No
     ]
 
 
+def test_navigation_get_relations_traverses_shared_neighbors_once_and_excludes_all_roots() -> None:
+    recorder = RecordedTransport(
+        {
+            _RELATIONS_RPC: [
+                _relation_page(("chart-a", "widget"), ("chart-b", "widget"), ("chart-a", "widget")),
+                _relation_page(("dashboard-a", "dash"), ("dashboard-b", "dash")),
+                _relation_page(("dataset-a", "dataset"), ("dataset-b", "dataset")),
+            ]
+        }
+    )
+    pager = _client(recorder).navigation.get_relations(
+        entry_ids=("dataset-a", "dataset-b"),
+        link_direction="to",
+        max_depth="all",
+        include_permissions_info=False,
+        page_size=20,
+        scope="dash",
+    )
+
+    assert recorder.requests == []
+    assert [item.id for item in pager] == ["dashboard-a", "dashboard-b"]
+    assert [request.url.path for request in recorder.requests] == [_RELATIONS_RPC] * 3
+    options = {"linkDirection": "to", "limit": 20, "includePermissionsInfo": False}
+    assert recorder.bodies(_RELATIONS_RPC) == [
+        {"entryIds": ["dataset-a", "dataset-b"], **options},
+        {"entryIds": ["chart-a", "chart-b"], **options},
+        {"entryIds": ["dashboard-a", "dashboard-b"], **options},
+    ]
+
+
+def test_navigation_get_relations_snapshots_unique_ids_in_first_seen_order() -> None:
+    recorder = RecordedTransport({_RELATIONS_RPC: [_relation_page(("dataset", "dataset")) for _ in range(2)]})
+    entry_ids = ["chart-b", "chart-a", "chart-b"]
+    pager = _client(recorder).navigation.get_relations(entry_ids=entry_ids, scope="dataset")
+    entry_ids.clear()
+
+    assert recorder.requests == []
+    payload = {"entryIds": ["chart-b", "chart-a"], "limit": 100, "scope": "dataset"}
+    assert [item.id for item in pager] == ["dataset"]
+    assert recorder.bodies(_RELATIONS_RPC) == [payload]
+    assert [item.id for item in pager] == ["dataset"]
+    assert recorder.bodies(_RELATIONS_RPC) == [payload, payload]
+
+
+def test_navigation_get_relations_preserves_direct_pages_across_batches() -> None:
+    entry_ids = [f"chart-{index}" for index in range(101)]
+    recorder = RecordedTransport(
+        {
+            _RELATIONS_RPC: [
+                _relation_page(("shared", "dataset"), token="next"),
+                _relation_page(("a", "dataset")),
+                _relation_page(("shared", "dataset"), token="next"),
+                _relation_page(("b", "dataset")),
+            ]
+        }
+    )
+
+    pages = list(_client(recorder).navigation.get_relations(entry_ids=entry_ids, page_size=1).pages())
+
+    assert [[item.id for item in page.items] for page in pages] == [["shared"], ["a"], ["shared"], ["b"]]
+    assert [page.next_page_token for page in pages] == ["next", None, "next", None]
+    first = {"entryIds": entry_ids[:100], "limit": 1}
+    second = {"entryIds": entry_ids[100:], "limit": 1}
+    assert recorder.bodies(_RELATIONS_RPC) == [
+        first,
+        {**first, "pageToken": "next"},
+        second,
+        {**second, "pageToken": "next"},
+    ]
+
+
+def test_navigation_get_relations_defaults_to_direct_neighbors() -> None:
+    recorder = RecordedTransport({_RELATIONS_RPC: _relation_page(("dataset", "dataset"))})
+    relation = dl.EntryRelation(id="chart", scope="widget", type="")
+
+    (neighbor,) = _client(recorder).navigation.get_relations(entry_ids=[relation.id])
+
+    assert isinstance(neighbor, dl.EntryRelation)
+    assert neighbor.id == "dataset"
+    assert recorder.bodies(_RELATIONS_RPC) == [{"entryIds": ["chart"], "limit": 100}]
+
+
+@pytest.mark.parametrize("entry_ids", [None, 123, "chart", b"chart", {"chart"}, [], ["chart", ""], ["chart", 123]])
+def test_navigation_get_relations_rejects_invalid_ids_before_request(entry_ids: object) -> None:
+    recorder = RecordedTransport({})
+
+    with pytest.raises(dl.DataLensValidationError, match="entry_ids"):
+        _client(recorder).navigation.get_relations(entry_ids=entry_ids)  # type: ignore[arg-type]
+
+    assert recorder.requests == []
+
+
 def test_entry_objects_get_paginated_relations() -> None:
     first_page_scopes = ("dataset", "sql_query", "future_scope")
     recorder = RecordedTransport(
