@@ -40,6 +40,10 @@ class DataLensJobTimeoutError(DataLensError, TimeoutError):
     """The Job submission deadline expired before an operation was available."""
 
 
+class _PollDeadlineExceeded(Exception):
+    """The polling cutoff prevented a new refresh from starting."""
+
+
 class DataLensOperationTimeoutError(DataLensError, TimeoutError):
     """A Lakehouse operation remained pending past the local polling deadline."""
 

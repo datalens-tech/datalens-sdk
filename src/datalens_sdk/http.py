@@ -27,6 +27,7 @@ from datalens_sdk.errors import (
     APIErrorContext,
     DataLensAPIError,
     DataLensTransportError,
+    _PollDeadlineExceeded,
     translate_invalid_response_error,
 )
 
@@ -686,6 +687,9 @@ class DataLensHTTPClient:
                     # An unpaced auth exchange already sent a request.
                     attempts += 1
                     last = None
+                elif poll is not None and last is None and start_by is not None and start_by <= deadline:
+                    # Only wait() has the latest snapshot. A refused retry keeps its original failure.
+                    raise _PollDeadlineExceeded
                 break
             attempts += 1
             last, previous, envelope = result, timing, None

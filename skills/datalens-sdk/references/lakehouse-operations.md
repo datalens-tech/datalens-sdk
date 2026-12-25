@@ -60,7 +60,9 @@ the last error. For example, `wait(timeout=5)` skips a retry requested in
 The polling deadline limits when a poll or retry can start. It does not shorten
 the HTTP timeouts. If a request returns a terminal operation after the polling
 deadline, `wait()` still returns that operation. If the operation is still
-pending, `wait()` raises `DataLensOperationTimeoutError`.
+pending, `wait()` raises `DataLensOperationTimeoutError`. This also applies
+when the deadline prevents a new poll from starting during authentication or
+request hooks. The exception retains the latest snapshot in `last_operation`.
 
 ## Terminal errors and timeouts
 
